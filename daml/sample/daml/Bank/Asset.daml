@@ -1,0 +1,20 @@
+-- An interface. Interface choices are a common audit blind spot: the
+-- interface author decides who controls the choice, but every template
+-- implementing it decides what `setHolder` actually does.
+module Bank.Asset where
+
+data AssetView = AssetView with
+    holder : Party
+    amount : Decimal
+  deriving (Eq, Show)
+
+interface Asset where
+  viewtype AssetView
+
+  setHolder : Party -> Asset
+
+  choice GiveAway : ContractId Asset
+    with
+      newHolder : Party
+    controller (view this).holder
+    do create (setHolder this newHolder)

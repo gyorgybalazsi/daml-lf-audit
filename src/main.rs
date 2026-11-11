@@ -1,0 +1,277 @@
+use anyhow::{bail, Context, Result};
+use archive::LoadedPackage;
+use clap::{Parser, Subcommand};
+use dar_audit::{archive, audit, dar, pretty};
+use std::path::{Path, PathBuf};
+
+#[derive(Parser)]
+#[command(
+    about = "Decode Daml DAR/DALF files (Daml-LF 2) and run security checks on the compiled code"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// List DAR contents, the manifest and every package with its id, LF version and hash check.
+    Manifest { file: PathBuf },
+    /// Pretty-print a package like `damlc inspect` does.
+    Inspect {
+        file: PathBuf,
+        /// Package to print (name or id prefix); defaults to the DAR's main package.
+        #[arg(long)]
+        package: Option<String>,
+        /// damlc detail level: -2 (no types), -1 (no package ids), 0 (default), 1 (with locations)
+        #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
+        detail: i32,
+        #[arg(long, default_value_t = 100)]
+        width: usize,
+    },
+    /// Dump the raw decoded protobuf (interned indices and all) as JSON.
+    Raw {
+        file: PathBuf,
+        #[arg(long)]
+        package: Option<String>,
+        /// Print the `Archive` envelope and `ArchivePayload` header only.
+        #[arg(long)]
+        envelope: bool,
+    },
+    /// Run the security checks on the main package of a DAR (or a single dalf).
+    Audit {
+        file: PathBuf,
+        /// Also audit dependency packages (not just the main one).
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
+        /// Exit with status 1 if any finding is at least this severe
+        /// (critical, high, medium, low, info). Useful in CI.
+        #[arg(long)]
+        fail_on: Option<String>,
+    },
+}
+
+struct Loaded {
+    dar: Option<dar::Dar>,
+    pkgs: Vec<LoadedPackage>,
+    main_id: String,
+}
+
+fn load(path: &Path) -> Result<Loaded> {
+    let is_dalf = path.extension().map(|e| e == "dalf").unwrap_or(false);
+    if is_dalf {
+        let bytes = std::fs::read(path)?;
+        let p = archive::load_dalf(&path.display().to_string(), &bytes)?;
+        let id = p.id.clone();
+        return Ok(Loaded {
+            dar: None,
+            pkgs: vec![p],
+            main_id: id,
+        });
+    }
+    let d = dar::read_dar(path)?;
+    let mut pkgs = Vec::new();
+    for (name, bytes) in &d.dalfs {
+        match archive::load_dalf(name, bytes) {
+            Ok(p) => pkgs.push(p),
+            Err(e) => eprintln!("warning: {e:#}"),
+        }
+    }
+    let main_id = match d.main_dalf() {
+        Some(main) => pkgs
+            .iter()
+            .find(|p| p.source == main)
+            .map(|p| p.id.clone())
+            .with_context(|| format!("Main-Dalf {main} could not be decoded"))?,
+        None => bail!("DAR manifest has no Main-Dalf"),
+    };
+    Ok(Loaded {
+        dar: Some(d),
+        pkgs,
+        main_id,
+    })
+}
+
+fn select<'a>(l: &'a Loaded, sel: &Option<String>) -> Result<&'a LoadedPackage> {
+    match sel {
+        None => Ok(l.pkgs.iter().find(|p| p.id == l.main_id).unwrap()),
+        Some(s) => l
+            .pkgs
+            .iter()
+            .find(|p| p.name() == *s || p.id.starts_with(s.as_str()))
+            .with_context(|| format!("no package named or with id prefix {s}")),
+    }
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::Manifest { file } => {
+            let l = load(&file)?;
+            if let Some(d) = &l.dar {
+                println!("== manifest ==");
+                for (k, v) in &d.manifest {
+                    println!("{k}: {v}");
+                }
+                println!("\n== entries ==");
+                for e in &d.entries {
+                    println!("{:>9}  {:<10} {}", e.size, format!("{:?}", e.kind), e.name);
+                }
+            }
+            println!("\n== packages ==");
+            println!(
+                "{:<64}  {:<6} {:<4} {:<9} {:>7}  name-version",
+                "package id", "LF", "hash", "kind", "modules"
+            );
+            let mut pkgs: Vec<&LoadedPackage> = l.pkgs.iter().collect();
+            pkgs.sort_by_key(|p| {
+                (
+                    p.id != l.main_id,
+                    audit::is_sdk_package(&p.name()),
+                    p.name(),
+                )
+            });
+            for p in pkgs {
+                let kind = if p.id == l.main_id {
+                    "MAIN"
+                } else if audit::is_sdk_package(&p.name()) {
+                    "sdk"
+                } else {
+                    "THIRD-PTY"
+                };
+                println!(
+                    "{:<64}  {:<6} {:<4} {:<9} {:>7}  {}-{}{}",
+                    p.id,
+                    p.lf_version(),
+                    if p.hash_ok() { "ok" } else { "BAD" },
+                    kind,
+                    p.pkg.modules.len(),
+                    p.name(),
+                    p.version(),
+                    p.upgrades()
+                        .map(|u| format!(" (upgrades {u})"))
+                        .unwrap_or_default()
+                );
+            }
+        }
+        Cmd::Inspect {
+            file,
+            package,
+            detail,
+            width,
+        } => {
+            let l = load(&file)?;
+            let p = select(&l, &package)?;
+            let pr = pretty::Printer { p, level: detail };
+            println!("{}", pretty::Printer::render(pr.package(), width));
+        }
+        Cmd::Raw {
+            file,
+            package,
+            envelope,
+        } => {
+            let l = load(&file)?;
+            let p = select(&l, &package)?;
+            if envelope {
+                let v = serde_json::json!({
+                    "Archive": {
+                        "hash_function": "SHA256",
+                        "hash": p.id,
+                        "payload": format!("<{} bytes, sha256 = {}>", p.payload_size, p.computed_hash),
+                    },
+                    "ArchivePayload": {
+                        "minor": p.payload.minor,
+                        "patch": p.payload.patch,
+                        "daml_lf_2": "<daml_lf_2.Package, see `raw` without --envelope>",
+                    },
+                    "Package (counts)": {
+                        "modules": p.pkg.modules.len(),
+                        "interned_strings": p.pkg.interned_strings.len(),
+                        "interned_dotted_names": p.pkg.interned_dotted_names.len(),
+                        "interned_types": p.pkg.interned_types.len(),
+                        "interned_kinds": p.pkg.interned_kinds.len(),
+                        "interned_exprs": p.pkg.interned_exprs.len(),
+                    }
+                });
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            } else {
+                println!("{}", serde_json::to_string_pretty(&p.pkg)?);
+            }
+        }
+        Cmd::Audit {
+            file,
+            all,
+            json,
+            fail_on,
+        } => {
+            let l = load(&file)?;
+            let world = audit::World::new(&l.pkgs, &l.main_id);
+            let mut findings = Vec::new();
+            world.audit_dar(&mut findings);
+            let mut summaries = Vec::new();
+            for p in &l.pkgs {
+                if p.id == l.main_id || (all && !audit::is_sdk_package(&p.name())) {
+                    summaries.extend(world.audit_package(p, &mut findings));
+                }
+            }
+            findings.sort_by(|a, b| (a.severity, &a.subject).cmp(&(b.severity, &b.subject)));
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({"findings": findings, "choices": summaries})
+                    )?
+                );
+            } else {
+                println!("== choices and their ledger effects (transitive) ==");
+                for s in &summaries {
+                    println!(
+                        "\n{}/{}  [{}]  {}",
+                        s.template,
+                        s.choice,
+                        if s.consuming {
+                            "consuming"
+                        } else {
+                            "NON-consuming"
+                        },
+                        s.location.clone().unwrap_or_default()
+                    );
+                    println!("  controller: {}", s.controllers.replace('\n', " "));
+                    for (e, via) in &s.effects {
+                        println!("  - {e}  [{via}]");
+                    }
+                }
+                println!("\n== findings ==");
+                for f in &findings {
+                    println!(
+                        "[{:?}] {} :: {}{}\n    {}",
+                        f.severity,
+                        f.rule,
+                        f.subject,
+                        f.location
+                            .as_ref()
+                            .map(|l| format!(" ({l})"))
+                            .unwrap_or_default(),
+                        f.message
+                    );
+                }
+            }
+            if let Some(level) = fail_on {
+                let max = match level.to_lowercase().as_str() {
+                    "critical" => audit::Severity::Critical,
+                    "high" => audit::Severity::High,
+                    "medium" => audit::Severity::Medium,
+                    "low" => audit::Severity::Low,
+                    "info" => audit::Severity::Info,
+                    other => bail!("unknown severity {other}"),
+                };
+                if findings.iter().any(|f| f.severity <= max) {
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
+    Ok(())
+}
