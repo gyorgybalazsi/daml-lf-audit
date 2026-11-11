@@ -1,0 +1,26 @@
+[package]
+name = "dar-audit"
+version = "0.1.0"
+edition = "2021"
+description = "Decode Daml DAR / DALF packages (Daml-LF 2) and run static security checks"
+license = "Apache-2.0"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+hex = "0.4"
+# Daml-LF expressions nest deeply; prost's default recursion limit (100) is too low.
+prost = { version = "0.14", features = ["no-recursion-limit"] }
+pretty = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+prost-build = "0.14"
+protox = "0.10"
+
+[dev-dependencies]
+base64 = "0.22"
+flate2 = "1"

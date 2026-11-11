@@ -1,0 +1,21 @@
+Usage: damlc inspect FILE [-o|--output FILE] [--json] [--detail LEVEL]
+
+  Pretty print a DALF file or the main DALF of a DAR file
+
+Available options:
+  -h,--help                Show this help text
+  FILE                     Input .dalf or .dar file whose contents are read
+  -o,--output FILE         Output file (use '-' for stdout)
+  --json                   Output the raw Protocol Buffer structures as JSON
+  --detail LEVEL           Detail level of the pretty printed output (default:
+                           0)
+
+==== inspect-dar ====
+Usage: damlc inspect-dar FILE [--json]
+
+  Inspect a DAR archive
+
+Available options:
+  -h,--help                Show this help text
+  FILE                     Input .dar file whose contents are read
+  --json                   Output the information in JSON

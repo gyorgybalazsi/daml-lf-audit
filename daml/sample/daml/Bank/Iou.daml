@@ -1,0 +1,36 @@
+-- The "well behaved" reference template.
+module Bank.Iou where
+
+import Bank.Asset
+
+template Iou
+  with
+    issuer   : Party
+    owner    : Party
+    amount   : Decimal
+    currency : Text
+  where
+    signatory issuer
+    observer owner
+    ensure amount > 0.0
+
+    choice Transfer : ContractId Iou
+      with
+        newOwner : Party
+      controller owner
+      do create this with owner = newOwner
+
+    choice Split : (ContractId Iou, ContractId Iou)
+      with
+        splitAmount : Decimal
+      controller owner
+      do
+        assertMsg "split amount must be positive" (splitAmount > 0.0)
+        assertMsg "split amount too large" (splitAmount < amount)
+        a <- create this with amount = splitAmount
+        b <- create this with amount = amount - splitAmount
+        pure (a, b)
+
+    interface instance Asset for Iou where
+      view = AssetView with holder = owner; amount
+      setHolder p = toInterface @Asset (this with owner = p)

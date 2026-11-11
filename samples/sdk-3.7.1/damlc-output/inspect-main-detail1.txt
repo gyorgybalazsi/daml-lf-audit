@@ -1,0 +1,2649 @@
+package d089cfefa76e6092bf0308ff30fb4ae04f3f2ba0c586b3356173899332f4f8c4
+daml-lf 2.3
+metadata dar-audit-sample-1.0.0
+imports Right {5aee9b21b8e9a4c4975b5f4c4198e6e6e8469df49e2010820e792f393db870f4,91e167fa7a256f21f990c526a0a0df840e99aeef0e67dc1f5415b0309486de74,9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69,a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db,ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877,c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a}
+
+module Bank.Iou where
+@location(22:11-24:29)
+record @serializable Split = {splitAmount : Numeric 10}
+@location(16:11-18:24)
+record @serializable Transfer = {newOwner : Party}
+@location(5:9-10:19)
+record @serializable Iou =
+  {issuer : Party;
+   owner : Party;
+   amount : Numeric 10;
+   currency : Text}
+@location(24:8-24:19)
+def $sel:splitAmount:Split : Bank.Iou:Split -> Numeric 10 =
+  \(ds : Bank.Iou:Split).
+    @location(24:8-24:19) (Bank.Iou:Split.splitAmount ds)
+@location(8:4-8:9)
+def $sel:owner:Iou : Bank.Iou:Iou -> Party =
+  \(ds : Bank.Iou:Iou). @location(8:4-8:9) (Bank.Iou:Iou.owner ds)
+@location(18:8-18:16)
+def $sel:newOwner:Transfer : Bank.Iou:Transfer -> Party =
+  \(ds : Bank.Iou:Transfer).
+    @location(18:8-18:16) (Bank.Iou:Transfer.newOwner ds)
+@location(7:4-7:10)
+def $sel:issuer:Iou : Bank.Iou:Iou -> Party =
+  \(ds : Bank.Iou:Iou). @location(7:4-7:10) (Bank.Iou:Iou.issuer ds)
+@location(10:4-10:12)
+def $sel:currency:Iou : Bank.Iou:Iou -> Text =
+  \(ds : Bank.Iou:Iou).
+    @location(10:4-10:12) (Bank.Iou:Iou.currency ds)
+@location(9:4-9:10)
+def $sel:amount:Iou : Bank.Iou:Iou -> Numeric 10 =
+  \(ds : Bank.Iou:Iou). @location(9:4-9:10) (Bank.Iou:Iou.amount ds)
+def $fSetField"splitAmount"SplitNumeric : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_splitAmount :
+                                                                                                                                                                                                                                                  Unit>) Bank.Iou:Split (Numeric 10) =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Numeric 10) ($$v2 : Bank.Iou:Split).
+       Bank.Iou:Split {$$v2 with splitAmount = $$v1}>
+def $fSetField"owner"IouParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_owner :
+                                                                                                                                                                                                                                        Unit>) Bank.Iou:Iou Party =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Party) ($$v2 : Bank.Iou:Iou).
+       Bank.Iou:Iou {$$v2 with owner = $$v1}>
+def $fSetField"newOwner"TransferParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_newOwner :
+                                                                                                                                                                                                                                                Unit>) Bank.Iou:Transfer Party =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Party) ($$v2 : Bank.Iou:Transfer).
+       Bank.Iou:Transfer {$$v2 with newOwner = $$v1}>
+def $fSetField"issuer"IouParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_issuer :
+                                                                                                                                                                                                                                         Unit>) Bank.Iou:Iou Party =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Party) ($$v2 : Bank.Iou:Iou).
+       Bank.Iou:Iou {$$v2 with issuer = $$v1}>
+def $fSetField"currency"IouText : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_currency :
+                                                                                                                                                                                                                                          Unit>) Bank.Iou:Iou Text =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Text) ($$v2 : Bank.Iou:Iou).
+       Bank.Iou:Iou {$$v2 with currency = $$v1}>
+def $fSetField"amount"IouNumeric : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_amount :
+                                                                                                                                                                                                                                           Unit>) Bank.Iou:Iou (Numeric 10) =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Numeric 10) ($$v2 : Bank.Iou:Iou).
+       Bank.Iou:Iou {$$v2 with amount = $$v1}>
+def $fHasToInterfaceIouAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Interface:HasToInterface Bank.Iou:Iou Bank.Asset:Asset =
+  <m__toInterface =
+     \(_ : Unit) (t : Bank.Iou:Iou).
+       to_interface @Bank.Asset:Asset @Bank.Iou:Iou t>
+def $fHasToAnyTemplateIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasToAnyTemplate Bank.Iou:Iou =
+  <m__toAnyTemplate =
+     \(_ : Unit) (template : Bank.Iou:Iou).
+       to_any @Bank.Iou:Iou template>
+def $$sc_$fHasToAnyChoiceIouTransferContractId_1 : Bank.Iou:Transfer -> Any =
+  \(choice : Bank.Iou:Transfer). to_any @Bank.Iou:Transfer choice
+def $$sc_$fHasToAnyChoiceIouTransferContractId_2 : forall (proxy : * -> *). proxy Bank.Iou:Iou -> Bank.Iou:Transfer -> Any =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Iou:Iou).
+      Bank.Iou:$$sc_$fHasToAnyChoiceIouTransferContractId_1
+def $fHasToAnyChoiceIouTransferContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasToAnyChoice Bank.Iou:Iou Bank.Iou:Transfer (ContractId Bank.Iou:Iou) =
+  <m__toAnyChoice =
+     \(_ : Unit). Bank.Iou:$$sc_$fHasToAnyChoiceIouTransferContractId_2>
+def $$sc_$fHasToAnyChoiceIouSplit(,)_1 : Bank.Iou:Split -> Any =
+  \(choice : Bank.Iou:Split). to_any @Bank.Iou:Split choice
+def $$sc_$fHasToAnyChoiceIouSplit(,)_2 : forall (proxy : * -> *). proxy Bank.Iou:Iou -> Bank.Iou:Split -> Any =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Iou:Iou).
+      Bank.Iou:$$sc_$fHasToAnyChoiceIouSplit(,)_1
+def $fHasToAnyChoiceIouSplit(,) : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasToAnyChoice Bank.Iou:Iou Bank.Iou:Split (5aee9b21b8e9a4c4975b5f4c4198e6e6e8469df49e2010820e792f393db870f4:DA.Types:Tuple2 (ContractId Bank.Iou:Iou) (ContractId Bank.Iou:Iou)) =
+  <m__toAnyChoice =
+     \(_ : Unit). Bank.Iou:$$sc_$fHasToAnyChoiceIouSplit(,)_2>
+def $$sc_$fHasToAnyChoiceIouArchive()_1 : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> Any =
+  \(choice : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+    to_any
+      @9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive
+      choice
+def $$sc_$fHasToAnyChoiceIouArchive()_2 : forall (proxy : * -> *). proxy Bank.Iou:Iou -> 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> Any =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Iou:Iou).
+      Bank.Iou:$$sc_$fHasToAnyChoiceIouArchive()_1
+def $fHasToAnyChoiceIouArchive() : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasToAnyChoice Bank.Iou:Iou 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive Unit =
+  <m__toAnyChoice =
+     \(_ : Unit). Bank.Iou:$$sc_$fHasToAnyChoiceIouArchive()_2>
+def $$sc_$fHasTemplateTypeRepIou_1 : forall (proxy : * -> *). proxy Bank.Iou:Iou -> TypeRep =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Iou:Iou). type_rep @Bank.Iou:Iou
+def $fHasTemplateTypeRepIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasTemplateTypeRep Bank.Iou:Iou =
+  <m__templateTypeRep =
+     \(_ : Unit). Bank.Iou:$$sc_$fHasTemplateTypeRepIou_1>
+def $fHasFromAnyTemplateIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFromAnyTemplate Bank.Iou:Iou =
+  <m__fromAnyTemplate =
+     \(_ : Unit) (any : Any). from_any @Bank.Iou:Iou any>
+def $$sc_$fHasFromAnyChoiceIouTransferContractId_1 : Any -> Optional Bank.Iou:Transfer =
+  \(any : Any). from_any @Bank.Iou:Transfer any
+def $$sc_$fHasFromAnyChoiceIouTransferContractId_2 : forall (proxy : * -> *). proxy Bank.Iou:Iou -> Any -> Optional Bank.Iou:Transfer =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Iou:Iou).
+      Bank.Iou:$$sc_$fHasFromAnyChoiceIouTransferContractId_1
+def $fHasFromAnyChoiceIouTransferContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFromAnyChoice Bank.Iou:Iou Bank.Iou:Transfer (ContractId Bank.Iou:Iou) =
+  <m__fromAnyChoice =
+     \(_ : Unit).
+       Bank.Iou:$$sc_$fHasFromAnyChoiceIouTransferContractId_2>
+def $$sc_$fHasFromAnyChoiceIouSplit(,)_1 : Any -> Optional Bank.Iou:Split =
+  \(any : Any). from_any @Bank.Iou:Split any
+def $$sc_$fHasFromAnyChoiceIouSplit(,)_2 : forall (proxy : * -> *). proxy Bank.Iou:Iou -> Any -> Optional Bank.Iou:Split =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Iou:Iou).
+      Bank.Iou:$$sc_$fHasFromAnyChoiceIouSplit(,)_1
+def $fHasFromAnyChoiceIouSplit(,) : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFromAnyChoice Bank.Iou:Iou Bank.Iou:Split (5aee9b21b8e9a4c4975b5f4c4198e6e6e8469df49e2010820e792f393db870f4:DA.Types:Tuple2 (ContractId Bank.Iou:Iou) (ContractId Bank.Iou:Iou)) =
+  <m__fromAnyChoice =
+     \(_ : Unit). Bank.Iou:$$sc_$fHasFromAnyChoiceIouSplit(,)_2>
+def $$sc_$fHasFromAnyChoiceIouArchive()_1 : Any -> Optional 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive =
+  \(any : Any).
+    from_any
+      @9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive
+      any
+def $$sc_$fHasFromAnyChoiceIouArchive()_2 : forall (proxy : * -> *). proxy Bank.Iou:Iou -> Any -> Optional 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Iou:Iou).
+      Bank.Iou:$$sc_$fHasFromAnyChoiceIouArchive()_1
+def $fHasFromAnyChoiceIouArchive() : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFromAnyChoice Bank.Iou:Iou 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive Unit =
+  <m__fromAnyChoice =
+     \(_ : Unit). Bank.Iou:$$sc_$fHasFromAnyChoiceIouArchive()_2>
+def $fHasFetchIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFetch Bank.Iou:Iou =
+  <m_fetch =
+     \(_ : Unit) (this : ContractId Bank.Iou:Iou).
+       fetch @Bank.Iou:Iou this>
+def $fHasExerciseIouTransferContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasExercise Bank.Iou:Iou Bank.Iou:Transfer (ContractId Bank.Iou:Iou) =
+  <m_exercise =
+     \(_ : Unit) (this : ContractId Bank.Iou:Iou) (arg : Bank.Iou:Transfer).
+       exercise @Bank.Iou:Iou Transfer this arg>
+def $fHasExerciseIouSplit(,) : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasExercise Bank.Iou:Iou Bank.Iou:Split (5aee9b21b8e9a4c4975b5f4c4198e6e6e8469df49e2010820e792f393db870f4:DA.Types:Tuple2 (ContractId Bank.Iou:Iou) (ContractId Bank.Iou:Iou)) =
+  <m_exercise =
+     \(_ : Unit) (this : ContractId Bank.Iou:Iou) (arg : Bank.Iou:Split).
+       exercise @Bank.Iou:Iou Split this arg>
+def $fHasExerciseIouArchive() : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasExercise Bank.Iou:Iou 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive Unit =
+  <m_exercise =
+     \(_ : Unit) (this : ContractId Bank.Iou:Iou) (arg : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+       exercise @Bank.Iou:Iou Archive this arg>
+def $fHasCreateIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasCreate Bank.Iou:Iou =
+  <m_create =
+     \(_ : Unit) (this : Bank.Iou:Iou). create @Bank.Iou:Iou this>
+def $fGetField"splitAmount"SplitNumeric : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_splitAmount :
+                                                                                                                                                                                                                                                  Unit>) Bank.Iou:Split (Numeric 10) =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Iou:Split).
+       Bank.Iou:Split.splitAmount $$v1>
+def $fGetField"owner"IouParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_owner :
+                                                                                                                                                                                                                                        Unit>) Bank.Iou:Iou Party =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Iou:Iou). Bank.Iou:Iou.owner $$v1>
+def $fGetField"newOwner"TransferParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_newOwner :
+                                                                                                                                                                                                                                                Unit>) Bank.Iou:Transfer Party =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Iou:Transfer).
+       Bank.Iou:Transfer.newOwner $$v1>
+def $fGetField"issuer"IouParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_issuer :
+                                                                                                                                                                                                                                         Unit>) Bank.Iou:Iou Party =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Iou:Iou). Bank.Iou:Iou.issuer $$v1>
+def $fGetField"currency"IouText : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_currency :
+                                                                                                                                                                                                                                          Unit>) Bank.Iou:Iou Text =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Iou:Iou). Bank.Iou:Iou.currency $$v1>
+def $fGetField"amount"IouNumeric : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_amount :
+                                                                                                                                                                                                                                           Unit>) Bank.Iou:Iou (Numeric 10) =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Iou:Iou). Bank.Iou:Iou.amount $$v1>
+def $dAdditive : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Num:Additive (Numeric 10) =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Num:$fAdditiveNumeric
+    @10
+    c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$fNumericScale10
+@location(0:0-0:0)
+def $cunsafeFromInterface : ContractId Bank.Asset:Asset -> Bank.Asset:Asset -> Bank.Iou:Iou =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Err:error
+    @(ContractId Bank.Asset:Asset -> Bank.Asset:Asset -> Bank.Iou:Iou)
+    "unsafeFromInterface is not supported anymore, use fromInterface instead"
+def $fHasFromInterfaceIouAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Interface:HasFromInterface Bank.Iou:Iou Bank.Asset:Asset =
+  <m_fromInterface =
+     \(_ : Unit) (i : Bank.Asset:Asset).
+       from_interface @Bank.Asset:Asset @Bank.Iou:Iou i;
+   m_unsafeFromInterface =
+     \(_ : Unit). Bank.Iou:$cunsafeFromInterface>
+def $d(%,,%) : <s_1 :
+                  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Interface:HasInterfaceTypeRep Bank.Asset:Asset;
+                s_2 :
+                  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Interface:HasToInterface Bank.Iou:Iou Bank.Asset:Asset;
+                s_3 :
+                  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Interface:HasFromInterface Bank.Iou:Iou Bank.Asset:Asset> =
+  <s_1 = Bank.Asset:$fHasInterfaceTypeRepAsset;
+   s_2 = Bank.Iou:$fHasToInterfaceIouAsset;
+   s_3 = Bank.Iou:$fHasFromInterfaceIouAsset>
+@location(0:0-0:0)
+def $csignatory : Bank.Iou:Iou -> List Party =
+  \(this : Bank.Iou:Iou).
+    @location(12:4-12:20)
+      (let ds : Party = Bank.Iou:Iou.issuer this
+       in @location(12:4-12:20)
+            (a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:$ctoParties
+               (@location(12:14-12:20) ds)))
+def $fHasSignatoryIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasSignatory Bank.Iou:Iou =
+  <m_signatory = \(_ : Unit). Bank.Iou:$csignatory>
+def $$sc_$cshowsPrec2_1 : Party -> Text -> Text =
+  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.LF:$cshowsPrec3
+    0
+def $$sc_$cshowsPrec2_2 : Numeric 10 -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$cshowsPrec1
+    @10
+    0
+def $$sc_$cshowsPrec2_3 : Text -> Text -> Text =
+  @location(125:2-125:27)
+    c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show.Text:showsPrecText
+    0
+def $$sc_$cshowsPrec2_4 : Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+    "}"
+def $$sc_$cshowsPrec2_5 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "currency = ")
+def $$sc_$cshowsPrec2_6 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showCommaSpace
+def $$sc_$cshowsPrec2_7 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "amount = ")
+def $$sc_$cshowsPrec2_8 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "owner = ")
+def $$sc_$cshowsPrec2_9 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "issuer = ")
+def $$sc_$cshowsPrec2_10 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "Iou {")
+@location(5:9-5:12)
+def $cshowsPrec2 : Int64 -> Bank.Iou:Iou -> Text -> Text =
+  \(a : Int64) (ds : Bank.Iou:Iou).
+    @location(5:9-5:12)
+      (let b1 : Party = Bank.Iou:Iou.issuer ds
+           b2 : Party = Bank.Iou:Iou.owner ds
+           b3 : Numeric 10 = Bank.Iou:Iou.amount ds
+           b4 : Text = Bank.Iou:Iou.currency ds
+       in c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showParen
+            (GREATER_EQ @Int64 a 11)
+            (Bank.Iou:$$sc_$cshowsPrec2_10
+               (Bank.Iou:$$sc_$cshowsPrec2_9
+                  (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                     @Text
+                     @Text
+                     @Text
+                     (Bank.Iou:$$sc_$cshowsPrec2_1 b1)
+                     (Bank.Iou:$$sc_$cshowsPrec2_6
+                        (Bank.Iou:$$sc_$cshowsPrec2_8
+                           (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                              @Text
+                              @Text
+                              @Text
+                              (Bank.Iou:$$sc_$cshowsPrec2_1 b2)
+                              (Bank.Iou:$$sc_$cshowsPrec2_6
+                                 (Bank.Iou:$$sc_$cshowsPrec2_7
+                                    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                                       @Text
+                                       @Text
+                                       @Text
+                                       (Bank.Iou:$$sc_$cshowsPrec2_2 b3)
+                                       (Bank.Iou:$$sc_$cshowsPrec2_6
+                                          (Bank.Iou:$$sc_$cshowsPrec2_5
+                                             (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                                                @Text
+                                                @Text
+                                                @Text
+                                                (Bank.Iou:$$sc_$cshowsPrec2_3 b4)
+                                                Bank.Iou:$$sc_$cshowsPrec2_4)))))))))))))
+def $$sc_$cshowsPrec1_1 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "newOwner = ")
+def $$sc_$cshowsPrec1_2 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "Transfer {")
+@location(16:11-16:19)
+def $cshowsPrec1 : Int64 -> Bank.Iou:Transfer -> Text -> Text =
+  \(a : Int64) (ds : Bank.Iou:Transfer).
+    @location(16:11-16:19)
+      (let b1 : Party = Bank.Iou:Transfer.newOwner ds
+       in c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showParen
+            (GREATER_EQ @Int64 a 11)
+            (Bank.Iou:$$sc_$cshowsPrec1_2
+               (Bank.Iou:$$sc_$cshowsPrec1_1
+                  (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                     @Text
+                     @Text
+                     @Text
+                     (Bank.Iou:$$sc_$cshowsPrec2_1 b1)
+                     Bank.Iou:$$sc_$cshowsPrec2_4))))
+def $$sc_$cshowsPrec_1 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "splitAmount = ")
+def $$sc_$cshowsPrec_2 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "Split {")
+@location(22:11-22:16)
+def $cshowsPrec : Int64 -> Bank.Iou:Split -> Text -> Text =
+  \(a : Int64) (ds : Bank.Iou:Split).
+    @location(22:11-22:16)
+      (let b1 : Numeric 10 = Bank.Iou:Split.splitAmount ds
+       in c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showParen
+            (GREATER_EQ @Int64 a 11)
+            (Bank.Iou:$$sc_$cshowsPrec_2
+               (Bank.Iou:$$sc_$cshowsPrec_1
+                  (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                     @Text
+                     @Text
+                     @Text
+                     (Bank.Iou:$$sc_$cshowsPrec2_2 b1)
+                     Bank.Iou:$$sc_$cshowsPrec2_4))))
+@location(5:9-5:12)
+def $cshow2 : Bank.Iou:Iou -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshow
+    @Bank.Iou:Iou
+    Bank.Iou:$fShowIou
+@location(5:9-5:12)
+def $fShowIou : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:Show Bank.Iou:Iou =
+  <m_showsPrec = \(_ : Unit). Bank.Iou:$cshowsPrec2;
+   m_show = \(_ : Unit). Bank.Iou:$cshow2;
+   m_showList = \(_ : Unit). Bank.Iou:$cshowList2>
+@location(5:9-5:12)
+def $cshowList2 : List Bank.Iou:Iou -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshowList
+    @Bank.Iou:Iou
+    Bank.Iou:$fShowIou
+@location(16:11-16:19)
+def $cshow1 : Bank.Iou:Transfer -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshow
+    @Bank.Iou:Transfer
+    Bank.Iou:$fShowTransfer
+@location(16:11-16:19)
+def $fShowTransfer : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:Show Bank.Iou:Transfer =
+  <m_showsPrec = \(_ : Unit). Bank.Iou:$cshowsPrec1;
+   m_show = \(_ : Unit). Bank.Iou:$cshow1;
+   m_showList = \(_ : Unit). Bank.Iou:$cshowList1>
+@location(16:11-16:19)
+def $cshowList1 : List Bank.Iou:Transfer -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshowList
+    @Bank.Iou:Transfer
+    Bank.Iou:$fShowTransfer
+@location(22:11-22:16)
+def $cshow : Bank.Iou:Split -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshow
+    @Bank.Iou:Split
+    Bank.Iou:$fShowSplit
+@location(22:11-22:16)
+def $fShowSplit : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:Show Bank.Iou:Split =
+  <m_showsPrec = \(_ : Unit). Bank.Iou:$cshowsPrec;
+   m_show = \(_ : Unit). Bank.Iou:$cshow;
+   m_showList = \(_ : Unit). Bank.Iou:$cshowList>
+@location(22:11-22:16)
+def $cshowList : List Bank.Iou:Split -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshowList
+    @Bank.Iou:Split
+    Bank.Iou:$fShowSplit
+@location(0:0-0:0)
+def $cobserver : Bank.Iou:Iou -> List Party =
+  \(this : Bank.Iou:Iou).
+    @location(13:4-13:18)
+      (let ds1 : Party = Bank.Iou:Iou.owner this
+       in @location(13:4-13:18)
+            (a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:$ctoParties
+               (@location(13:13-13:18) ds1)))
+def $fHasObserverIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasObserver Bank.Iou:Iou =
+  <m_observer = \(_ : Unit). Bank.Iou:$cobserver>
+@location(0:0-0:0)
+def $censure : Bank.Iou:Iou -> Bool =
+  \(this : Bank.Iou:Iou).
+    @location(14:4-14:23)
+      (let ds2 : Numeric 10 = Bank.Iou:Iou.amount this
+       in @location(14:4-14:23)
+            ((/\(n1 : nat). GREATER @(Numeric n1))
+               @10
+               (@location(14:11-14:17) ds2)
+               (@location(14:20-14:23) 0.0000000000)))
+def $fHasEnsureIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasEnsure Bank.Iou:Iou =
+  <m_ensure = \(_ : Unit). Bank.Iou:$censure>
+def $$sc_$carchive_1 : ContractId Bank.Iou:Iou -> 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> Update Unit =
+  \(this : ContractId Bank.Iou:Iou) (arg : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+    exercise @Bank.Iou:Iou Archive this arg
+def $$sc_$carchive_2 : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive =
+  9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive
+    {}
+@location(0:0-0:0)
+def $carchive : ContractId Bank.Iou:Iou -> Update Unit =
+  \(cid : ContractId Bank.Iou:Iou).
+    Bank.Iou:$$sc_$carchive_1 cid Bank.Iou:$$sc_$carchive_2
+def $fHasArchiveIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasArchive Bank.Iou:Iou =
+  <m_archive = \(_ : Unit). Bank.Iou:$carchive>
+@location(0:0-0:0)
+def $c_isInterfaceType : forall (proxy : * -> *). proxy Bank.Iou:Iou -> Bool =
+  /\(proxy : * -> *). \(ds : proxy Bank.Iou:Iou). false
+def $fHasIsInterfaceTypeIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Desugar:HasIsInterfaceType Bank.Iou:Iou =
+  <m__isInterfaceType = \(_ : Unit). Bank.Iou:$c_isInterfaceType>
+@location(5:9-5:12)
+def $c==2 : Bank.Iou:Iou -> Bank.Iou:Iou -> Bool =
+  \(ds : Bank.Iou:Iou) (ds1 : Bank.Iou:Iou).
+    @location(5:9-5:12)
+      (let a1 : Party = Bank.Iou:Iou.issuer ds
+           a2 : Party = Bank.Iou:Iou.owner ds
+           a3 : Numeric 10 = Bank.Iou:Iou.amount ds
+           a4 : Text = Bank.Iou:Iou.currency ds
+           b1 : Party = Bank.Iou:Iou.issuer ds1
+           b2 : Party = Bank.Iou:Iou.owner ds1
+           b3 : Numeric 10 = Bank.Iou:Iou.amount ds1
+           b4 : Text = Bank.Iou:Iou.currency ds1
+       in case EQUAL @Party a1 b1 of
+            true ->
+              case EQUAL @Party a2 b2 of
+                true ->
+                  case (/\(n1 : nat). EQUAL @(Numeric n1)) @10 a3 b3 of
+                    true -> EQUAL @Text a4 b4
+                    false -> false
+                false -> false
+            false -> false)
+@location(16:11-16:19)
+def $c==1 : Bank.Iou:Transfer -> Bank.Iou:Transfer -> Bool =
+  \(ds : Bank.Iou:Transfer) (ds1 : Bank.Iou:Transfer).
+    @location(16:11-16:19)
+      (let a1 : Party = Bank.Iou:Transfer.newOwner ds
+           b1 : Party = Bank.Iou:Transfer.newOwner ds1
+       in EQUAL @Party a1 b1)
+@location(22:11-22:16)
+def $c== : Bank.Iou:Split -> Bank.Iou:Split -> Bool =
+  \(ds : Bank.Iou:Split) (ds1 : Bank.Iou:Split).
+    @location(22:11-22:16)
+      (let a1 : Numeric 10 = Bank.Iou:Split.splitAmount ds
+           b1 : Numeric 10 = Bank.Iou:Split.splitAmount ds1
+       in (/\(n1 : nat). EQUAL @(Numeric n1)) @10 a1 b1)
+@location(5:9-5:12)
+def $c/=2 : Bank.Iou:Iou -> Bank.Iou:Iou -> Bool =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$dm/=
+    @Bank.Iou:Iou
+    Bank.Iou:$fEqIou
+@location(5:9-5:12)
+def $fEqIou : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:Eq Bank.Iou:Iou =
+  <m_== = \(_ : Unit). Bank.Iou:$c==2;
+   m_/= = \(_ : Unit). Bank.Iou:$c/=2>
+@location(16:11-16:19)
+def $c/=1 : Bank.Iou:Transfer -> Bank.Iou:Transfer -> Bool =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$dm/=
+    @Bank.Iou:Transfer
+    Bank.Iou:$fEqTransfer
+@location(16:11-16:19)
+def $fEqTransfer : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:Eq Bank.Iou:Transfer =
+  <m_== = \(_ : Unit). Bank.Iou:$c==1;
+   m_/= = \(_ : Unit). Bank.Iou:$c/=1>
+@location(22:11-22:16)
+def $c/= : Bank.Iou:Split -> Bank.Iou:Split -> Bool =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$dm/=
+    @Bank.Iou:Split
+    Bank.Iou:$fEqSplit
+@location(22:11-22:16)
+def $fEqSplit : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:Eq Bank.Iou:Split =
+  <m_== = \(_ : Unit). Bank.Iou:$c==;
+   m_/= = \(_ : Unit). Bank.Iou:$c/=>
+@location(16:11-16:19)
+def $WTransfer : Party -> Bank.Iou:Transfer =
+  \(dt_a1Ib : Party). Bank.Iou:Transfer {newOwner = dt_a1Ib}
+@location(22:11-22:16)
+def $WSplit : Numeric 10 -> Bank.Iou:Split =
+  \(dt_a1IP : Numeric 10). Bank.Iou:Split {splitAmount = dt_a1IP}
+@location(5:9-5:12)
+def $WIou : Party -> Party -> Numeric 10 -> Text -> Bank.Iou:Iou =
+  \(dt_a1Gs : Party) (dt_a1Gt : Party) (dt_a1Gu : Numeric 10) (dt_a1Gv : Text).
+    Bank.Iou:Iou
+      {issuer = dt_a1Gs;
+       owner = dt_a1Gt;
+       amount = dt_a1Gu;
+       currency = dt_a1Gv}
+def $$imports : <_1 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>;
+                       _2 : <Internal : Unit>;
+                       _3 : <Exception : Unit>>>;
+                 _2 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>; _2 : <Internal : Unit>; _3 : <Fail : Unit>>>;
+                 _3 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>;
+                       _2 : <Internal : Unit>;
+                       _3 : <Interface : Unit>;
+                       _4 : <AnyView : Unit>>>;
+                 _4 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>; _2 : <Internal : Unit>; _3 : <Prelude : Unit>>>;
+                 _5 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>;
+                       _2 : <Internal : Unit>;
+                       _3 : <Serializable : Unit>;
+                       _4 : <Instances : Unit>>>;
+                 _6 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>;
+                       _2 : <Internal : Unit>;
+                       _3 : <Template : Unit>;
+                       _4 : <Functions : Unit>>>> =
+  ERROR
+    @<_1 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>;
+            _2 : <Internal : Unit>;
+            _3 : <Exception : Unit>>>;
+      _2 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>; _2 : <Internal : Unit>; _3 : <Fail : Unit>>>;
+      _3 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>;
+            _2 : <Internal : Unit>;
+            _3 : <Interface : Unit>;
+            _4 : <AnyView : Unit>>>;
+      _4 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>; _2 : <Internal : Unit>; _3 : <Prelude : Unit>>>;
+      _5 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>;
+            _2 : <Internal : Unit>;
+            _3 : <Serializable : Unit>;
+            _4 : <Instances : Unit>>>;
+      _6 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>;
+            _2 : <Internal : Unit>;
+            _3 : <Template : Unit>;
+            _4 : <Functions : Unit>>>>
+    "undefined"
+def $$explicitExports : Unit = ERROR @Unit "undefined"
+def $$explicitExport2 : <ExportInfoTC :
+                           <_1 :
+                              <_1 : Unit;
+                               _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                               _3 : <_1 : <TcClsName : Unit>; _2 : <Iou : Unit>>>;
+                            _2 :
+                              <_1 :
+                                 <_1 : Unit;
+                                  _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                                  _3 : <_1 : <DataName : Unit>; _2 : <Iou : Unit>>>>;
+                            _3 :
+                              <_1 :
+                                 <_1 : <amount : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                                     _3 : <_1 : <VarName : Unit>; _2 : <$sel:amount:Iou : Unit>>>>;
+                               _2 :
+                                 <_1 : <currency : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                                     _3 :
+                                       <_1 : <VarName : Unit>; _2 : <$sel:currency:Iou : Unit>>>>;
+                               _3 :
+                                 <_1 : <issuer : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                                     _3 : <_1 : <VarName : Unit>; _2 : <$sel:issuer:Iou : Unit>>>>;
+                               _4 :
+                                 <_1 : <owner : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                                     _3 :
+                                       <_1 : <VarName : Unit>; _2 : <$sel:owner:Iou : Unit>>>>>>> =
+  ERROR
+    @<ExportInfoTC :
+        <_1 :
+           <_1 : Unit;
+            _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+            _3 : <_1 : <TcClsName : Unit>; _2 : <Iou : Unit>>>;
+         _2 :
+           <_1 :
+              <_1 : Unit;
+               _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+               _3 : <_1 : <DataName : Unit>; _2 : <Iou : Unit>>>>;
+         _3 :
+           <_1 :
+              <_1 : <amount : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                  _3 : <_1 : <VarName : Unit>; _2 : <$sel:amount:Iou : Unit>>>>;
+            _2 :
+              <_1 : <currency : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                  _3 : <_1 : <VarName : Unit>; _2 : <$sel:currency:Iou : Unit>>>>;
+            _3 :
+              <_1 : <issuer : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                  _3 : <_1 : <VarName : Unit>; _2 : <$sel:issuer:Iou : Unit>>>>;
+            _4 :
+              <_1 : <owner : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                  _3 : <_1 : <VarName : Unit>; _2 : <$sel:owner:Iou : Unit>>>>>>>
+    "undefined"
+def $$explicitExport1 : <ExportInfoTC :
+                           <_1 :
+                              <_1 : Unit;
+                               _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                               _3 : <_1 : <TcClsName : Unit>; _2 : <Transfer : Unit>>>;
+                            _2 :
+                              <_1 :
+                                 <_1 : Unit;
+                                  _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                                  _3 : <_1 : <DataName : Unit>; _2 : <Transfer : Unit>>>>;
+                            _3 :
+                              <_1 :
+                                 <_1 : <newOwner : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                                     _3 :
+                                       <_1 : <VarName : Unit>;
+                                        _2 : <$sel:newOwner:Transfer : Unit>>>>>>> =
+  ERROR
+    @<ExportInfoTC :
+        <_1 :
+           <_1 : Unit;
+            _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+            _3 : <_1 : <TcClsName : Unit>; _2 : <Transfer : Unit>>>;
+         _2 :
+           <_1 :
+              <_1 : Unit;
+               _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+               _3 : <_1 : <DataName : Unit>; _2 : <Transfer : Unit>>>>;
+         _3 :
+           <_1 :
+              <_1 : <newOwner : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                  _3 :
+                    <_1 : <VarName : Unit>; _2 : <$sel:newOwner:Transfer : Unit>>>>>>>
+    "undefined"
+def $$explicitExport0 : <ExportInfoTC :
+                           <_1 :
+                              <_1 : Unit;
+                               _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                               _3 : <_1 : <TcClsName : Unit>; _2 : <Split : Unit>>>;
+                            _2 :
+                              <_1 :
+                                 <_1 : Unit;
+                                  _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                                  _3 : <_1 : <DataName : Unit>; _2 : <Split : Unit>>>>;
+                            _3 :
+                              <_1 :
+                                 <_1 : <splitAmount : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                                     _3 :
+                                       <_1 : <VarName : Unit>;
+                                        _2 : <$sel:splitAmount:Split : Unit>>>>>>> =
+  ERROR
+    @<ExportInfoTC :
+        <_1 :
+           <_1 : Unit;
+            _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+            _3 : <_1 : <TcClsName : Unit>; _2 : <Split : Unit>>>;
+         _2 :
+           <_1 :
+              <_1 : Unit;
+               _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+               _3 : <_1 : <DataName : Unit>; _2 : <Split : Unit>>>>;
+         _3 :
+           <_1 :
+              <_1 : <splitAmount : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Iou : Unit>>;
+                  _3 :
+                    <_1 : <VarName : Unit>; _2 : <$sel:splitAmount:Split : Unit>>>>>>>
+    "undefined"
+def $$sc_Iou_1 : Bank.Iou:Iou -> Text =
+  Bank.Iou:$fShowIou.m_show unit
+def $$sc_Iou_2 : Text -> Text =
+  APPEND_TEXT "Template precondition violated: "
+def $$sc_Iou_3 : Bank.Iou:Iou -> Bank.Iou:Transfer -> List Party =
+  \(this : Bank.Iou:Iou).
+    let ds1 : Party = Bank.Iou:Iou.owner this
+    in \(arg : Bank.Iou:Transfer).
+         a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:$ctoParties
+           ds1
+def $$sc_Iou_4 : Bank.Iou:Iou -> Update (ContractId Bank.Iou:Iou) =
+  \(this : Bank.Iou:Iou). create @Bank.Iou:Iou this
+def $$sc_Iou_5 : ContractId Bank.Iou:Iou -> Bank.Iou:Iou -> Bank.Iou:Transfer -> Update (ContractId Bank.Iou:Iou) =
+  \(self : ContractId Bank.Iou:Iou) (this : Bank.Iou:Iou) (arg : Bank.Iou:Transfer).
+    let ds4 : Party = Bank.Iou:Transfer.newOwner arg
+    in Bank.Iou:$$sc_Iou_4 (Bank.Iou:Iou {this with owner = ds4})
+def $$sc_Iou_6 : Bank.Iou:Iou -> 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> List Party =
+  \(this : Bank.Iou:Iou) (ds : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+    Bank.Iou:$csignatory this
+def $$sc_Iou_7 : ContractId Bank.Iou:Iou -> Bank.Iou:Iou -> 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> Update Unit =
+  \(ds : ContractId Bank.Iou:Iou) (ds1 : Bank.Iou:Iou) (ds2 : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+    upure @Unit unit
+def $$sc_Iou_8 : Bank.Iou:Iou -> Bank.Iou:Split -> List Party =
+  \(this : Bank.Iou:Iou).
+    let ds1 : Party = Bank.Iou:Iou.owner this
+    in \(arg : Bank.Iou:Split).
+         a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:$ctoParties
+           ds1
+def $$sc_Iou_9 : Bool -> Update Unit =
+  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Assert:assertMsg
+    @Update
+    a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Assert:$fCanAssertUpdate
+    "split amount must be positive"
+def $$sc_Iou_10 : Bool -> Update Unit =
+  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Assert:assertMsg
+    @Update
+    a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Assert:$fCanAssertUpdate
+    "split amount too large"
+def $$sc_Iou_11 : Numeric 10 -> Numeric 10 -> Numeric 10 =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Num:$c-
+    @10
+    c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$fNumericScale10
+def $$sc_Iou_12 : ContractId Bank.Iou:Iou -> Bank.Iou:Iou -> Bank.Iou:Split -> Update (5aee9b21b8e9a4c4975b5f4c4198e6e6e8469df49e2010820e792f393db870f4:DA.Types:Tuple2 (ContractId Bank.Iou:Iou) (ContractId Bank.Iou:Iou)) =
+  \(self : ContractId Bank.Iou:Iou) (this : Bank.Iou:Iou).
+    let ds2 : Numeric 10 = Bank.Iou:Iou.amount this
+    in \(arg : Bank.Iou:Split).
+         let ds4 : Numeric 10 = Bank.Iou:Split.splitAmount arg
+         in ubind _ : Unit =
+                    Bank.Iou:$$sc_Iou_9
+                      ((/\(n1 : nat). GREATER @(Numeric n1)) @10 ds4 0.0000000000)
+                  _ : Unit =
+                    Bank.Iou:$$sc_Iou_10
+                      ((/\(n1 : nat). LESS @(Numeric n1)) @10 ds4 ds2)
+                  a : ContractId Bank.Iou:Iou =
+                    Bank.Iou:$$sc_Iou_4 (Bank.Iou:Iou {this with amount = ds4})
+                  b : ContractId Bank.Iou:Iou =
+                    Bank.Iou:$$sc_Iou_4
+                      (Bank.Iou:Iou {this with amount = Bank.Iou:$$sc_Iou_11 ds2 ds4})
+            in upure
+                 @(5aee9b21b8e9a4c4975b5f4c4198e6e6e8469df49e2010820e792f393db870f4:DA.Types:Tuple2 (ContractId Bank.Iou:Iou) (ContractId Bank.Iou:Iou))
+                 (5aee9b21b8e9a4c4975b5f4c4198e6e6e8469df49e2010820e792f393db870f4:DA.Types:Tuple2
+                    @(ContractId Bank.Iou:Iou)
+                    @(ContractId Bank.Iou:Iou)
+                    {_1 = a; _2 = b})
+def $$sc_Iou_13 : Bank.Iou:Iou -> Bank.Asset:Asset =
+  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Interface:toInterface
+    @Bank.Asset:Asset
+    @Bank.Iou:Iou
+    Bank.Iou:$fHasToInterfaceIouAsset
+def $$sc_Iou_14 : Bank.Iou:Iou -> Party -> Bank.Asset:Asset =
+  \(this : Bank.Iou:Iou) (p : Party).
+    @location(35:20-35:60)
+      (Bank.Iou:$$sc_Iou_13
+         (@location(35:39-35:60)
+            (Bank.Iou:Iou {this with owner = @location(35:58-35:59) p})))
+def $$sc_Iou_15 : Bank.Iou:Iou -> Bank.Asset:AssetView =
+  \(this : Bank.Iou:Iou).
+    let ds1 : Party = Bank.Iou:Iou.owner this
+        ds2 : Numeric 10 = Bank.Iou:Iou.amount this
+    in @location(34:13-34:50)
+         (Bank.Asset:AssetView
+            {holder = @location(34:37-34:42) ds1;
+             amount = @location(34:44-34:50) ds2})
+@location(5:9-10:19)
+template Iou this where
+  signatory Bank.Iou:$csignatory this
+  observer Bank.Iou:$cobserver this
+  ensure case Bank.Iou:$censure this of
+           true -> true
+           false ->
+             throw
+               @Bool
+               @91e167fa7a256f21f990c526a0a0df840e99aeef0e67dc1f5415b0309486de74:DA.Exception.PreconditionFailed:PreconditionFailed
+               (91e167fa7a256f21f990c526a0a0df840e99aeef0e67dc1f5415b0309486de74:DA.Exception.PreconditionFailed:PreconditionFailed
+                  {message = Bank.Iou:$$sc_Iou_2 (Bank.Iou:$$sc_Iou_1 this)})
+  @location(33:4-35:60)
+  interface instance Bank.Asset:Asset for Bank.Iou:Iou
+    setHolder = Bank.Iou:$$sc_Iou_14 this
+  consuming choice Transfer (self : ContractId Bank.Iou:Iou) (arg : Bank.Iou:Transfer) : ContractId Bank.Iou:Iou
+    controller Bank.Iou:$$sc_Iou_3 this arg
+    observer Just (nil @Party)
+    authority Nothing
+    do Bank.Iou:$$sc_Iou_5 self this arg
+  consuming choice Archive (self : ContractId Bank.Iou:Iou) (arg : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive) : Unit
+    controller Bank.Iou:$$sc_Iou_6 this arg
+    observer Just (nil @Party)
+    authority Nothing
+    do Bank.Iou:$$sc_Iou_7 self this arg
+  consuming choice Split (self : ContractId Bank.Iou:Iou) (arg : Bank.Iou:Split) : 5aee9b21b8e9a4c4975b5f4c4198e6e6e8469df49e2010820e792f393db870f4:DA.Types:Tuple2 (ContractId Bank.Iou:Iou) (ContractId Bank.Iou:Iou)
+    controller Bank.Iou:$$sc_Iou_8 this arg
+    observer Just (nil @Party)
+    authority Nothing
+    do Bank.Iou:$$sc_Iou_12 self this arg
+
+module Bank.Asset where
+@location(15:9-17:23)
+record @serializable GiveAway = {newHolder : Party}
+@location(5:0-8:21)
+record @serializable AssetView =
+  {holder : Party; amount : Numeric 10}
+interface Asset
+@location(13:2-13:11)
+def setHolder : Bank.Asset:Asset -> Party -> Bank.Asset:Asset =
+  \(i : Bank.Asset:Asset).
+    call_interface @Bank.Asset:Asset setHolder i
+@location(17:6-17:15)
+def $sel:newHolder:GiveAway : Bank.Asset:GiveAway -> Party =
+  \(ds : Bank.Asset:GiveAway).
+    @location(17:6-17:15) (Bank.Asset:GiveAway.newHolder ds)
+@location(6:4-6:10)
+def $sel:holder:AssetView : Bank.Asset:AssetView -> Party =
+  \(ds : Bank.Asset:AssetView).
+    @location(6:4-6:10) (Bank.Asset:AssetView.holder ds)
+@location(7:4-7:10)
+def $sel:amount:AssetView : Bank.Asset:AssetView -> Numeric 10 =
+  \(ds : Bank.Asset:AssetView).
+    @location(7:4-7:10) (Bank.Asset:AssetView.amount ds)
+def $fSetField"newHolder"GiveAwayParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_newHolder :
+                                                                                                                                                                                                                                                 Unit>) Bank.Asset:GiveAway Party =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Party) ($$v2 : Bank.Asset:GiveAway).
+       Bank.Asset:GiveAway {$$v2 with newHolder = $$v1}>
+def $fSetField"holder"AssetViewParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_holder :
+                                                                                                                                                                                                                                               Unit>) Bank.Asset:AssetView Party =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Party) ($$v2 : Bank.Asset:AssetView).
+       Bank.Asset:AssetView {$$v2 with holder = $$v1}>
+def $fSetField"amount"AssetViewNumeric : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_amount :
+                                                                                                                                                                                                                                                 Unit>) Bank.Asset:AssetView (Numeric 10) =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Numeric 10) ($$v2 : Bank.Asset:AssetView).
+       Bank.Asset:AssetView {$$v2 with amount = $$v1}>
+def $fHasToAnyTemplateAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasToAnyTemplate Bank.Asset:Asset =
+  <m__toAnyTemplate =
+     \(_ : Unit) (template : Bank.Asset:Asset).
+       to_any @Bank.Asset:Asset template>
+def $$sc_$fHasToAnyChoiceAssetGiveAwayContractId_1 : Bank.Asset:GiveAway -> Any =
+  \(choice : Bank.Asset:GiveAway). to_any @Bank.Asset:GiveAway choice
+def $$sc_$fHasToAnyChoiceAssetGiveAwayContractId_2 : forall (proxy : * -> *). proxy Bank.Asset:Asset -> Bank.Asset:GiveAway -> Any =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Asset:Asset).
+      Bank.Asset:$$sc_$fHasToAnyChoiceAssetGiveAwayContractId_1
+def $fHasToAnyChoiceAssetGiveAwayContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasToAnyChoice Bank.Asset:Asset Bank.Asset:GiveAway (ContractId Bank.Asset:Asset) =
+  <m__toAnyChoice =
+     \(_ : Unit).
+       Bank.Asset:$$sc_$fHasToAnyChoiceAssetGiveAwayContractId_2>
+def $$sc_$fHasToAnyChoiceAssetArchive()_1 : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> Any =
+  \(choice : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+    to_any
+      @9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive
+      choice
+def $$sc_$fHasToAnyChoiceAssetArchive()_2 : forall (proxy : * -> *). proxy Bank.Asset:Asset -> 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> Any =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Asset:Asset).
+      Bank.Asset:$$sc_$fHasToAnyChoiceAssetArchive()_1
+def $fHasToAnyChoiceAssetArchive() : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasToAnyChoice Bank.Asset:Asset 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive Unit =
+  <m__toAnyChoice =
+     \(_ : Unit). Bank.Asset:$$sc_$fHasToAnyChoiceAssetArchive()_2>
+def $$sc_$fHasTemplateTypeRepAsset_1 : forall (proxy : * -> *). proxy Bank.Asset:Asset -> TypeRep =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Asset:Asset). type_rep @Bank.Asset:Asset
+def $fHasTemplateTypeRepAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasTemplateTypeRep Bank.Asset:Asset =
+  <m__templateTypeRep =
+     \(_ : Unit). Bank.Asset:$$sc_$fHasTemplateTypeRepAsset_1>
+def $fHasSignatoryAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasSignatory Bank.Asset:Asset =
+  <m_signatory =
+     \(_ : Unit) (this : Bank.Asset:Asset).
+       signatory_interface @Bank.Asset:Asset this>
+def $fHasObserverAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasObserver Bank.Asset:Asset =
+  <m_observer =
+     \(_ : Unit) (this : Bank.Asset:Asset).
+       observer_interface @Bank.Asset:Asset this>
+def $fHasInterfaceViewAssetAssetView : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Interface:HasInterfaceView Bank.Asset:Asset Bank.Asset:AssetView =
+  <m__view =
+     \(_ : Unit) (i : Bank.Asset:Asset). view @Bank.Asset:Asset i>
+def $fHasInterfaceTypeRepAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Interface:HasInterfaceTypeRep Bank.Asset:Asset =
+  <m__interfaceTypeRep =
+     \(_ : Unit) (this : Bank.Asset:Asset).
+       interface_template_type_rep @Bank.Asset:Asset this>
+def $$sc_$fHasFromAnyViewAssetAssetView_1 : Any -> Optional Bank.Asset:AssetView =
+  \(any : Any). from_any @Bank.Asset:AssetView any
+def $$sc_$fHasFromAnyViewAssetAssetView_2 : forall (proxy : * -> *). proxy Bank.Asset:Asset -> Any -> Optional Bank.Asset:AssetView =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Asset:Asset).
+      Bank.Asset:$$sc_$fHasFromAnyViewAssetAssetView_1
+def $fHasFromAnyViewAssetAssetView : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Interface.AnyView:HasFromAnyView Bank.Asset:Asset Bank.Asset:AssetView =
+  <m__fromAnyView =
+     \(_ : Unit). Bank.Asset:$$sc_$fHasFromAnyViewAssetAssetView_2>
+def $fHasFromAnyTemplateAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFromAnyTemplate Bank.Asset:Asset =
+  <m__fromAnyTemplate =
+     \(_ : Unit) (any : Any). from_any @Bank.Asset:Asset any>
+def $$sc_$fHasFromAnyChoiceAssetGiveAwayContractId_1 : Any -> Optional Bank.Asset:GiveAway =
+  \(any : Any). from_any @Bank.Asset:GiveAway any
+def $$sc_$fHasFromAnyChoiceAssetGiveAwayContractId_2 : forall (proxy : * -> *). proxy Bank.Asset:Asset -> Any -> Optional Bank.Asset:GiveAway =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Asset:Asset).
+      Bank.Asset:$$sc_$fHasFromAnyChoiceAssetGiveAwayContractId_1
+def $fHasFromAnyChoiceAssetGiveAwayContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFromAnyChoice Bank.Asset:Asset Bank.Asset:GiveAway (ContractId Bank.Asset:Asset) =
+  <m__fromAnyChoice =
+     \(_ : Unit).
+       Bank.Asset:$$sc_$fHasFromAnyChoiceAssetGiveAwayContractId_2>
+def $$sc_$fHasFromAnyChoiceAssetArchive()_1 : Any -> Optional 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive =
+  \(any : Any).
+    from_any
+      @9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive
+      any
+def $$sc_$fHasFromAnyChoiceAssetArchive()_2 : forall (proxy : * -> *). proxy Bank.Asset:Asset -> Any -> Optional 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Asset:Asset).
+      Bank.Asset:$$sc_$fHasFromAnyChoiceAssetArchive()_1
+def $fHasFromAnyChoiceAssetArchive() : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFromAnyChoice Bank.Asset:Asset 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive Unit =
+  <m__fromAnyChoice =
+     \(_ : Unit). Bank.Asset:$$sc_$fHasFromAnyChoiceAssetArchive()_2>
+def $fHasFetchAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFetch Bank.Asset:Asset =
+  <m_fetch =
+     \(_ : Unit) (this : ContractId Bank.Asset:Asset).
+       fetch_interface @Bank.Asset:Asset this>
+def $fHasCreateAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasCreate Bank.Asset:Asset =
+  <m_create =
+     \(_ : Unit) (this : Bank.Asset:Asset).
+       create_interface @Bank.Asset:Asset this>
+def $fGetField"newHolder"GiveAwayParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_newHolder :
+                                                                                                                                                                                                                                                 Unit>) Bank.Asset:GiveAway Party =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Asset:GiveAway).
+       Bank.Asset:GiveAway.newHolder $$v1>
+def $fGetField"holder"AssetViewParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_holder :
+                                                                                                                                                                                                                                               Unit>) Bank.Asset:AssetView Party =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Asset:AssetView).
+       Bank.Asset:AssetView.holder $$v1>
+def $fGetField"amount"AssetViewNumeric : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_amount :
+                                                                                                                                                                                                                                                 Unit>) Bank.Asset:AssetView (Numeric 10) =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Asset:AssetView).
+       Bank.Asset:AssetView.amount $$v1>
+@location(0:0-0:0)
+def $cunsafeFromInterface : ContractId Bank.Asset:Asset -> Bank.Asset:Asset -> Bank.Asset:Asset =
+  \(ds : ContractId Bank.Asset:Asset) (this : Bank.Asset:Asset). this
+def $$sc_$cshowsPrec1_1 : Party -> Text -> Text =
+  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.LF:$cshowsPrec3
+    0
+def $$sc_$cshowsPrec1_2 : Numeric 10 -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$cshowsPrec1
+    @10
+    0
+def $$sc_$cshowsPrec1_3 : Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+    "}"
+def $$sc_$cshowsPrec1_4 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "amount = ")
+def $$sc_$cshowsPrec1_5 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showCommaSpace
+def $$sc_$cshowsPrec1_6 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "holder = ")
+def $$sc_$cshowsPrec1_7 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "AssetView {")
+@location(8:16-8:20)
+def $cshowsPrec1 : Int64 -> Bank.Asset:AssetView -> Text -> Text =
+  \(a : Int64) (ds : Bank.Asset:AssetView).
+    @location(8:16-8:20)
+      (let b1 : Party = Bank.Asset:AssetView.holder ds
+           b2 : Numeric 10 = Bank.Asset:AssetView.amount ds
+       in c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showParen
+            (GREATER_EQ @Int64 a 11)
+            (Bank.Asset:$$sc_$cshowsPrec1_7
+               (Bank.Asset:$$sc_$cshowsPrec1_6
+                  (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                     @Text
+                     @Text
+                     @Text
+                     (Bank.Asset:$$sc_$cshowsPrec1_1 b1)
+                     (Bank.Asset:$$sc_$cshowsPrec1_5
+                        (Bank.Asset:$$sc_$cshowsPrec1_4
+                           (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                              @Text
+                              @Text
+                              @Text
+                              (Bank.Asset:$$sc_$cshowsPrec1_2 b2)
+                              Bank.Asset:$$sc_$cshowsPrec1_3)))))))
+def $$sc_$cshowsPrec_1 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "newHolder = ")
+def $$sc_$cshowsPrec_2 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "GiveAway {")
+@location(15:9-15:17)
+def $cshowsPrec : Int64 -> Bank.Asset:GiveAway -> Text -> Text =
+  \(a : Int64) (ds : Bank.Asset:GiveAway).
+    @location(15:9-15:17)
+      (let b1 : Party = Bank.Asset:GiveAway.newHolder ds
+       in c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showParen
+            (GREATER_EQ @Int64 a 11)
+            (Bank.Asset:$$sc_$cshowsPrec_2
+               (Bank.Asset:$$sc_$cshowsPrec_1
+                  (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                     @Text
+                     @Text
+                     @Text
+                     (Bank.Asset:$$sc_$cshowsPrec1_1 b1)
+                     Bank.Asset:$$sc_$cshowsPrec1_3))))
+@location(8:16-8:20)
+def $cshow1 : Bank.Asset:AssetView -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshow
+    @Bank.Asset:AssetView
+    Bank.Asset:$fShowAssetView
+@location(8:16-8:20)
+def $fShowAssetView : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:Show Bank.Asset:AssetView =
+  <m_showsPrec = \(_ : Unit). Bank.Asset:$cshowsPrec1;
+   m_show = \(_ : Unit). Bank.Asset:$cshow1;
+   m_showList = \(_ : Unit). Bank.Asset:$cshowList1>
+@location(8:16-8:20)
+def $cshowList1 : List Bank.Asset:AssetView -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshowList
+    @Bank.Asset:AssetView
+    Bank.Asset:$fShowAssetView
+@location(15:9-15:17)
+def $cshow : Bank.Asset:GiveAway -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshow
+    @Bank.Asset:GiveAway
+    Bank.Asset:$fShowGiveAway
+@location(15:9-15:17)
+def $fShowGiveAway : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:Show Bank.Asset:GiveAway =
+  <m_showsPrec = \(_ : Unit). Bank.Asset:$cshowsPrec;
+   m_show = \(_ : Unit). Bank.Asset:$cshow;
+   m_showList = \(_ : Unit). Bank.Asset:$cshowList>
+@location(15:9-15:17)
+def $cshowList : List Bank.Asset:GiveAway -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshowList
+    @Bank.Asset:GiveAway
+    Bank.Asset:$fShowGiveAway
+@location(0:0-0:0)
+def $cfromInterface : Bank.Asset:Asset -> Optional Bank.Asset:Asset =
+  \(this : Bank.Asset:Asset). some @Bank.Asset:Asset this
+def $fHasFromInterfaceAssetAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Interface:HasFromInterface Bank.Asset:Asset Bank.Asset:Asset =
+  <m_fromInterface = \(_ : Unit). Bank.Asset:$cfromInterface;
+   m_unsafeFromInterface =
+     \(_ : Unit). Bank.Asset:$cunsafeFromInterface>
+@location(0:0-0:0)
+def $c_toInterface : Bank.Asset:Asset -> Bank.Asset:Asset =
+  \(this : Bank.Asset:Asset). this
+def $fHasToInterfaceAssetAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Interface:HasToInterface Bank.Asset:Asset Bank.Asset:Asset =
+  <m__toInterface = \(_ : Unit). Bank.Asset:$c_toInterface>
+def $$sc_$cexercise_1 : ContractId Bank.Asset:Asset -> ContractId Bank.Asset:Asset =
+  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Interface:toInterfaceContractId
+    @Bank.Asset:Asset
+    @Bank.Asset:Asset
+    Bank.Asset:$fHasToInterfaceAssetAsset
+def $$sc_$cexercise_2 : ContractId Bank.Asset:Asset -> 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> Update Unit =
+  \(this : ContractId Bank.Asset:Asset) (arg : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+    exercise_interface @Bank.Asset:Asset Archive this arg
+@location(0:0-0:0)
+def $cexercise : ContractId Bank.Asset:Asset -> 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> Update Unit =
+  \(cid : ContractId Bank.Asset:Asset) (arg : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+    Bank.Asset:$$sc_$cexercise_2 (Bank.Asset:$$sc_$cexercise_1 cid) arg
+def $fHasExerciseAssetArchive() : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasExercise Bank.Asset:Asset 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive Unit =
+  <m_exercise = \(_ : Unit). Bank.Asset:$cexercise>
+def $$sc_$carchive_1 : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive =
+  9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive
+    {}
+@location(0:0-0:0)
+def $carchive : ContractId Bank.Asset:Asset -> Update Unit =
+  \(cid : ContractId Bank.Asset:Asset).
+    Bank.Asset:$cexercise cid Bank.Asset:$$sc_$carchive_1
+def $fHasArchiveAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasArchive Bank.Asset:Asset =
+  <m_archive = \(_ : Unit). Bank.Asset:$carchive>
+def $$sc_$cexercise1_1 : ContractId Bank.Asset:Asset -> Bank.Asset:GiveAway -> Update (ContractId Bank.Asset:Asset) =
+  \(this : ContractId Bank.Asset:Asset) (arg : Bank.Asset:GiveAway).
+    exercise_interface @Bank.Asset:Asset GiveAway this arg
+@location(0:0-0:0)
+def $cexercise1 : ContractId Bank.Asset:Asset -> Bank.Asset:GiveAway -> Update (ContractId Bank.Asset:Asset) =
+  \(cid : ContractId Bank.Asset:Asset) (arg : Bank.Asset:GiveAway).
+    Bank.Asset:$$sc_$cexercise1_1
+      (Bank.Asset:$$sc_$cexercise_1 cid)
+      arg
+def $fHasExerciseAssetGiveAwayContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasExercise Bank.Asset:Asset Bank.Asset:GiveAway (ContractId Bank.Asset:Asset) =
+  <m_exercise = \(_ : Unit). Bank.Asset:$cexercise1>
+@location(0:0-0:0)
+def $c_isInterfaceType : forall (proxy : * -> *). proxy Bank.Asset:Asset -> Bool =
+  /\(proxy : * -> *). \(ds : proxy Bank.Asset:Asset). true
+def $fHasIsInterfaceTypeAsset : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Desugar:HasIsInterfaceType Bank.Asset:Asset =
+  <m__isInterfaceType = \(_ : Unit). Bank.Asset:$c_isInterfaceType>
+@location(8:12-8:14)
+def $c==1 : Bank.Asset:AssetView -> Bank.Asset:AssetView -> Bool =
+  \(ds : Bank.Asset:AssetView) (ds1 : Bank.Asset:AssetView).
+    @location(8:12-8:14)
+      (let a1 : Party = Bank.Asset:AssetView.holder ds
+           a2 : Numeric 10 = Bank.Asset:AssetView.amount ds
+           b1 : Party = Bank.Asset:AssetView.holder ds1
+           b2 : Numeric 10 = Bank.Asset:AssetView.amount ds1
+       in case EQUAL @Party a1 b1 of
+            true -> (/\(n1 : nat). EQUAL @(Numeric n1)) @10 a2 b2
+            false -> false)
+@location(15:9-15:17)
+def $c== : Bank.Asset:GiveAway -> Bank.Asset:GiveAway -> Bool =
+  \(ds : Bank.Asset:GiveAway) (ds1 : Bank.Asset:GiveAway).
+    @location(15:9-15:17)
+      (let a1 : Party = Bank.Asset:GiveAway.newHolder ds
+           b1 : Party = Bank.Asset:GiveAway.newHolder ds1
+       in EQUAL @Party a1 b1)
+@location(8:12-8:14)
+def $c/=2 : Bank.Asset:AssetView -> Bank.Asset:AssetView -> Bool =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$dm/=
+    @Bank.Asset:AssetView
+    Bank.Asset:$fEqAssetView
+@location(8:12-8:14)
+def $fEqAssetView : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:Eq Bank.Asset:AssetView =
+  <m_== = \(_ : Unit). Bank.Asset:$c==1;
+   m_/= = \(_ : Unit). Bank.Asset:$c/=2>
+@location(15:9-15:17)
+def $c/=1 : Bank.Asset:GiveAway -> Bank.Asset:GiveAway -> Bool =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$dm/=
+    @Bank.Asset:GiveAway
+    Bank.Asset:$fEqGiveAway
+@location(15:9-15:17)
+def $fEqGiveAway : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:Eq Bank.Asset:GiveAway =
+  <m_== = \(_ : Unit). Bank.Asset:$c==;
+   m_/= = \(_ : Unit). Bank.Asset:$c/=1>
+@location(0:0-0:0)
+def $c/= : Bank.Asset:Asset -> Bank.Asset:Asset -> Bool =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$dm/=
+    @Bank.Asset:Asset
+    Bank.Asset:$fEqAsset
+def $fEqAsset : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:Eq Bank.Asset:Asset =
+  <m_== = \(_ : Unit). EQUAL @Bank.Asset:Asset;
+   m_/= = \(_ : Unit). Bank.Asset:$c/=>
+@location(15:9-15:17)
+def $WGiveAway : Party -> Bank.Asset:GiveAway =
+  \(dt_a1kw : Party). Bank.Asset:GiveAway {newHolder = dt_a1kw}
+@location(5:17-7:20)
+def $WAssetView : Party -> Numeric 10 -> Bank.Asset:AssetView =
+  \(dt_a1fz : Party) (dt_a1fA : Numeric 10).
+    Bank.Asset:AssetView {holder = dt_a1fz; amount = dt_a1fA}
+def $$imports : <_1 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>;
+                       _2 : <Internal : Unit>;
+                       _3 : <Exception : Unit>>>;
+                 _2 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>; _2 : <Internal : Unit>; _3 : <Fail : Unit>>>;
+                 _3 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>;
+                       _2 : <Internal : Unit>;
+                       _3 : <Interface : Unit>;
+                       _4 : <AnyView : Unit>>>;
+                 _4 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>; _2 : <Internal : Unit>; _3 : <Prelude : Unit>>>;
+                 _5 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>;
+                       _2 : <Internal : Unit>;
+                       _3 : <Serializable : Unit>;
+                       _4 : <Instances : Unit>>>;
+                 _6 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>;
+                       _2 : <Internal : Unit>;
+                       _3 : <Template : Unit>;
+                       _4 : <Functions : Unit>>>> =
+  ERROR
+    @<_1 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>;
+            _2 : <Internal : Unit>;
+            _3 : <Exception : Unit>>>;
+      _2 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>; _2 : <Internal : Unit>; _3 : <Fail : Unit>>>;
+      _3 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>;
+            _2 : <Internal : Unit>;
+            _3 : <Interface : Unit>;
+            _4 : <AnyView : Unit>>>;
+      _4 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>; _2 : <Internal : Unit>; _3 : <Prelude : Unit>>>;
+      _5 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>;
+            _2 : <Internal : Unit>;
+            _3 : <Serializable : Unit>;
+            _4 : <Instances : Unit>>>;
+      _6 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>;
+            _2 : <Internal : Unit>;
+            _3 : <Template : Unit>;
+            _4 : <Functions : Unit>>>>
+    "undefined"
+def $$explicitExports : Unit = ERROR @Unit "undefined"
+def $$explicitExport3 : <ExportInfoVal :
+                           <_1 :
+                              <_1 : Unit;
+                               _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+                               _3 : <_1 : <VarName : Unit>; _2 : <setHolder : Unit>>>>> =
+  ERROR
+    @<ExportInfoVal :
+        <_1 :
+           <_1 : Unit;
+            _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+            _3 : <_1 : <VarName : Unit>; _2 : <setHolder : Unit>>>>>
+    "undefined"
+def $$explicitExport2 : <ExportInfoTC :
+                           <_1 :
+                              <_1 : Unit;
+                               _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+                               _3 : <_1 : <TcClsName : Unit>; _2 : <AssetView : Unit>>>;
+                            _2 :
+                              <_1 :
+                                 <_1 : Unit;
+                                  _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+                                  _3 : <_1 : <DataName : Unit>; _2 : <AssetView : Unit>>>>;
+                            _3 :
+                              <_1 :
+                                 <_1 : <amount : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+                                     _3 :
+                                       <_1 : <VarName : Unit>;
+                                        _2 : <$sel:amount:AssetView : Unit>>>>;
+                               _2 :
+                                 <_1 : <holder : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+                                     _3 :
+                                       <_1 : <VarName : Unit>;
+                                        _2 : <$sel:holder:AssetView : Unit>>>>>>> =
+  ERROR
+    @<ExportInfoTC :
+        <_1 :
+           <_1 : Unit;
+            _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+            _3 : <_1 : <TcClsName : Unit>; _2 : <AssetView : Unit>>>;
+         _2 :
+           <_1 :
+              <_1 : Unit;
+               _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+               _3 : <_1 : <DataName : Unit>; _2 : <AssetView : Unit>>>>;
+         _3 :
+           <_1 :
+              <_1 : <amount : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+                  _3 :
+                    <_1 : <VarName : Unit>; _2 : <$sel:amount:AssetView : Unit>>>>;
+            _2 :
+              <_1 : <holder : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+                  _3 :
+                    <_1 : <VarName : Unit>; _2 : <$sel:holder:AssetView : Unit>>>>>>>
+    "undefined"
+def $$explicitExport1 : <ExportInfoTC :
+                           <_1 :
+                              <_1 : Unit;
+                               _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+                               _3 : <_1 : <TcClsName : Unit>; _2 : <Asset : Unit>>>;
+                            _2 :
+                              <_1 :
+                                 <_1 : Unit;
+                                  _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+                                  _3 : <_1 : <DataName : Unit>; _2 : <Asset : Unit>>>>;
+                            _3 : Unit>> =
+  ERROR
+    @<ExportInfoTC :
+        <_1 :
+           <_1 : Unit;
+            _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+            _3 : <_1 : <TcClsName : Unit>; _2 : <Asset : Unit>>>;
+         _2 :
+           <_1 :
+              <_1 : Unit;
+               _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+               _3 : <_1 : <DataName : Unit>; _2 : <Asset : Unit>>>>;
+         _3 : Unit>>
+    "undefined"
+def $$explicitExport0 : <ExportInfoTC :
+                           <_1 :
+                              <_1 : Unit;
+                               _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+                               _3 : <_1 : <TcClsName : Unit>; _2 : <GiveAway : Unit>>>;
+                            _2 :
+                              <_1 :
+                                 <_1 : Unit;
+                                  _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+                                  _3 : <_1 : <DataName : Unit>; _2 : <GiveAway : Unit>>>>;
+                            _3 :
+                              <_1 :
+                                 <_1 : <newHolder : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+                                     _3 :
+                                       <_1 : <VarName : Unit>;
+                                        _2 : <$sel:newHolder:GiveAway : Unit>>>>>>> =
+  ERROR
+    @<ExportInfoTC :
+        <_1 :
+           <_1 : Unit;
+            _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+            _3 : <_1 : <TcClsName : Unit>; _2 : <GiveAway : Unit>>>;
+         _2 :
+           <_1 :
+              <_1 : Unit;
+               _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+               _3 : <_1 : <DataName : Unit>; _2 : <GiveAway : Unit>>>>;
+         _3 :
+           <_1 :
+              <_1 : <newHolder : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Asset : Unit>>;
+                  _3 :
+                    <_1 : <VarName : Unit>; _2 : <$sel:newHolder:GiveAway : Unit>>>>>>>
+    "undefined"
+@location(10:10-10:15)
+interface Asset this where
+  viewtype Bank.Asset:AssetView
+  @location(13:2-13:28)
+  method setHolder : Party -> Bank.Asset:Asset
+  consuming choice Archive (self : ContractId Bank.Asset:Asset) (arg : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive) : Unit
+    controller (\(this : Bank.Asset:Asset) (ds : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+                  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:signatory
+                    @Bank.Asset:Asset
+                    Bank.Asset:$fHasSignatoryAsset
+                    this)
+                 this
+                 arg
+    observer Just (nil @Party)
+    authority Nothing
+    do (\(ds : ContractId Bank.Asset:Asset) (ds1 : Bank.Asset:Asset) (ds2 : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+          upure @Unit unit)
+         self
+         this
+         arg
+  consuming choice GiveAway (self : ContractId Bank.Asset:Asset) (arg : Bank.Asset:GiveAway) : ContractId Bank.Asset:Asset
+    controller (\(this : Bank.Asset:Asset) (arg : Bank.Asset:GiveAway).
+                  let ds1 : Unit = unit
+                      ds2 : Unit = unit
+                  in a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:toParties
+                       @Party
+                       a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:$fIsPartiesParty
+                       (Bank.Asset:AssetView.holder
+                          (a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Interface:view
+                             @Bank.Asset:Asset
+                             @Bank.Asset:AssetView
+                             Bank.Asset:$fHasInterfaceViewAssetAssetView
+                             this)))
+                 this
+                 arg
+    observer Just (nil @Party)
+    authority Nothing
+    do (\(self : ContractId Bank.Asset:Asset) (this : Bank.Asset:Asset) (arg : Bank.Asset:GiveAway).
+          let ds : Party = Bank.Asset:GiveAway.newHolder arg
+              ds1 : Unit = unit
+              ds2 : Unit = unit
+              ds3 : Unit = unit
+          in a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:create
+               @Bank.Asset:Asset
+               Bank.Asset:$fHasCreateAsset
+               (Bank.Asset:setHolder this ds))
+         self
+         this
+         arg
+
+module Bank.Sloppy where
+@location(43:11-45:27)
+record @serializable Reassign = {newOwnerName : Text}
+@location(33:11-35:36)
+record @serializable Merge =
+  {other : ContractId Bank.Sloppy:SloppyIou}
+@location(25:11-27:21)
+record @serializable Redeem = {actor : Party}
+@location(19:24-19:33)
+record @serializable Duplicate = {}
+@location(7:9-11:20)
+record @serializable SloppyIou =
+  {issuer : Party; owner : Party; amount : Numeric 10}
+@location(10:4-10:9)
+def $sel:owner:SloppyIou : Bank.Sloppy:SloppyIou -> Party =
+  \(ds : Bank.Sloppy:SloppyIou).
+    @location(10:4-10:9) (Bank.Sloppy:SloppyIou.owner ds)
+@location(35:8-35:13)
+def $sel:other:Merge : Bank.Sloppy:Merge -> ContractId Bank.Sloppy:SloppyIou =
+  \(ds : Bank.Sloppy:Merge).
+    @location(35:8-35:13) (Bank.Sloppy:Merge.other ds)
+@location(45:8-45:20)
+def $sel:newOwnerName:Reassign : Bank.Sloppy:Reassign -> Text =
+  \(ds : Bank.Sloppy:Reassign).
+    @location(45:8-45:20) (Bank.Sloppy:Reassign.newOwnerName ds)
+@location(9:4-9:10)
+def $sel:issuer:SloppyIou : Bank.Sloppy:SloppyIou -> Party =
+  \(ds : Bank.Sloppy:SloppyIou).
+    @location(9:4-9:10) (Bank.Sloppy:SloppyIou.issuer ds)
+@location(11:4-11:10)
+def $sel:amount:SloppyIou : Bank.Sloppy:SloppyIou -> Numeric 10 =
+  \(ds : Bank.Sloppy:SloppyIou).
+    @location(11:4-11:10) (Bank.Sloppy:SloppyIou.amount ds)
+@location(27:8-27:13)
+def $sel:actor:Redeem : Bank.Sloppy:Redeem -> Party =
+  \(ds : Bank.Sloppy:Redeem).
+    @location(27:8-27:13) (Bank.Sloppy:Redeem.actor ds)
+def $fSetField"owner"SloppyIouParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_owner :
+                                                                                                                                                                                                                                              Unit>) Bank.Sloppy:SloppyIou Party =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Party) ($$v2 : Bank.Sloppy:SloppyIou).
+       Bank.Sloppy:SloppyIou {$$v2 with owner = $$v1}>
+def $fSetField"other"MergeContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_other :
+                                                                                                                                                                                                                                               Unit>) Bank.Sloppy:Merge (ContractId Bank.Sloppy:SloppyIou) =
+  <m_setField =
+     \(_ : Unit) ($$v1 : ContractId Bank.Sloppy:SloppyIou) ($$v2 : Bank.Sloppy:Merge).
+       Bank.Sloppy:Merge {$$v2 with other = $$v1}>
+def $fSetField"newOwnerName"ReassignText : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_newOwnerName :
+                                                                                                                                                                                                                                                   Unit>) Bank.Sloppy:Reassign Text =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Text) ($$v2 : Bank.Sloppy:Reassign).
+       Bank.Sloppy:Reassign {$$v2 with newOwnerName = $$v1}>
+def $fSetField"issuer"SloppyIouParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_issuer :
+                                                                                                                                                                                                                                               Unit>) Bank.Sloppy:SloppyIou Party =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Party) ($$v2 : Bank.Sloppy:SloppyIou).
+       Bank.Sloppy:SloppyIou {$$v2 with issuer = $$v1}>
+def $fSetField"amount"SloppyIouNumeric : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_amount :
+                                                                                                                                                                                                                                                 Unit>) Bank.Sloppy:SloppyIou (Numeric 10) =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Numeric 10) ($$v2 : Bank.Sloppy:SloppyIou).
+       Bank.Sloppy:SloppyIou {$$v2 with amount = $$v1}>
+def $fSetField"actor"RedeemParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:SetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_actor :
+                                                                                                                                                                                                                                           Unit>) Bank.Sloppy:Redeem Party =
+  <m_setField =
+     \(_ : Unit) ($$v1 : Party) ($$v2 : Bank.Sloppy:Redeem).
+       Bank.Sloppy:Redeem {$$v2 with actor = $$v1}>
+def $fHasToAnyTemplateSloppyIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasToAnyTemplate Bank.Sloppy:SloppyIou =
+  <m__toAnyTemplate =
+     \(_ : Unit) (template : Bank.Sloppy:SloppyIou).
+       to_any @Bank.Sloppy:SloppyIou template>
+def $$sc_$fHasToAnyChoiceSloppyIouRedeem()_1 : Bank.Sloppy:Redeem -> Any =
+  \(choice : Bank.Sloppy:Redeem). to_any @Bank.Sloppy:Redeem choice
+def $$sc_$fHasToAnyChoiceSloppyIouRedeem()_2 : forall (proxy : * -> *). proxy Bank.Sloppy:SloppyIou -> Bank.Sloppy:Redeem -> Any =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Sloppy:SloppyIou).
+      Bank.Sloppy:$$sc_$fHasToAnyChoiceSloppyIouRedeem()_1
+def $fHasToAnyChoiceSloppyIouRedeem() : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasToAnyChoice Bank.Sloppy:SloppyIou Bank.Sloppy:Redeem Unit =
+  <m__toAnyChoice =
+     \(_ : Unit). Bank.Sloppy:$$sc_$fHasToAnyChoiceSloppyIouRedeem()_2>
+def $$sc_$fHasToAnyChoiceSloppyIouReassignContractId_1 : Bank.Sloppy:Reassign -> Any =
+  \(choice : Bank.Sloppy:Reassign).
+    to_any @Bank.Sloppy:Reassign choice
+def $$sc_$fHasToAnyChoiceSloppyIouReassignContractId_2 : forall (proxy : * -> *). proxy Bank.Sloppy:SloppyIou -> Bank.Sloppy:Reassign -> Any =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Sloppy:SloppyIou).
+      Bank.Sloppy:$$sc_$fHasToAnyChoiceSloppyIouReassignContractId_1
+def $fHasToAnyChoiceSloppyIouReassignContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasToAnyChoice Bank.Sloppy:SloppyIou Bank.Sloppy:Reassign (ContractId Bank.Sloppy:SloppyIou) =
+  <m__toAnyChoice =
+     \(_ : Unit).
+       Bank.Sloppy:$$sc_$fHasToAnyChoiceSloppyIouReassignContractId_2>
+def $$sc_$fHasToAnyChoiceSloppyIouMergeContractId_1 : Bank.Sloppy:Merge -> Any =
+  \(choice : Bank.Sloppy:Merge). to_any @Bank.Sloppy:Merge choice
+def $$sc_$fHasToAnyChoiceSloppyIouMergeContractId_2 : forall (proxy : * -> *). proxy Bank.Sloppy:SloppyIou -> Bank.Sloppy:Merge -> Any =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Sloppy:SloppyIou).
+      Bank.Sloppy:$$sc_$fHasToAnyChoiceSloppyIouMergeContractId_1
+def $fHasToAnyChoiceSloppyIouMergeContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasToAnyChoice Bank.Sloppy:SloppyIou Bank.Sloppy:Merge (ContractId Bank.Sloppy:SloppyIou) =
+  <m__toAnyChoice =
+     \(_ : Unit).
+       Bank.Sloppy:$$sc_$fHasToAnyChoiceSloppyIouMergeContractId_2>
+def $$sc_$fHasToAnyChoiceSloppyIouDuplicateContractId_1 : Bank.Sloppy:Duplicate -> Any =
+  \(choice : Bank.Sloppy:Duplicate).
+    to_any @Bank.Sloppy:Duplicate choice
+def $$sc_$fHasToAnyChoiceSloppyIouDuplicateContractId_2 : forall (proxy : * -> *). proxy Bank.Sloppy:SloppyIou -> Bank.Sloppy:Duplicate -> Any =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Sloppy:SloppyIou).
+      Bank.Sloppy:$$sc_$fHasToAnyChoiceSloppyIouDuplicateContractId_1
+def $fHasToAnyChoiceSloppyIouDuplicateContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasToAnyChoice Bank.Sloppy:SloppyIou Bank.Sloppy:Duplicate (ContractId Bank.Sloppy:SloppyIou) =
+  <m__toAnyChoice =
+     \(_ : Unit).
+       Bank.Sloppy:$$sc_$fHasToAnyChoiceSloppyIouDuplicateContractId_2>
+def $$sc_$fHasToAnyChoiceSloppyIouArchive()_1 : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> Any =
+  \(choice : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+    to_any
+      @9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive
+      choice
+def $$sc_$fHasToAnyChoiceSloppyIouArchive()_2 : forall (proxy : * -> *). proxy Bank.Sloppy:SloppyIou -> 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> Any =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Sloppy:SloppyIou).
+      Bank.Sloppy:$$sc_$fHasToAnyChoiceSloppyIouArchive()_1
+def $fHasToAnyChoiceSloppyIouArchive() : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasToAnyChoice Bank.Sloppy:SloppyIou 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive Unit =
+  <m__toAnyChoice =
+     \(_ : Unit). Bank.Sloppy:$$sc_$fHasToAnyChoiceSloppyIouArchive()_2>
+def $$sc_$fHasTemplateTypeRepSloppyIou_1 : forall (proxy : * -> *). proxy Bank.Sloppy:SloppyIou -> TypeRep =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Sloppy:SloppyIou). type_rep @Bank.Sloppy:SloppyIou
+def $fHasTemplateTypeRepSloppyIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasTemplateTypeRep Bank.Sloppy:SloppyIou =
+  <m__templateTypeRep =
+     \(_ : Unit). Bank.Sloppy:$$sc_$fHasTemplateTypeRepSloppyIou_1>
+def $fHasFromAnyTemplateSloppyIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFromAnyTemplate Bank.Sloppy:SloppyIou =
+  <m__fromAnyTemplate =
+     \(_ : Unit) (any : Any). from_any @Bank.Sloppy:SloppyIou any>
+def $$sc_$fHasFromAnyChoiceSloppyIouRedeem()_1 : Any -> Optional Bank.Sloppy:Redeem =
+  \(any : Any). from_any @Bank.Sloppy:Redeem any
+def $$sc_$fHasFromAnyChoiceSloppyIouRedeem()_2 : forall (proxy : * -> *). proxy Bank.Sloppy:SloppyIou -> Any -> Optional Bank.Sloppy:Redeem =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Sloppy:SloppyIou).
+      Bank.Sloppy:$$sc_$fHasFromAnyChoiceSloppyIouRedeem()_1
+def $fHasFromAnyChoiceSloppyIouRedeem() : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFromAnyChoice Bank.Sloppy:SloppyIou Bank.Sloppy:Redeem Unit =
+  <m__fromAnyChoice =
+     \(_ : Unit).
+       Bank.Sloppy:$$sc_$fHasFromAnyChoiceSloppyIouRedeem()_2>
+def $$sc_$fHasFromAnyChoiceSloppyIouReassignContractId_1 : Any -> Optional Bank.Sloppy:Reassign =
+  \(any : Any). from_any @Bank.Sloppy:Reassign any
+def $$sc_$fHasFromAnyChoiceSloppyIouReassignContractId_2 : forall (proxy : * -> *). proxy Bank.Sloppy:SloppyIou -> Any -> Optional Bank.Sloppy:Reassign =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Sloppy:SloppyIou).
+      Bank.Sloppy:$$sc_$fHasFromAnyChoiceSloppyIouReassignContractId_1
+def $fHasFromAnyChoiceSloppyIouReassignContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFromAnyChoice Bank.Sloppy:SloppyIou Bank.Sloppy:Reassign (ContractId Bank.Sloppy:SloppyIou) =
+  <m__fromAnyChoice =
+     \(_ : Unit).
+       Bank.Sloppy:$$sc_$fHasFromAnyChoiceSloppyIouReassignContractId_2>
+def $$sc_$fHasFromAnyChoiceSloppyIouMergeContractId_1 : Any -> Optional Bank.Sloppy:Merge =
+  \(any : Any). from_any @Bank.Sloppy:Merge any
+def $$sc_$fHasFromAnyChoiceSloppyIouMergeContractId_2 : forall (proxy : * -> *). proxy Bank.Sloppy:SloppyIou -> Any -> Optional Bank.Sloppy:Merge =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Sloppy:SloppyIou).
+      Bank.Sloppy:$$sc_$fHasFromAnyChoiceSloppyIouMergeContractId_1
+def $fHasFromAnyChoiceSloppyIouMergeContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFromAnyChoice Bank.Sloppy:SloppyIou Bank.Sloppy:Merge (ContractId Bank.Sloppy:SloppyIou) =
+  <m__fromAnyChoice =
+     \(_ : Unit).
+       Bank.Sloppy:$$sc_$fHasFromAnyChoiceSloppyIouMergeContractId_2>
+def $$sc_$fHasFromAnyChoiceSloppyIouDuplicateContractId_1 : Any -> Optional Bank.Sloppy:Duplicate =
+  \(any : Any). from_any @Bank.Sloppy:Duplicate any
+def $$sc_$fHasFromAnyChoiceSloppyIouDuplicateContractId_2 : forall (proxy : * -> *). proxy Bank.Sloppy:SloppyIou -> Any -> Optional Bank.Sloppy:Duplicate =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Sloppy:SloppyIou).
+      Bank.Sloppy:$$sc_$fHasFromAnyChoiceSloppyIouDuplicateContractId_1
+def $fHasFromAnyChoiceSloppyIouDuplicateContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFromAnyChoice Bank.Sloppy:SloppyIou Bank.Sloppy:Duplicate (ContractId Bank.Sloppy:SloppyIou) =
+  <m__fromAnyChoice =
+     \(_ : Unit).
+       Bank.Sloppy:$$sc_$fHasFromAnyChoiceSloppyIouDuplicateContractId_2>
+def $$sc_$fHasFromAnyChoiceSloppyIouArchive()_1 : Any -> Optional 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive =
+  \(any : Any).
+    from_any
+      @9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive
+      any
+def $$sc_$fHasFromAnyChoiceSloppyIouArchive()_2 : forall (proxy : * -> *). proxy Bank.Sloppy:SloppyIou -> Any -> Optional 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive =
+  /\(proxy : * -> *).
+    \(_ : proxy Bank.Sloppy:SloppyIou).
+      Bank.Sloppy:$$sc_$fHasFromAnyChoiceSloppyIouArchive()_1
+def $fHasFromAnyChoiceSloppyIouArchive() : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFromAnyChoice Bank.Sloppy:SloppyIou 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive Unit =
+  <m__fromAnyChoice =
+     \(_ : Unit).
+       Bank.Sloppy:$$sc_$fHasFromAnyChoiceSloppyIouArchive()_2>
+def $fHasFetchSloppyIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasFetch Bank.Sloppy:SloppyIou =
+  <m_fetch =
+     \(_ : Unit) (this : ContractId Bank.Sloppy:SloppyIou).
+       fetch @Bank.Sloppy:SloppyIou this>
+def $fHasExerciseSloppyIouRedeem() : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasExercise Bank.Sloppy:SloppyIou Bank.Sloppy:Redeem Unit =
+  <m_exercise =
+     \(_ : Unit) (this : ContractId Bank.Sloppy:SloppyIou) (arg : Bank.Sloppy:Redeem).
+       exercise @Bank.Sloppy:SloppyIou Redeem this arg>
+def $fHasExerciseSloppyIouReassignContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasExercise Bank.Sloppy:SloppyIou Bank.Sloppy:Reassign (ContractId Bank.Sloppy:SloppyIou) =
+  <m_exercise =
+     \(_ : Unit) (this : ContractId Bank.Sloppy:SloppyIou) (arg : Bank.Sloppy:Reassign).
+       exercise @Bank.Sloppy:SloppyIou Reassign this arg>
+def $fHasExerciseSloppyIouMergeContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasExercise Bank.Sloppy:SloppyIou Bank.Sloppy:Merge (ContractId Bank.Sloppy:SloppyIou) =
+  <m_exercise =
+     \(_ : Unit) (this : ContractId Bank.Sloppy:SloppyIou) (arg : Bank.Sloppy:Merge).
+       exercise @Bank.Sloppy:SloppyIou Merge this arg>
+def $fHasExerciseSloppyIouDuplicateContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasExercise Bank.Sloppy:SloppyIou Bank.Sloppy:Duplicate (ContractId Bank.Sloppy:SloppyIou) =
+  <m_exercise =
+     \(_ : Unit) (this : ContractId Bank.Sloppy:SloppyIou) (arg : Bank.Sloppy:Duplicate).
+       exercise @Bank.Sloppy:SloppyIou Duplicate this arg>
+def $fHasExerciseSloppyIouArchive() : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasExercise Bank.Sloppy:SloppyIou 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive Unit =
+  <m_exercise =
+     \(_ : Unit) (this : ContractId Bank.Sloppy:SloppyIou) (arg : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+       exercise @Bank.Sloppy:SloppyIou Archive this arg>
+def $fHasCreateSloppyIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasCreate Bank.Sloppy:SloppyIou =
+  <m_create =
+     \(_ : Unit) (this : Bank.Sloppy:SloppyIou).
+       create @Bank.Sloppy:SloppyIou this>
+def $fGetField"owner"SloppyIouParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_owner :
+                                                                                                                                                                                                                                              Unit>) Bank.Sloppy:SloppyIou Party =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Sloppy:SloppyIou).
+       Bank.Sloppy:SloppyIou.owner $$v1>
+def $fGetField"other"MergeContractId : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_other :
+                                                                                                                                                                                                                                               Unit>) Bank.Sloppy:Merge (ContractId Bank.Sloppy:SloppyIou) =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Sloppy:Merge).
+       Bank.Sloppy:Merge.other $$v1>
+def $fGetField"newOwnerName"ReassignText : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_newOwnerName :
+                                                                                                                                                                                                                                                   Unit>) Bank.Sloppy:Reassign Text =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Sloppy:Reassign).
+       Bank.Sloppy:Reassign.newOwnerName $$v1>
+def $fGetField"issuer"SloppyIouParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_issuer :
+                                                                                                                                                                                                                                               Unit>) Bank.Sloppy:SloppyIou Party =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Sloppy:SloppyIou).
+       Bank.Sloppy:SloppyIou.issuer $$v1>
+def $fGetField"amount"SloppyIouNumeric : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_amount :
+                                                                                                                                                                                                                                                 Unit>) Bank.Sloppy:SloppyIou (Numeric 10) =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Sloppy:SloppyIou).
+       Bank.Sloppy:SloppyIou.amount $$v1>
+def $fGetField"actor"RedeemParty : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Record:GetField (ab068e2f920d0e06347975c2a342b71f8b8e3b4be0f02ead9442caac51aa8877:DA.Internal.PromotedText:PromotedText <_actor :
+                                                                                                                                                                                                                                           Unit>) Bank.Sloppy:Redeem Party =
+  <m_getField =
+     \(_ : Unit) ($$v1 : Bank.Sloppy:Redeem).
+       Bank.Sloppy:Redeem.actor $$v1>
+def $dAdditive : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Num:Additive (Numeric 10) =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Num:$fAdditiveNumeric
+    @10
+    c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$fNumericScale10
+@location(0:0-0:0)
+def $csignatory : Bank.Sloppy:SloppyIou -> List Party =
+  \(this : Bank.Sloppy:SloppyIou).
+    @location(13:4-13:20)
+      (let ds : Party = Bank.Sloppy:SloppyIou.issuer this
+       in @location(13:4-13:20)
+            (a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:$ctoParties
+               (@location(13:14-13:20) ds)))
+def $fHasSignatorySloppyIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasSignatory Bank.Sloppy:SloppyIou =
+  <m_signatory = \(_ : Unit). Bank.Sloppy:$csignatory>
+def $$sc_$cshowsPrec4_1 : Text -> Text -> Text =
+  @location(125:2-125:27)
+    c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show.Text:showsPrecText
+    0
+def $$sc_$cshowsPrec4_2 : Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+    "}"
+def $$sc_$cshowsPrec4_3 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "newOwnerName = ")
+def $$sc_$cshowsPrec4_4 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "Reassign {")
+@location(43:11-43:19)
+def $cshowsPrec4 : Int64 -> Bank.Sloppy:Reassign -> Text -> Text =
+  \(a : Int64) (ds : Bank.Sloppy:Reassign).
+    @location(43:11-43:19)
+      (let b1 : Text = Bank.Sloppy:Reassign.newOwnerName ds
+       in c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showParen
+            (GREATER_EQ @Int64 a 11)
+            (Bank.Sloppy:$$sc_$cshowsPrec4_4
+               (Bank.Sloppy:$$sc_$cshowsPrec4_3
+                  (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                     @Text
+                     @Text
+                     @Text
+                     (Bank.Sloppy:$$sc_$cshowsPrec4_1 b1)
+                     Bank.Sloppy:$$sc_$cshowsPrec4_2))))
+def $$sc_$cshowsPrec3_1 : Party -> Text -> Text =
+  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.LF:$cshowsPrec3
+    0
+def $$sc_$cshowsPrec3_2 : Numeric 10 -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$cshowsPrec1
+    @10
+    0
+def $$sc_$cshowsPrec3_3 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "amount = ")
+def $$sc_$cshowsPrec3_4 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showCommaSpace
+def $$sc_$cshowsPrec3_5 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "owner = ")
+def $$sc_$cshowsPrec3_6 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "issuer = ")
+def $$sc_$cshowsPrec3_7 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "SloppyIou {")
+@location(7:9-7:18)
+def $cshowsPrec3 : Int64 -> Bank.Sloppy:SloppyIou -> Text -> Text =
+  \(a : Int64) (ds : Bank.Sloppy:SloppyIou).
+    @location(7:9-7:18)
+      (let b1 : Party = Bank.Sloppy:SloppyIou.issuer ds
+           b2 : Party = Bank.Sloppy:SloppyIou.owner ds
+           b3 : Numeric 10 = Bank.Sloppy:SloppyIou.amount ds
+       in c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showParen
+            (GREATER_EQ @Int64 a 11)
+            (Bank.Sloppy:$$sc_$cshowsPrec3_7
+               (Bank.Sloppy:$$sc_$cshowsPrec3_6
+                  (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                     @Text
+                     @Text
+                     @Text
+                     (Bank.Sloppy:$$sc_$cshowsPrec3_1 b1)
+                     (Bank.Sloppy:$$sc_$cshowsPrec3_4
+                        (Bank.Sloppy:$$sc_$cshowsPrec3_5
+                           (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                              @Text
+                              @Text
+                              @Text
+                              (Bank.Sloppy:$$sc_$cshowsPrec3_1 b2)
+                              (Bank.Sloppy:$$sc_$cshowsPrec3_4
+                                 (Bank.Sloppy:$$sc_$cshowsPrec3_3
+                                    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                                       @Text
+                                       @Text
+                                       @Text
+                                       (Bank.Sloppy:$$sc_$cshowsPrec3_2 b3)
+                                       Bank.Sloppy:$$sc_$cshowsPrec4_2))))))))))
+def $$sc_$cshowsPrec2_1 : Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+    "Duplicate"
+@location(19:24-19:33)
+def $cshowsPrec2 : Int64 -> Bank.Sloppy:Duplicate -> Text -> Text =
+  \(ds : Int64) (ds1 : Bank.Sloppy:Duplicate).
+    Bank.Sloppy:$$sc_$cshowsPrec2_1
+def $$sc_$cshowsPrec1_1 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "actor = ")
+def $$sc_$cshowsPrec1_2 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "Redeem {")
+@location(25:11-25:17)
+def $cshowsPrec1 : Int64 -> Bank.Sloppy:Redeem -> Text -> Text =
+  \(a : Int64) (ds : Bank.Sloppy:Redeem).
+    @location(25:11-25:17)
+      (let b1 : Party = Bank.Sloppy:Redeem.actor ds
+       in c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showParen
+            (GREATER_EQ @Int64 a 11)
+            (Bank.Sloppy:$$sc_$cshowsPrec1_2
+               (Bank.Sloppy:$$sc_$cshowsPrec1_1
+                  (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                     @Text
+                     @Text
+                     @Text
+                     (Bank.Sloppy:$$sc_$cshowsPrec3_1 b1)
+                     Bank.Sloppy:$$sc_$cshowsPrec4_2))))
+def $$sc_$cshowsPrec_1 : ContractId Bank.Sloppy:SloppyIou -> Text -> Text =
+  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.LF:$cshowsPrec2
+    @Bank.Sloppy:SloppyIou
+    0
+def $$sc_$cshowsPrec_2 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "other = ")
+def $$sc_$cshowsPrec_3 : (Text -> Text) -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+    @Text
+    @Text
+    @Text
+    (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showString
+       "Merge {")
+@location(33:11-33:16)
+def $cshowsPrec : Int64 -> Bank.Sloppy:Merge -> Text -> Text =
+  \(a : Int64) (ds : Bank.Sloppy:Merge).
+    @location(33:11-33:16)
+      (let b1 : ContractId Bank.Sloppy:SloppyIou =
+             Bank.Sloppy:Merge.other ds
+       in c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:showParen
+            (GREATER_EQ @Int64 a 11)
+            (Bank.Sloppy:$$sc_$cshowsPrec_3
+               (Bank.Sloppy:$$sc_$cshowsPrec_2
+                  (c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Base:.
+                     @Text
+                     @Text
+                     @Text
+                     (Bank.Sloppy:$$sc_$cshowsPrec_1 b1)
+                     Bank.Sloppy:$$sc_$cshowsPrec4_2))))
+@location(43:11-43:19)
+def $cshow4 : Bank.Sloppy:Reassign -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshow
+    @Bank.Sloppy:Reassign
+    Bank.Sloppy:$fShowReassign
+@location(43:11-43:19)
+def $fShowReassign : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:Show Bank.Sloppy:Reassign =
+  <m_showsPrec = \(_ : Unit). Bank.Sloppy:$cshowsPrec4;
+   m_show = \(_ : Unit). Bank.Sloppy:$cshow4;
+   m_showList = \(_ : Unit). Bank.Sloppy:$cshowList4>
+@location(43:11-43:19)
+def $cshowList4 : List Bank.Sloppy:Reassign -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshowList
+    @Bank.Sloppy:Reassign
+    Bank.Sloppy:$fShowReassign
+@location(7:9-7:18)
+def $cshow3 : Bank.Sloppy:SloppyIou -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshow
+    @Bank.Sloppy:SloppyIou
+    Bank.Sloppy:$fShowSloppyIou
+@location(7:9-7:18)
+def $fShowSloppyIou : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:Show Bank.Sloppy:SloppyIou =
+  <m_showsPrec = \(_ : Unit). Bank.Sloppy:$cshowsPrec3;
+   m_show = \(_ : Unit). Bank.Sloppy:$cshow3;
+   m_showList = \(_ : Unit). Bank.Sloppy:$cshowList3>
+@location(7:9-7:18)
+def $cshowList3 : List Bank.Sloppy:SloppyIou -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshowList
+    @Bank.Sloppy:SloppyIou
+    Bank.Sloppy:$fShowSloppyIou
+@location(19:24-19:33)
+def $cshow2 : Bank.Sloppy:Duplicate -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshow
+    @Bank.Sloppy:Duplicate
+    Bank.Sloppy:$fShowDuplicate
+@location(19:24-19:33)
+def $fShowDuplicate : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:Show Bank.Sloppy:Duplicate =
+  <m_showsPrec = \(_ : Unit). Bank.Sloppy:$cshowsPrec2;
+   m_show = \(_ : Unit). Bank.Sloppy:$cshow2;
+   m_showList = \(_ : Unit). Bank.Sloppy:$cshowList2>
+@location(19:24-19:33)
+def $cshowList2 : List Bank.Sloppy:Duplicate -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshowList
+    @Bank.Sloppy:Duplicate
+    Bank.Sloppy:$fShowDuplicate
+@location(25:11-25:17)
+def $cshow1 : Bank.Sloppy:Redeem -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshow
+    @Bank.Sloppy:Redeem
+    Bank.Sloppy:$fShowRedeem
+@location(25:11-25:17)
+def $fShowRedeem : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:Show Bank.Sloppy:Redeem =
+  <m_showsPrec = \(_ : Unit). Bank.Sloppy:$cshowsPrec1;
+   m_show = \(_ : Unit). Bank.Sloppy:$cshow1;
+   m_showList = \(_ : Unit). Bank.Sloppy:$cshowList1>
+@location(25:11-25:17)
+def $cshowList1 : List Bank.Sloppy:Redeem -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshowList
+    @Bank.Sloppy:Redeem
+    Bank.Sloppy:$fShowRedeem
+@location(33:11-33:16)
+def $cshow : Bank.Sloppy:Merge -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshow
+    @Bank.Sloppy:Merge
+    Bank.Sloppy:$fShowMerge
+@location(33:11-33:16)
+def $fShowMerge : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:Show Bank.Sloppy:Merge =
+  <m_showsPrec = \(_ : Unit). Bank.Sloppy:$cshowsPrec;
+   m_show = \(_ : Unit). Bank.Sloppy:$cshow;
+   m_showList = \(_ : Unit). Bank.Sloppy:$cshowList>
+@location(33:11-33:16)
+def $cshowList : List Bank.Sloppy:Merge -> Text -> Text =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$dmshowList
+    @Bank.Sloppy:Merge
+    Bank.Sloppy:$fShowMerge
+@location(0:0-0:0)
+def $cobserver : Bank.Sloppy:SloppyIou -> List Party =
+  \(this : Bank.Sloppy:SloppyIou).
+    @location(14:4-14:18)
+      (let ds1 : Party = Bank.Sloppy:SloppyIou.owner this
+       in @location(14:4-14:18)
+            (a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:$ctoParties
+               (@location(14:13-14:18) ds1)))
+def $fHasObserverSloppyIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasObserver Bank.Sloppy:SloppyIou =
+  <m_observer = \(_ : Unit). Bank.Sloppy:$cobserver>
+@location(0:0-0:0)
+def $censure : Bank.Sloppy:SloppyIou -> Bool =
+  \(this : Bank.Sloppy:SloppyIou). true
+def $fHasEnsureSloppyIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasEnsure Bank.Sloppy:SloppyIou =
+  <m_ensure = \(_ : Unit). Bank.Sloppy:$censure>
+def $$sc_$carchive_1 : ContractId Bank.Sloppy:SloppyIou -> 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> Update Unit =
+  \(this : ContractId Bank.Sloppy:SloppyIou) (arg : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+    exercise @Bank.Sloppy:SloppyIou Archive this arg
+def $$sc_$carchive_2 : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive =
+  9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive
+    {}
+@location(0:0-0:0)
+def $carchive : ContractId Bank.Sloppy:SloppyIou -> Update Unit =
+  \(cid : ContractId Bank.Sloppy:SloppyIou).
+    Bank.Sloppy:$$sc_$carchive_1 cid Bank.Sloppy:$$sc_$carchive_2
+def $fHasArchiveSloppyIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:HasArchive Bank.Sloppy:SloppyIou =
+  <m_archive = \(_ : Unit). Bank.Sloppy:$carchive>
+@location(0:0-0:0)
+def $c_isInterfaceType : forall (proxy : * -> *). proxy Bank.Sloppy:SloppyIou -> Bool =
+  /\(proxy : * -> *). \(ds : proxy Bank.Sloppy:SloppyIou). false
+def $fHasIsInterfaceTypeSloppyIou : a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Desugar:HasIsInterfaceType Bank.Sloppy:SloppyIou =
+  <m__isInterfaceType = \(_ : Unit). Bank.Sloppy:$c_isInterfaceType>
+@location(7:9-7:18)
+def $c==4 : Bank.Sloppy:SloppyIou -> Bank.Sloppy:SloppyIou -> Bool =
+  \(ds : Bank.Sloppy:SloppyIou) (ds1 : Bank.Sloppy:SloppyIou).
+    @location(7:9-7:18)
+      (let a1 : Party = Bank.Sloppy:SloppyIou.issuer ds
+           a2 : Party = Bank.Sloppy:SloppyIou.owner ds
+           a3 : Numeric 10 = Bank.Sloppy:SloppyIou.amount ds
+           b1 : Party = Bank.Sloppy:SloppyIou.issuer ds1
+           b2 : Party = Bank.Sloppy:SloppyIou.owner ds1
+           b3 : Numeric 10 = Bank.Sloppy:SloppyIou.amount ds1
+       in case EQUAL @Party a1 b1 of
+            true ->
+              case EQUAL @Party a2 b2 of
+                true -> (/\(n1 : nat). EQUAL @(Numeric n1)) @10 a3 b3
+                false -> false
+            false -> false)
+@location(19:24-19:33)
+def $c==3 : Bank.Sloppy:Duplicate -> Bank.Sloppy:Duplicate -> Bool =
+  \(ds : Bank.Sloppy:Duplicate) (ds1 : Bank.Sloppy:Duplicate). true
+@location(25:11-25:17)
+def $c==2 : Bank.Sloppy:Redeem -> Bank.Sloppy:Redeem -> Bool =
+  \(ds : Bank.Sloppy:Redeem) (ds1 : Bank.Sloppy:Redeem).
+    @location(25:11-25:17)
+      (let a1 : Party = Bank.Sloppy:Redeem.actor ds
+           b1 : Party = Bank.Sloppy:Redeem.actor ds1
+       in EQUAL @Party a1 b1)
+@location(33:11-33:16)
+def $c==1 : Bank.Sloppy:Merge -> Bank.Sloppy:Merge -> Bool =
+  \(ds : Bank.Sloppy:Merge) (ds1 : Bank.Sloppy:Merge).
+    @location(33:11-33:16)
+      (let a1 : ContractId Bank.Sloppy:SloppyIou =
+             Bank.Sloppy:Merge.other ds
+           b1 : ContractId Bank.Sloppy:SloppyIou = Bank.Sloppy:Merge.other ds1
+       in (/\(a1 : *). EQUAL @(ContractId a1))
+            @Bank.Sloppy:SloppyIou
+            a1
+            b1)
+@location(43:11-43:19)
+def $c== : Bank.Sloppy:Reassign -> Bank.Sloppy:Reassign -> Bool =
+  \(ds : Bank.Sloppy:Reassign) (ds1 : Bank.Sloppy:Reassign).
+    @location(43:11-43:19)
+      (let a1 : Text = Bank.Sloppy:Reassign.newOwnerName ds
+           b1 : Text = Bank.Sloppy:Reassign.newOwnerName ds1
+       in EQUAL @Text a1 b1)
+@location(7:9-7:18)
+def $c/=4 : Bank.Sloppy:SloppyIou -> Bank.Sloppy:SloppyIou -> Bool =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$dm/=
+    @Bank.Sloppy:SloppyIou
+    Bank.Sloppy:$fEqSloppyIou
+@location(7:9-7:18)
+def $fEqSloppyIou : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:Eq Bank.Sloppy:SloppyIou =
+  <m_== = \(_ : Unit). Bank.Sloppy:$c==4;
+   m_/= = \(_ : Unit). Bank.Sloppy:$c/=4>
+@location(19:24-19:33)
+def $c/=3 : Bank.Sloppy:Duplicate -> Bank.Sloppy:Duplicate -> Bool =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$dm/=
+    @Bank.Sloppy:Duplicate
+    Bank.Sloppy:$fEqDuplicate
+@location(19:24-19:33)
+def $fEqDuplicate : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:Eq Bank.Sloppy:Duplicate =
+  <m_== = \(_ : Unit). Bank.Sloppy:$c==3;
+   m_/= = \(_ : Unit). Bank.Sloppy:$c/=3>
+@location(25:11-25:17)
+def $c/=2 : Bank.Sloppy:Redeem -> Bank.Sloppy:Redeem -> Bool =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$dm/=
+    @Bank.Sloppy:Redeem
+    Bank.Sloppy:$fEqRedeem
+@location(25:11-25:17)
+def $fEqRedeem : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:Eq Bank.Sloppy:Redeem =
+  <m_== = \(_ : Unit). Bank.Sloppy:$c==2;
+   m_/= = \(_ : Unit). Bank.Sloppy:$c/=2>
+@location(33:11-33:16)
+def $c/=1 : Bank.Sloppy:Merge -> Bank.Sloppy:Merge -> Bool =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$dm/=
+    @Bank.Sloppy:Merge
+    Bank.Sloppy:$fEqMerge
+@location(33:11-33:16)
+def $fEqMerge : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:Eq Bank.Sloppy:Merge =
+  <m_== = \(_ : Unit). Bank.Sloppy:$c==1;
+   m_/= = \(_ : Unit). Bank.Sloppy:$c/=1>
+@location(43:11-43:19)
+def $c/= : Bank.Sloppy:Reassign -> Bank.Sloppy:Reassign -> Bool =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$dm/=
+    @Bank.Sloppy:Reassign
+    Bank.Sloppy:$fEqReassign
+@location(43:11-43:19)
+def $fEqReassign : c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:Eq Bank.Sloppy:Reassign =
+  <m_== = \(_ : Unit). Bank.Sloppy:$c==;
+   m_/= = \(_ : Unit). Bank.Sloppy:$c/=>
+@location(7:9-7:18)
+def $WSloppyIou : Party -> Party -> Numeric 10 -> Bank.Sloppy:SloppyIou =
+  \(dt_a2fu : Party) (dt_a2fv : Party) (dt_a2fw : Numeric 10).
+    Bank.Sloppy:SloppyIou
+      {issuer = dt_a2fu; owner = dt_a2fv; amount = dt_a2fw}
+@location(25:11-25:17)
+def $WRedeem : Party -> Bank.Sloppy:Redeem =
+  \(dt_a2hq : Party). Bank.Sloppy:Redeem {actor = dt_a2hq}
+@location(43:11-43:19)
+def $WReassign : Text -> Bank.Sloppy:Reassign =
+  \(dt_a2iI : Text). Bank.Sloppy:Reassign {newOwnerName = dt_a2iI}
+@location(33:11-33:16)
+def $WMerge : ContractId Bank.Sloppy:SloppyIou -> Bank.Sloppy:Merge =
+  \(dt_a2i4 : ContractId Bank.Sloppy:SloppyIou).
+    Bank.Sloppy:Merge {other = dt_a2i4}
+def $$imports : <_1 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>;
+                       _2 : <Internal : Unit>;
+                       _3 : <Exception : Unit>>>;
+                 _2 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>; _2 : <Internal : Unit>; _3 : <Fail : Unit>>>;
+                 _3 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>;
+                       _2 : <Internal : Unit>;
+                       _3 : <Interface : Unit>;
+                       _4 : <AnyView : Unit>>>;
+                 _4 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>; _2 : <Internal : Unit>; _3 : <Prelude : Unit>>>;
+                 _5 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>;
+                       _2 : <Internal : Unit>;
+                       _3 : <Serializable : Unit>;
+                       _4 : <Instances : Unit>>>;
+                 _6 :
+                   <_1 :
+                      <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+                         Unit>;
+                    _2 :
+                      <_1 : <DA : Unit>;
+                       _2 : <Internal : Unit>;
+                       _3 : <Template : Unit>;
+                       _4 : <Functions : Unit>>>> =
+  ERROR
+    @<_1 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>;
+            _2 : <Internal : Unit>;
+            _3 : <Exception : Unit>>>;
+      _2 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>; _2 : <Internal : Unit>; _3 : <Fail : Unit>>>;
+      _3 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>;
+            _2 : <Internal : Unit>;
+            _3 : <Interface : Unit>;
+            _4 : <AnyView : Unit>>>;
+      _4 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>; _2 : <Internal : Unit>; _3 : <Prelude : Unit>>>;
+      _5 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>;
+            _2 : <Internal : Unit>;
+            _3 : <Serializable : Unit>;
+            _4 : <Instances : Unit>>>;
+      _6 :
+        <_1 :
+           <a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db :
+              Unit>;
+         _2 :
+           <_1 : <DA : Unit>;
+            _2 : <Internal : Unit>;
+            _3 : <Template : Unit>;
+            _4 : <Functions : Unit>>>>
+    "undefined"
+def $$explicitExports : Unit = ERROR @Unit "undefined"
+def $$explicitExport4 : <ExportInfoTC :
+                           <_1 :
+                              <_1 : Unit;
+                               _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                               _3 : <_1 : <TcClsName : Unit>; _2 : <SloppyIou : Unit>>>;
+                            _2 :
+                              <_1 :
+                                 <_1 : Unit;
+                                  _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                                  _3 : <_1 : <DataName : Unit>; _2 : <SloppyIou : Unit>>>>;
+                            _3 :
+                              <_1 :
+                                 <_1 : <amount : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                                     _3 :
+                                       <_1 : <VarName : Unit>;
+                                        _2 : <$sel:amount:SloppyIou : Unit>>>>;
+                               _2 :
+                                 <_1 : <issuer : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                                     _3 :
+                                       <_1 : <VarName : Unit>;
+                                        _2 : <$sel:issuer:SloppyIou : Unit>>>>;
+                               _3 :
+                                 <_1 : <owner : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                                     _3 :
+                                       <_1 : <VarName : Unit>;
+                                        _2 : <$sel:owner:SloppyIou : Unit>>>>>>> =
+  ERROR
+    @<ExportInfoTC :
+        <_1 :
+           <_1 : Unit;
+            _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+            _3 : <_1 : <TcClsName : Unit>; _2 : <SloppyIou : Unit>>>;
+         _2 :
+           <_1 :
+              <_1 : Unit;
+               _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+               _3 : <_1 : <DataName : Unit>; _2 : <SloppyIou : Unit>>>>;
+         _3 :
+           <_1 :
+              <_1 : <amount : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                  _3 :
+                    <_1 : <VarName : Unit>; _2 : <$sel:amount:SloppyIou : Unit>>>>;
+            _2 :
+              <_1 : <issuer : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                  _3 :
+                    <_1 : <VarName : Unit>; _2 : <$sel:issuer:SloppyIou : Unit>>>>;
+            _3 :
+              <_1 : <owner : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                  _3 :
+                    <_1 : <VarName : Unit>; _2 : <$sel:owner:SloppyIou : Unit>>>>>>>
+    "undefined"
+def $$explicitExport3 : <ExportInfoTC :
+                           <_1 :
+                              <_1 : Unit;
+                               _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                               _3 : <_1 : <TcClsName : Unit>; _2 : <Duplicate : Unit>>>;
+                            _2 :
+                              <_1 :
+                                 <_1 : Unit;
+                                  _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                                  _3 : <_1 : <DataName : Unit>; _2 : <Duplicate : Unit>>>>;
+                            _3 : Unit>> =
+  ERROR
+    @<ExportInfoTC :
+        <_1 :
+           <_1 : Unit;
+            _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+            _3 : <_1 : <TcClsName : Unit>; _2 : <Duplicate : Unit>>>;
+         _2 :
+           <_1 :
+              <_1 : Unit;
+               _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+               _3 : <_1 : <DataName : Unit>; _2 : <Duplicate : Unit>>>>;
+         _3 : Unit>>
+    "undefined"
+def $$explicitExport2 : <ExportInfoTC :
+                           <_1 :
+                              <_1 : Unit;
+                               _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                               _3 : <_1 : <TcClsName : Unit>; _2 : <Redeem : Unit>>>;
+                            _2 :
+                              <_1 :
+                                 <_1 : Unit;
+                                  _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                                  _3 : <_1 : <DataName : Unit>; _2 : <Redeem : Unit>>>>;
+                            _3 :
+                              <_1 :
+                                 <_1 : <actor : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                                     _3 :
+                                       <_1 : <VarName : Unit>;
+                                        _2 : <$sel:actor:Redeem : Unit>>>>>>> =
+  ERROR
+    @<ExportInfoTC :
+        <_1 :
+           <_1 : Unit;
+            _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+            _3 : <_1 : <TcClsName : Unit>; _2 : <Redeem : Unit>>>;
+         _2 :
+           <_1 :
+              <_1 : Unit;
+               _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+               _3 : <_1 : <DataName : Unit>; _2 : <Redeem : Unit>>>>;
+         _3 :
+           <_1 :
+              <_1 : <actor : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                  _3 : <_1 : <VarName : Unit>; _2 : <$sel:actor:Redeem : Unit>>>>>>>
+    "undefined"
+def $$explicitExport1 : <ExportInfoTC :
+                           <_1 :
+                              <_1 : Unit;
+                               _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                               _3 : <_1 : <TcClsName : Unit>; _2 : <Merge : Unit>>>;
+                            _2 :
+                              <_1 :
+                                 <_1 : Unit;
+                                  _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                                  _3 : <_1 : <DataName : Unit>; _2 : <Merge : Unit>>>>;
+                            _3 :
+                              <_1 :
+                                 <_1 : <other : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                                     _3 :
+                                       <_1 : <VarName : Unit>;
+                                        _2 : <$sel:other:Merge : Unit>>>>>>> =
+  ERROR
+    @<ExportInfoTC :
+        <_1 :
+           <_1 : Unit;
+            _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+            _3 : <_1 : <TcClsName : Unit>; _2 : <Merge : Unit>>>;
+         _2 :
+           <_1 :
+              <_1 : Unit;
+               _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+               _3 : <_1 : <DataName : Unit>; _2 : <Merge : Unit>>>>;
+         _3 :
+           <_1 :
+              <_1 : <other : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                  _3 : <_1 : <VarName : Unit>; _2 : <$sel:other:Merge : Unit>>>>>>>
+    "undefined"
+def $$explicitExport0 : <ExportInfoTC :
+                           <_1 :
+                              <_1 : Unit;
+                               _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                               _3 : <_1 : <TcClsName : Unit>; _2 : <Reassign : Unit>>>;
+                            _2 :
+                              <_1 :
+                                 <_1 : Unit;
+                                  _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                                  _3 : <_1 : <DataName : Unit>; _2 : <Reassign : Unit>>>>;
+                            _3 :
+                              <_1 :
+                                 <_1 : <newOwnerName : Unit>;
+                                  _2 : <True : Unit>;
+                                  _3 :
+                                    <_1 : Unit;
+                                     _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                                     _3 :
+                                       <_1 : <VarName : Unit>;
+                                        _2 : <$sel:newOwnerName:Reassign : Unit>>>>>>> =
+  ERROR
+    @<ExportInfoTC :
+        <_1 :
+           <_1 : Unit;
+            _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+            _3 : <_1 : <TcClsName : Unit>; _2 : <Reassign : Unit>>>;
+         _2 :
+           <_1 :
+              <_1 : Unit;
+               _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+               _3 : <_1 : <DataName : Unit>; _2 : <Reassign : Unit>>>>;
+         _3 :
+           <_1 :
+              <_1 : <newOwnerName : Unit>;
+               _2 : <True : Unit>;
+               _3 :
+                 <_1 : Unit;
+                  _2 : <_1 : <Bank : Unit>; _2 : <Sloppy : Unit>>;
+                  _3 :
+                    <_1 : <VarName : Unit>;
+                     _2 : <$sel:newOwnerName:Reassign : Unit>>>>>>>
+    "undefined"
+def $$sc_SloppyIou_1 : Bank.Sloppy:SloppyIou -> Text =
+  Bank.Sloppy:$fShowSloppyIou.m_show unit
+def $$sc_SloppyIou_2 : Text -> Text =
+  APPEND_TEXT "Template precondition violated: "
+def $$sc_SloppyIou_3 : Bank.Sloppy:SloppyIou -> Bank.Sloppy:Duplicate -> List Party =
+  \(this : Bank.Sloppy:SloppyIou) (arg : Bank.Sloppy:Duplicate).
+    let ds1 : Party = Bank.Sloppy:SloppyIou.owner this
+    in a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:$ctoParties
+         ds1
+def $$sc_SloppyIou_4 : Bank.Sloppy:SloppyIou -> Update (ContractId Bank.Sloppy:SloppyIou) =
+  \(this : Bank.Sloppy:SloppyIou). create @Bank.Sloppy:SloppyIou this
+def $$sc_SloppyIou_5 : ContractId Bank.Sloppy:SloppyIou -> Bank.Sloppy:SloppyIou -> Bank.Sloppy:Duplicate -> Update (ContractId Bank.Sloppy:SloppyIou) =
+  \(self : ContractId Bank.Sloppy:SloppyIou) (this : Bank.Sloppy:SloppyIou) (arg : Bank.Sloppy:Duplicate).
+    Bank.Sloppy:$$sc_SloppyIou_4 this
+def $$sc_SloppyIou_6 : Bank.Sloppy:SloppyIou -> Bank.Sloppy:Redeem -> List Party =
+  \(this : Bank.Sloppy:SloppyIou) (arg : Bank.Sloppy:Redeem).
+    let ds3 : Party = Bank.Sloppy:Redeem.actor arg
+    in a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:$ctoParties
+         ds3
+def $$sc_SloppyIou_7 : ContractId Bank.Sloppy:SloppyIou -> Bank.Sloppy:SloppyIou -> Bank.Sloppy:Redeem -> Update Unit =
+  \(self : ContractId Bank.Sloppy:SloppyIou) (this : Bank.Sloppy:SloppyIou) (arg : Bank.Sloppy:Redeem).
+    upure @Unit unit
+def $$sc_SloppyIou_8 : Bank.Sloppy:SloppyIou -> Bank.Sloppy:Merge -> List Party =
+  \(this : Bank.Sloppy:SloppyIou).
+    let ds1 : Party = Bank.Sloppy:SloppyIou.owner this
+    in \(arg : Bank.Sloppy:Merge).
+         a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:$ctoParties
+           ds1
+def $$sc_SloppyIou_9 : ContractId Bank.Sloppy:SloppyIou -> Update Bank.Sloppy:SloppyIou =
+  \(this : ContractId Bank.Sloppy:SloppyIou).
+    fetch @Bank.Sloppy:SloppyIou this
+def $$sc_SloppyIou_10 : Numeric 10 -> Numeric 10 -> Numeric 10 =
+  c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Num:$c+
+    @10
+    c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Classes:$fNumericScale10
+def $$sc_SloppyIou_11 : ContractId Bank.Sloppy:SloppyIou -> Bank.Sloppy:SloppyIou -> Bank.Sloppy:Merge -> Update (ContractId Bank.Sloppy:SloppyIou) =
+  \(self : ContractId Bank.Sloppy:SloppyIou) (this : Bank.Sloppy:SloppyIou).
+    let ds2 : Numeric 10 = Bank.Sloppy:SloppyIou.amount this
+    in \(arg : Bank.Sloppy:Merge).
+         let ds3 : ContractId Bank.Sloppy:SloppyIou =
+               Bank.Sloppy:Merge.other arg
+         in ubind o : Bank.Sloppy:SloppyIou =
+                    Bank.Sloppy:$$sc_SloppyIou_9 ds3
+                  _ : Unit = Bank.Sloppy:$carchive ds3
+            in Bank.Sloppy:$$sc_SloppyIou_4
+                 (Bank.Sloppy:SloppyIou
+                    {this
+                     with
+                     amount =
+                       Bank.Sloppy:$$sc_SloppyIou_10
+                         ds2
+                         (Bank.Sloppy:SloppyIou.amount o)})
+def $$sc_SloppyIou_12 : Bank.Sloppy:SloppyIou -> 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> List Party =
+  \(this : Bank.Sloppy:SloppyIou) (ds : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+    Bank.Sloppy:$csignatory this
+def $$sc_SloppyIou_13 : ContractId Bank.Sloppy:SloppyIou -> Bank.Sloppy:SloppyIou -> 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive -> Update Unit =
+  \(ds : ContractId Bank.Sloppy:SloppyIou) (ds1 : Bank.Sloppy:SloppyIou) (ds2 : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive).
+    upure @Unit unit
+def $$sc_SloppyIou_14 : Bank.Sloppy:SloppyIou -> Bank.Sloppy:Reassign -> List Party =
+  \(this : Bank.Sloppy:SloppyIou).
+    let ds1 : Party = Bank.Sloppy:SloppyIou.owner this
+    in \(arg : Bank.Sloppy:Reassign).
+         a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Template.Functions:$ctoParties
+           ds1
+def $$sc_SloppyIou_15 : Optional Party -> Party =
+  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Optional:fromSomeNote
+    @Party
+    "bad party"
+def $$sc_SloppyIou_16 : Text -> Text =
+  APPEND_TEXT "reassigning to "
+def $$sc_SloppyIou_17 : Text -> Update Unit =
+  a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.Prelude:debug
+    @Text
+    @Update
+    c83d32184fae5c5f81be2790dd0fe76c34f1cf76ab76df3c1b7d06965b610a5a:GHC.Show:$fShowText
+    a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.LF:$fActionUpdate
+def $$sc_SloppyIou_18 : ContractId Bank.Sloppy:SloppyIou -> Bank.Sloppy:SloppyIou -> Bank.Sloppy:Reassign -> Update (ContractId Bank.Sloppy:SloppyIou) =
+  \(self : ContractId Bank.Sloppy:SloppyIou) (this : Bank.Sloppy:SloppyIou) (arg : Bank.Sloppy:Reassign).
+    let ds3 : Text = Bank.Sloppy:Reassign.newOwnerName arg
+        p : Party =
+          Bank.Sloppy:$$sc_SloppyIou_15
+            (a450a5630abf36146138a39d20dc3a15b9b63d69359e16cda431d02c2c11b7db:DA.Internal.LF:partyFromText
+               ds3)
+    in ubind _ : Unit =
+               Bank.Sloppy:$$sc_SloppyIou_17 (Bank.Sloppy:$$sc_SloppyIou_16 ds3)
+       in Bank.Sloppy:$$sc_SloppyIou_4
+            (Bank.Sloppy:SloppyIou {this with owner = p})
+@location(7:9-11:20)
+template SloppyIou this where
+  signatory Bank.Sloppy:$csignatory this
+  observer Bank.Sloppy:$cobserver this
+  ensure case Bank.Sloppy:$censure this of
+           true -> true
+           false ->
+             throw
+               @Bool
+               @91e167fa7a256f21f990c526a0a0df840e99aeef0e67dc1f5415b0309486de74:DA.Exception.PreconditionFailed:PreconditionFailed
+               (91e167fa7a256f21f990c526a0a0df840e99aeef0e67dc1f5415b0309486de74:DA.Exception.PreconditionFailed:PreconditionFailed
+                  {message =
+                     Bank.Sloppy:$$sc_SloppyIou_2 (Bank.Sloppy:$$sc_SloppyIou_1 this)})
+  non-consuming choice Duplicate (self : ContractId Bank.Sloppy:SloppyIou) (arg : Bank.Sloppy:Duplicate) : ContractId Bank.Sloppy:SloppyIou
+    controller Bank.Sloppy:$$sc_SloppyIou_3 this arg
+    observer Just (nil @Party)
+    authority Nothing
+    do Bank.Sloppy:$$sc_SloppyIou_5 self this arg
+  consuming choice Redeem (self : ContractId Bank.Sloppy:SloppyIou) (arg : Bank.Sloppy:Redeem) : Unit
+    controller Bank.Sloppy:$$sc_SloppyIou_6 this arg
+    observer Just (nil @Party)
+    authority Nothing
+    do Bank.Sloppy:$$sc_SloppyIou_7 self this arg
+  consuming choice Merge (self : ContractId Bank.Sloppy:SloppyIou) (arg : Bank.Sloppy:Merge) : ContractId Bank.Sloppy:SloppyIou
+    controller Bank.Sloppy:$$sc_SloppyIou_8 this arg
+    observer Just (nil @Party)
+    authority Nothing
+    do Bank.Sloppy:$$sc_SloppyIou_11 self this arg
+  consuming choice Archive (self : ContractId Bank.Sloppy:SloppyIou) (arg : 9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69:DA.Internal.Template:Archive) : Unit
+    controller Bank.Sloppy:$$sc_SloppyIou_12 this arg
+    observer Just (nil @Party)
+    authority Nothing
+    do Bank.Sloppy:$$sc_SloppyIou_13 self this arg
+  consuming choice Reassign (self : ContractId Bank.Sloppy:SloppyIou) (arg : Bank.Sloppy:Reassign) : ContractId Bank.Sloppy:SloppyIou
+    controller Bank.Sloppy:$$sc_SloppyIou_14 this arg
+    observer Just (nil @Party)
+    authority Nothing
+    do Bank.Sloppy:$$sc_SloppyIou_18 self this arg

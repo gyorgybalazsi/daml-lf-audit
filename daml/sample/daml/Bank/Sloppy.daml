@@ -1,0 +1,51 @@
+-- A deliberately vulnerable template. Every finding the Rust auditor
+-- reports is marked with a FINDING comment. None of these comments
+-- survive compilation: the auditor has to rediscover them from the .dalf.
+module Bank.Sloppy where
+
+import DA.Optional (fromSomeNote)
+
+template SloppyIou
+  with
+    issuer : Party
+    owner  : Party
+    amount : Decimal
+  where
+    signatory issuer
+    observer owner
+    -- FINDING missing-ensure: no precondition, zero/negative amounts allowed
+
+    -- FINDING nonconsuming-create: the owner can mint unlimited copies,
+    -- using the issuer's signatory authority
+    nonconsuming choice Duplicate : ContractId SloppyIou
+      controller owner
+      do create this
+
+    -- FINDING flexible-controller: the controller comes from the choice
+    -- argument, so any party that can see the contract can exercise it
+    choice Redeem : ()
+      with
+        actor : Party
+      controller actor
+      do pure ()
+
+    -- FINDING unchecked-fetch: fetches a caller-supplied contract id and
+    -- never checks that it belongs to the same owner
+    choice Merge : ContractId SloppyIou
+      with
+        other : ContractId SloppyIou
+      controller owner
+      do
+        o <- fetch other
+        archive other
+        create this with amount = amount + o.amount
+
+    -- FINDING text-to-party: parties built from free text
+    choice Reassign : ContractId SloppyIou
+      with
+        newOwnerName : Text
+      controller owner
+      do
+        let p = fromSomeNote "bad party" (partyFromText newOwnerName)
+        debug ("reassigning to " <> newOwnerName)
+        create this with owner = p
