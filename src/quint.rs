@@ -1029,6 +1029,8 @@ pub struct Output {
     pub text: String,
     pub actions: Vec<String>,
     pub skipped: Vec<(String, String)>,
+    /// Translated actions with their number of paths, for coverage reports.
+    pub translated: Vec<(String, usize)>,
 }
 
 fn ident(s: &str) -> String {
@@ -1134,6 +1136,34 @@ fn field_ty(w: &World, p: &LoadedPackage, t: &lf::Type, tmpls: &[Key]) -> Option
 }
 
 /// Record fields of the data type behind `ty`, with their Quint types.
+/// A short name for the kind of an unsupported type, for coverage reports.
+fn describe_ty(w: &World, p: &LoadedPackage, t: &lf::Type) -> String {
+    use lf::r#type::Sum as T;
+    match p.ty(t).sum.as_ref() {
+        Some(T::Tapp(a)) => match a.lhs.as_ref() {
+            Some(l) => describe_ty(w, p, l),
+            None => "type application".into(),
+        },
+        Some(T::Builtin(b)) => lf::BuiltinType::try_from(b.builtin)
+            .map(|x| x.as_str_name().to_string())
+            .unwrap_or_else(|_| "builtin".into()),
+        Some(T::Con(_)) => match w.data_type(p, t) {
+            Some((_, dt)) => match dt.data_cons.as_ref() {
+                Some(lf::def_data_type::DataCons::Record(_)) => "record".into(),
+                Some(lf::def_data_type::DataCons::Variant(_)) => "variant".into(),
+                Some(lf::def_data_type::DataCons::Enum(_)) => "enum".into(),
+                Some(lf::def_data_type::DataCons::Interface(_)) => "interface".into(),
+                None => "data type".into(),
+            },
+            None => "unknown data type".into(),
+        },
+        Some(T::Var(_)) => "type variable".into(),
+        Some(T::Struct(_)) => "struct".into(),
+        Some(T::Forall(_)) => "forall".into(),
+        _ => "other".into(),
+    }
+}
+
 fn record_fields(
     w: &World,
     p: &LoadedPackage,
@@ -1151,7 +1181,12 @@ fn record_fields(
             let t = f.r#type.as_ref().ok_or("field without type")?;
             field_ty(w, owner, t, tmpls)
                 .map(|q| (n.clone(), q))
-                .ok_or_else(|| format!("field `{n}` has a type the model does not support"))
+                .ok_or_else(|| {
+                    format!(
+                        "field `{n}` has a type the model does not support ({})",
+                        describe_ty(w, owner, t)
+                    )
+                })
         })
         .collect()
 }
@@ -1207,10 +1242,18 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                 def,
                 fields,
             }),
-            Err(e) => skipped.push((
-                format!("{module}:{}", key.2),
-                format!("template not modelled: {e}"),
-            )),
+            Err(e) => {
+                skipped.push((
+                    format!("create {}", ident(&key.2)),
+                    format!("template not modelled: {e}"),
+                ));
+                for c in &def.choices {
+                    skipped.push((
+                        format!("{}.{}", ident(&key.2), main.id(c.name_interned_str)),
+                        format!("template not modelled: {e}"),
+                    ));
+                }
+            }
         }
     }
     // Fix contract-id targets now that the modelled set is known.
@@ -1284,6 +1327,7 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
             s
         };
 
+    let mut translated: Vec<(String, usize)> = Vec::new();
     let mut actions = Vec::new();
     let mut bodies = String::new();
 
@@ -1318,6 +1362,7 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
         };
         match g.create(tx, ti, V::Rec(Rc::new(fields)), "Set(actor)") {
             Ok(paths) => {
+                let npaths = paths.len();
                 let an = format!("create_{}", t.name);
                 let _ = writeln!(bodies, "  // {label}\n  action {an} = {{");
                 bodies.push_str(&emit(
@@ -1328,6 +1373,7 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                 ));
                 bodies.push_str("  }\n\n");
                 actions.push(an);
+                translated.push((label, npaths));
             }
             Err(e) => skipped.push((label, e)),
         }
@@ -1408,9 +1454,11 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                         "  // choice {label} ({kind}, {} path(s))\n  action {an} = {{",
                         paths.len()
                     );
+                    let npaths = paths.len();
                     bodies.push_str(&emit(&label, &nondets, vec![], paths));
                     bodies.push_str("  }\n\n");
                     actions.push(an);
+                    translated.push((label, npaths));
                 }
                 Err(e) => skipped.push((label, e)),
             }
@@ -1520,5 +1568,6 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
         text: s,
         actions,
         skipped,
+        translated,
     })
 }
