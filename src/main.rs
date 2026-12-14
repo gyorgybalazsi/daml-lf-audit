@@ -69,6 +69,10 @@ enum Cmd {
         /// Write the module here instead of stdout.
         #[arg(short, long)]
         out: Option<PathBuf>,
+        /// Print a JSON coverage report (what was translated, what was dropped and why)
+        /// instead of the module.
+        #[arg(long)]
+        report: bool,
     },
 }
 
@@ -296,6 +300,7 @@ fn main() -> Result<()> {
             parties,
             amounts,
             out,
+            report,
         } => {
             let l = load(&file)?;
             let source = file
@@ -321,11 +326,28 @@ fn main() -> Result<()> {
                             source,
                         },
                     )
-                    .map(|o| (o.text, o.actions, o.skipped))
+                    .map(|o| {
+                        let rep = serde_json::json!({
+                            "package": main.name(),
+                            "version": main.version(),
+                            "package_id": main.id,
+                            "translated": o.translated.iter()
+                                .map(|(a, n)| serde_json::json!({"action": a, "paths": n}))
+                                .collect::<Vec<_>>(),
+                            "dropped": o.skipped.iter()
+                                .map(|(a, r)| serde_json::json!({"action": a, "reason": r}))
+                                .collect::<Vec<_>>(),
+                        });
+                        (o.text, o.actions, o.skipped, rep)
+                    })
                 })?
                 .join()
                 .map_err(|_| anyhow::anyhow!("quint generator panicked"))?;
-            let (text, actions, skipped) = res.map_err(|e| anyhow::anyhow!(e))?;
+            let (text, actions, skipped, rep) = res.map_err(|e| anyhow::anyhow!(e))?;
+            if report {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+                return Ok(());
+            }
             match out {
                 Some(path) => {
                     std::fs::write(&path, &text)?;
