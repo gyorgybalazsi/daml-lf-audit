@@ -208,7 +208,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "dar-audit"
+name = "daml-lf-audit"
 version = "0.1.0"
 dependencies = [
  "anyhow",
