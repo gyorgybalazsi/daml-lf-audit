@@ -294,18 +294,19 @@ fn quint_model_is_derived_from_the_compiled_choices() {
     assert!(qnt.contains("// - Asset.GiveAway: interface choices are not translated yet"));
 }
 
-/// Runs Quint when it is installed (set QUINT to its path, or have `quint`
-/// on PATH); skipped otherwise.
+/// Runs Quint when QUINT names the command (`just test` sets it to
+/// `bun --bun <path to quint>`); skipped otherwise.
 #[test]
 fn quint_finds_the_duplicate_mint() {
-    let quint = std::env::var("QUINT").unwrap_or_else(|_| "quint".into());
-    if Command::new(&quint).arg("--version").output().is_err() {
-        eprintln!("quint not installed; skipping");
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
         return;
-    }
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
     let dir = root().join("samples/quint");
     let check = |inv: &str, steps: &str, samples: &str| {
-        let out = Command::new(&quint)
+        let out = Command::new(quint[0])
+            .args(&quint[1..])
             .current_dir(&dir)
             .args([
                 "run",

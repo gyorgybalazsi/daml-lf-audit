@@ -1,18 +1,19 @@
-# Check prerequisites and install Quint with npm if it is missing.
+# Check prerequisites and install Quint with Bun if it is missing.
 use common.nu *
 
 def main [] {
     repo-root
     heading "Prerequisites"
-    for tool in [cargo node npm] {
+    for tool in [cargo bun] {
         if (which $tool | is-empty) {
-            error make {msg: $"($tool) is not installed (cargo: https://rustup.rs, node/npm: https://nodejs.org)"}
+            error make {msg: $"($tool) is not installed \(cargo: https://rustup.rs, bun: https://bun.sh\)"}
         }
         print $"  ($tool): ok"
     }
-    if ($env.QUINT? | is-empty) and (which quint | is-empty) {
-        heading $"Installing Quint ($QUINT_VERSION) with npm"
-        ^npm install -g $"@informalsystems/quint@($QUINT_VERSION)"
+    let bin = (^bun pm bin -g | str trim | path join quint)
+    if ($env.QUINT? | is-empty) and not ($bin | path exists) {
+        heading $"Installing Quint ($QUINT_VERSION) with Bun"
+        ^bun add -g $"@informalsystems/quint@($QUINT_VERSION)"
     }
     print $"  quint: (run-quint --version | str trim)"
 }

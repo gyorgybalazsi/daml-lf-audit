@@ -1,4 +1,4 @@
-# Run the tests; the Quint test runs because QUINT is set.
+# Run the tests; the Quint test runs because QUINT is set (to the Bun command).
 use common.nu *
 
 def main [] {

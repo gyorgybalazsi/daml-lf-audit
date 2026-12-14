@@ -24,7 +24,7 @@ This repo shows it with:
   the real `damlc inspect` / `inspect-dar` output captured on the same machine,
   used by the tests.
 
-**Try it yourself:** install [`just`](https://github.com/casey/just), [Nushell](https://www.nushell.sh), Rust and Node.js (on a Mac: `brew install just nushell node` plus [rustup](https://rustup.rs)), then run `just demo`. It installs Quint if it's missing, builds the tool and runs the checks. It then generates the Quint model, runs every property and confirms each result matches the table in section 5. `just` on its own lists the smaller recipes.
+**Try it yourself:** install [`just`](https://github.com/casey/just), [Nushell](https://www.nushell.sh), [Bun](https://bun.sh) and Rust (on a Mac: `brew install just nushell oven-sh/bun/bun` plus [rustup](https://rustup.rs)), then run `just demo`. It installs Quint with Bun if it's missing (and runs it on Bun, no Node.js needed), builds the tool and runs the checks. It then generates the Quint model, runs every property and confirms each result matches the table in section 5. `just` on its own lists the smaller recipes.
 
 ```
 cargo test                                   # 12 end-to-end tests

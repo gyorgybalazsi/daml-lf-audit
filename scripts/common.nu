@@ -13,16 +13,21 @@ export def heading [text: string] {
     print $"\n(ansi cyan_bold)== ($text)(ansi reset)"
 }
 
-# The Quint command: $env.QUINT if set ("npx quint" style values are split
-# on spaces), else `quint` on PATH.
+# The Quint command: $env.QUINT if set (split on spaces), else the Quint that
+# `bun add -g` installed, run on Bun's runtime (`bun --bun`), so Node.js is
+# never needed.
 export def quint-cmd [] {
     if ($env.QUINT? | is-not-empty) {
-        $env.QUINT | split row " "
-    } else if (which quint | is-not-empty) {
-        ["quint"]
-    } else {
-        error make {msg: "Quint not found: run `just setup`, or set QUINT"}
+        return ($env.QUINT | split row " ")
     }
+    if (which bun | is-empty) {
+        error make {msg: "Bun is not installed: https://bun.sh (on a Mac: brew install oven-sh/bun/bun)"}
+    }
+    let bin = (^bun pm bin -g | str trim | path join quint)
+    if not ($bin | path exists) {
+        error make {msg: "Quint not found: run `just setup`"}
+    }
+    ["bun" "--bun" ($bin | path expand)]
 }
 
 export def --wrapped run-quint [...args] {

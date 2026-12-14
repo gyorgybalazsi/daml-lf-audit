@@ -1,5 +1,5 @@
 # Recipes for the daml-lf-audit demo. Each recipe runs a Nushell script in scripts/.
-# Needs: just, nu (Nushell), cargo, and Node.js for Quint.  `just` lists the recipes.
+# Needs: just, nu (Nushell), cargo, and Bun (which installs and runs Quint).  `just` lists the recipes.
 
 set shell := ["nu", "-c"]
 
@@ -7,7 +7,7 @@ set shell := ["nu", "-c"]
 default:
     @just --list
 
-# Check the tools and install Quint (npm) if it's missing
+# Check the tools and install Quint with Bun if it's missing
 setup:
     nu scripts/setup.nu
 
