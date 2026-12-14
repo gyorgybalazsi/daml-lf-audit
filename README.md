@@ -356,8 +356,14 @@ The generated module has:
   invariant can talk about a single transaction.
 
 Anything the evaluator can't model is listed at the top of the module as "not
-translated", never approximated. That covers interfaces, keys, time, caught
-exceptions and text building ([#4](https://github.com/gyorgybalazsi/daml-lf-audit/issues/4)).
+translated". That covers interfaces, keys, time, caught exceptions and text
+building ([#4](https://github.com/gyorgybalazsi/daml-lf-audit/issues/4)).
+**The whole choice is then left out of the model.** Quint can't take a
+dropped choice, so it can miss a violation that goes through one. A clean
+result only covers the translated choices; always read the "not translated"
+list ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6) tracks
+replacing dropped parts with "any value", which would make the model safe to
+rely on).
 The modelling assumptions are written out in the module's header comment.
 
 The SloppyIou Merge choice comes out like this (lightly trimmed):
@@ -408,6 +414,9 @@ owned by someone else.
 
 Limits:
 
+* Choices the evaluator can't translate are dropped, not approximated, so
+  Quint may miss violations that go through them. In the sample, only the two
+  interface choices of `Asset` are dropped ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
 * The simulator samples random runs, so "none found" is evidence, not proof.
   Symbolic checking with Apalache needs bounded integers ([#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3)).
 * Contract ids in choice arguments range over all active contracts, as if
@@ -450,3 +459,9 @@ lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [-o FILE]
 
 The protos are compiled at build time by [`protox`](https://crates.io/crates/protox)
 (pure Rust), so no `protoc` install is needed.
+
+## License
+
+Apache-2.0 ([LICENSE](LICENSE)). The Daml-LF protos and the Daml standard
+library inside the sample DARs are Digital Asset's, under the same license;
+see [NOTICE](NOTICE).
