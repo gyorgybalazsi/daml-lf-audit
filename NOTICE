@@ -1,0 +1,19 @@
+daml-lf-audit
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository includes material from Digital Asset, also licensed under the
+Apache License, Version 2.0:
+
+- proto/daml_lf.proto, proto/daml_lf1.proto, proto/daml_lf2.proto
+  Copied verbatim from https://github.com/digital-asset/canton at commit
+  4eab7a047040bb61798b66abde794c8cb27f7746
+  (community/daml-lf/archive/src/main/protobuf/com/digitalasset/daml/lf/archive/).
+  Copyright (c) Digital Asset (Switzerland) GmbH and/or its affiliates.
+
+- samples/sdk-3.7.1/**/*.dar and the captured `damlc` output in
+  samples/sdk-3.7.1/damlc-output/ and samples/sdk-3.7.1/dev/
+  The sample DARs were built with Daml SDK 3.7.1 and, like every DAR, contain
+  compiled copies of the Daml standard library (daml-prim, daml-stdlib and
+  related packages) and its source. The captured output includes a printout
+  of that library.
+  Copyright (c) Digital Asset (Switzerland) GmbH and/or its affiliates.

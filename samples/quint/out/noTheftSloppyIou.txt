@@ -1,0 +1,58 @@
+An example execution:
+
+[State 0]
+{
+  Iou_acs: Map(),
+  SloppyIou_acs: Map(),
+  lastAction: "init",
+  lastActor: "",
+  nextCid: 0,
+  prev_Iou_acs: Map(),
+  prev_SloppyIou_acs: Map()
+}
+
+[State 1]
+{
+  Iou_acs: Map(),
+  SloppyIou_acs: Map(0 -> { amount: 100, issuer: "bank", owner: "bank" }),
+  lastAction: "create SloppyIou",
+  lastActor: "bank",
+  nextCid: 1,
+  prev_Iou_acs: Map(),
+  prev_SloppyIou_acs: Map()
+}
+
+[State 2]
+{
+  Iou_acs: Map(),
+  SloppyIou_acs:
+    Map(
+      0 -> { amount: 100, issuer: "bank", owner: "bank" },
+      1 -> { amount: 10, issuer: "bank", owner: "bob" }
+    ),
+  lastAction: "create SloppyIou",
+  lastActor: "bank",
+  nextCid: 2,
+  prev_Iou_acs: Map(),
+  prev_SloppyIou_acs: Map(0 -> { amount: 100, issuer: "bank", owner: "bank" })
+}
+
+[State 3]
+{
+  Iou_acs: Map(),
+  SloppyIou_acs: Map(2 -> { amount: 110, issuer: "bank", owner: "bob" }),
+  lastAction: "SloppyIou.Merge",
+  lastActor: "bob",
+  nextCid: 3,
+  prev_Iou_acs: Map(),
+  prev_SloppyIou_acs:
+    Map(
+      0 -> { amount: 100, issuer: "bank", owner: "bank" },
+      1 -> { amount: 10, issuer: "bank", owner: "bob" }
+    )
+}
+
+[violation] Found an issue (222ms at 536 traces/second).
+  ❌ noTheftSloppyIou
+Use --verbosity=3 to show executions.
+error: Invariant violated

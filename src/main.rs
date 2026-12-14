@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use archive::LoadedPackage;
 use clap::{Parser, Subcommand};
-use dar_audit::{archive, audit, dar, pretty};
+use daml_lf_audit::{archive, audit, dar, pretty, quint};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
@@ -39,7 +39,8 @@ enum Cmd {
         envelope: bool,
     },
     /// Run the security checks on the main package of a DAR (or a single dalf).
-    Audit {
+    #[command(alias = "audit")]
+    Check {
         file: PathBuf,
         /// Also audit dependency packages (not just the main one).
         #[arg(long)]
@@ -50,6 +51,24 @@ enum Cmd {
         /// (critical, high, medium, low, info). Useful in CI.
         #[arg(long)]
         fail_on: Option<String>,
+    },
+    /// Generate a Quint state machine (one action per create and per choice) from the main package.
+    Quint {
+        file: PathBuf,
+        /// Party names the model ranges over.
+        #[arg(long, value_delimiter = ',', default_value = "alice,bob,bank")]
+        parties: Vec<String>,
+        /// Values for Numeric/Int fields and arguments.
+        #[arg(
+            long,
+            value_delimiter = ',',
+            allow_hyphen_values = true,
+            default_value = "0,10,100"
+        )]
+        amounts: Vec<i64>,
+        /// Write the module here instead of stdout.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
     },
 }
 
@@ -200,7 +219,7 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&p.pkg)?);
             }
         }
-        Cmd::Audit {
+        Cmd::Check {
             file,
             all,
             json,
@@ -270,6 +289,57 @@ fn main() -> Result<()> {
                 if findings.iter().any(|f| f.severity <= max) {
                     std::process::exit(1);
                 }
+            }
+        }
+        Cmd::Quint {
+            file,
+            parties,
+            amounts,
+            out,
+        } => {
+            let l = load(&file)?;
+            let source = file
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            // The evaluator recurses through daml-stdlib; give it a big stack.
+            let res = std::thread::Builder::new()
+                .stack_size(512 << 20)
+                .spawn(move || {
+                    let world = audit::World::new(&l.pkgs, &l.main_id);
+                    let main = l
+                        .pkgs
+                        .iter()
+                        .find(|p| p.id == l.main_id)
+                        .expect("main package");
+                    quint::generate(
+                        &world,
+                        main,
+                        &quint::Options {
+                            parties,
+                            amounts,
+                            source,
+                        },
+                    )
+                    .map(|o| (o.text, o.actions, o.skipped))
+                })?
+                .join()
+                .map_err(|_| anyhow::anyhow!("quint generator panicked"))?;
+            let (text, actions, skipped) = res.map_err(|e| anyhow::anyhow!(e))?;
+            match out {
+                Some(path) => {
+                    std::fs::write(&path, &text)?;
+                    eprintln!(
+                        "wrote {} ({} actions, {} not translated)",
+                        path.display(),
+                        actions.len(),
+                        skipped.len()
+                    );
+                }
+                None => print!("{text}"),
+            }
+            for (what, why) in &skipped {
+                eprintln!("not translated: {what}: {why}");
             }
         }
     }
