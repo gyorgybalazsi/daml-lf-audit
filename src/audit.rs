@@ -426,6 +426,71 @@ impl<'a> World<'a> {
         Some((owner, dt))
     }
 
+    /// The template with this absolute (package id, module, name), unless it
+    /// lives in an SDK package.
+    pub fn template_by_key(
+        &self,
+        (pid, m, n): &(String, String, String),
+    ) -> Option<(&'a LoadedPackage, &'a lf::DefTemplate)> {
+        let owner = *self.by_id.get(pid.as_str())?;
+        if is_sdk_package(&owner.name()) {
+            return None;
+        }
+        let module = owner
+            .pkg
+            .modules
+            .iter()
+            .find(|x| owner.dname(x.name_interned_dname) == *m)?;
+        let t = module
+            .templates
+            .iter()
+            .find(|t| owner.dname(t.tycon_interned_dname) == *n)?;
+        Some((owner, t))
+    }
+
+    /// Templates in non-SDK packages that implement the interface.
+    pub fn implementers_of(&self, i: &(String, String, String)) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
+        for p in &self.pkgs {
+            if is_sdk_package(&p.name()) {
+                continue;
+            }
+            for m in &p.pkg.modules {
+                for t in &m.templates {
+                    if t.implements
+                        .iter()
+                        .any(|x| p.tycon(x.interface.as_ref()).absolute(&p.id) == *i)
+                    {
+                        out.push((
+                            p.id.clone(),
+                            p.dname(m.name_interned_dname),
+                            p.dname(t.tycon_interned_dname),
+                        ));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The interface with this absolute (package id, module, name).
+    pub fn interface_by_key(
+        &self,
+        (pid, m, n): &(String, String, String),
+    ) -> Option<(&'a LoadedPackage, &'a lf::DefInterface)> {
+        let owner = *self.by_id.get(pid.as_str())?;
+        let module = owner
+            .pkg
+            .modules
+            .iter()
+            .find(|x| owner.dname(x.name_interned_dname) == *m)?;
+        let i = module
+            .interfaces
+            .iter()
+            .find(|i| owner.dname(i.tycon_interned_dname) == *n)?;
+        Some((owner, i))
+    }
+
     /// The data type definition behind a `Con` type.
     pub fn data_type(
         &self,

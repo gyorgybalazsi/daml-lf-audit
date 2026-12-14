@@ -331,6 +331,8 @@ fn main() -> Result<()> {
                             "package": main.name(),
                             "version": main.version(),
                             "package_id": main.id,
+                            "imported_templates": o.imported,
+                            "bounded": o.bounded,
                             "translated": o.translated.iter()
                                 .map(|(a, n)| serde_json::json!({"action": a, "paths": n}))
                                 .collect::<Vec<_>>(),

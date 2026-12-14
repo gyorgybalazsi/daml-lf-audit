@@ -290,8 +290,11 @@ fn quint_model_is_derived_from_the_compiled_choices() {
     let merge = action_block(&qnt, "SloppyIou_Merge");
     assert!(merge.contains(".keys().contains(a_other)"));
     assert!(merge.contains(".keys().exclude(Set(a_other))"));
-    // Interface choices are listed, not silently dropped.
-    assert!(qnt.contains("// - Asset.GiveAway: interface choices are not translated yet"));
+    // Interface choices become actions of each implementing template, with
+    // the controller taken from the interface instance.
+    let give = action_block(&qnt, "Iou_Asset_GiveAway");
+    assert!(give.contains(".owner).subseteq(Set(actor))") && give.contains("owner: a_newHolder"));
+    assert!(!qnt.contains("// Not translated:"));
 }
 
 /// Runs Quint when QUINT names the command (`just test` sets it to

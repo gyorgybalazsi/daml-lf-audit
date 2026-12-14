@@ -31,6 +31,8 @@ type P<'a> = &'a LoadedPackage;
 /// Limits that keep the translation of one action small.
 const MAX_EXPR: usize = 20_000;
 const MAX_PATHS: usize = 64;
+/// Symbolic lists are unrolled this many elements deep.
+const MAX_LIST: usize = 4;
 type Key = (String, String, String);
 
 // ---------------------------------------------------------------- values
@@ -57,6 +59,9 @@ enum V<'a> {
     Upd(P<'a>, Env<'a>, &'a lf::Update),
     /// `if cond then a else b` on a symbolic condition.
     Ite(String, Th<'a>, Th<'a>),
+    /// A contract payload viewed through an interface: the template and
+    /// the payload.
+    Iface(Key, Th<'a>),
     /// Evaluation raised an exception: the transaction is rejected.
     #[allow(dead_code)]
     Fail(String),
@@ -174,6 +179,10 @@ fn arity(b: BF) -> Option<usize> {
     Some(match b {
         BF::GenmapEmpty | BF::TextmapEmpty => 0,
         BF::Error
+        | BF::CoerceContractId
+        | BF::GenmapKeys
+        | BF::GenmapValues
+        | BF::TextmapToList
         | BF::TextToParty
         | BF::PartyToText
         | BF::NumericToInt64
@@ -328,6 +337,19 @@ impl Types {
             let _ = writeln!(s, "  type {}{params} = | {}", d.name, ctors.join(" | "));
         }
         s
+    }
+}
+
+/// Largest translated type, in nodes.
+const MAX_TYPE: usize = 400;
+
+fn qty_size(q: &QTy) -> usize {
+    1 + match q {
+        QTy::Rec(fs) => fs.iter().map(|(_, t)| qty_size(t)).sum(),
+        QTy::Opt(a) | QTy::List(a) => qty_size(a),
+        QTy::Map(k, v) => qty_size(k) + qty_size(v),
+        QTy::Named(_, args) => args.iter().map(qty_size).sum(),
+        _ => 0,
     }
 }
 
@@ -515,11 +537,15 @@ impl<'w, 'a> Ev<'w, 'a> {
                         self.qty(owner, ft, &sub, depth + 1)?,
                     ));
                 }
-                Ok(if fs.is_empty() {
+                let r = if fs.is_empty() {
                     QTy::Unit
                 } else {
                     QTy::Rec(fs)
-                })
+                };
+                if qty_size(&r) > MAX_TYPE {
+                    return Err("unsupported type (too large)".into());
+                }
+                Ok(r)
             }
             Some(D::Variant(_)) | Some(D::Enum(_)) => {
                 let i = self.named(key)?;
@@ -621,10 +647,78 @@ struct Ev<'w, 'a> {
     types: RefCell<Types>,
     /// Set when the current action reads the ledger time.
     uses_now: Cell<bool>,
+    /// Set when the current action left out paths with lists longer than
+    /// `MAX_LIST` (a bounded, under-approximating translation).
+    bounded: Cell<bool>,
     fresh: Cell<u32>,
 }
 
 impl<'w, 'a> Ev<'w, 'a> {
+    /// Whether the template implements the interface (directly).
+    fn implements(&self, t: &Key, i: &Key) -> bool {
+        self.w.template_by_key(t).is_some_and(|(owner, def)| {
+            def.implements
+                .iter()
+                .any(|x| owner.tycon(x.interface.as_ref()).absolute(&owner.id) == *i)
+        })
+    }
+
+    /// A method (or, with `None`, the view) of the interface instance of the
+    /// template behind an interface value.
+    fn instance(&self, v: V<'a>, i: &Key, method: Option<&str>) -> V<'a> {
+        let V::Iface(k, payload) = v else {
+            return V::Opaque("interface call on a symbolic value".into());
+        };
+        let Some((owner, def)) = self.w.template_by_key(&k) else {
+            return V::Opaque(format!("template {} not in the DAR", k.2));
+        };
+        let Some(body) = def
+            .implements
+            .iter()
+            .find(|x| owner.tycon(x.interface.as_ref()).absolute(&owner.id) == *i)
+            .and_then(|x| x.body.as_ref())
+        else {
+            return V::Opaque(format!("{} does not implement {}", k.2, i.2));
+        };
+        let e = match method {
+            None => body.view.as_ref(),
+            Some(m) => body
+                .methods
+                .iter()
+                .find(|x| owner.id(x.method_interned_name) == m)
+                .and_then(|x| x.value.as_ref()),
+        };
+        let Some(e) = e else {
+            return V::Opaque(format!("interface method {method:?} not found"));
+        };
+        let env = extend(&None, owner.id(def.param_interned_str), payload);
+        self.eval(owner, &env, e)
+    }
+
+    /// The signatories (or observers) of the template behind an interface value.
+    fn template_part(&self, v: V<'a>, sigs: bool) -> V<'a> {
+        let V::Iface(k, payload) = v else {
+            return V::Opaque("interface value expected".into());
+        };
+        let Some((owner, def)) = self.w.template_by_key(&k) else {
+            return V::Opaque(format!("template {} not in the DAR", k.2));
+        };
+        let env = extend(&None, owner.id(def.param_interned_str), payload);
+        match if sigs {
+            def.signatories.as_ref()
+        } else {
+            def.observers.as_ref()
+        } {
+            Some(e) => self.eval(owner, &env, e),
+            None => V::Nil,
+        }
+    }
+
+    /// Whether `q` is already `MAX_LIST` tails into a symbolic list.
+    fn depth_bounded(&self, q: &str) -> bool {
+        q.matches(".tail()").count() >= MAX_LIST || q.contains(&format!(".nth({MAX_LIST})"))
+    }
+
     fn tick(&self) -> bool {
         let f = self.fuel.get();
         if f == 0 {
@@ -722,6 +816,9 @@ impl<'w, 'a> Ev<'w, 'a> {
                                 return Ok(None);
                             };
                             items.push(q);
+                            if items.len() > 100 {
+                                return Err("list literal longer than 100".into());
+                            }
                             cur = self.force(&t);
                         }
                         other => match self.qv(other)? {
@@ -738,6 +835,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                 }
             }
             V::Clo(_) | V::Prim(..) => return Err("a function value in the state".into()),
+            V::Iface(..) => return Err("an interface value in the state".into()),
             V::Upd(..) => return Err("an update value in the state".into()),
         }))
     }
@@ -924,6 +1022,56 @@ impl<'w, 'a> Ev<'w, 'a> {
             S::OptionalSome(x) => V::Some_(th(&x.value)),
             S::Update(u) => V::Upd(p, env.clone(), u),
             S::Throw(_) => V::Fail("exception thrown".into()),
+            S::ToInterface(x) => {
+                let k = p.tycon(x.template_type.as_ref()).absolute(&p.id);
+                V::Iface(k, th(&x.template_expr))
+            }
+            S::ToRequiredInterface(x) => ev(&x.expr),
+            S::FromRequiredInterface(x) => {
+                let want = p.tycon(x.requiring_interface.as_ref()).absolute(&p.id);
+                self.lift(ev(&x.expr), &|v| match v {
+                    V::Iface(k, t) if self.implements(&k, &want) => {
+                        V::Some_(Th::done(V::Iface(k, t)))
+                    }
+                    V::Iface(..) => V::None_,
+                    _ => V::Opaque("interface conversion of a symbolic value".into()),
+                })
+            }
+            S::UnsafeFromRequiredInterface(x) => {
+                let want = p.tycon(x.requiring_interface.as_ref()).absolute(&p.id);
+                self.lift(ev(&x.interface_expr), &|v| match v {
+                    V::Iface(k, t) if self.implements(&k, &want) => V::Iface(k, t),
+                    V::Iface(..) => V::Fail("wrong interface".into()),
+                    _ => V::Opaque("interface conversion of a symbolic value".into()),
+                })
+            }
+            S::FromInterface(x) => {
+                let want = p.tycon(x.template_type.as_ref()).absolute(&p.id);
+                self.lift(ev(&x.interface_expr), &|v| match v {
+                    V::Iface(k, t) if k == want => V::Some_(t),
+                    V::Iface(..) => V::None_,
+                    _ => V::Opaque("interface conversion of a symbolic value".into()),
+                })
+            }
+            S::UnsafeFromInterface(x) => {
+                let want = p.tycon(x.template_type.as_ref()).absolute(&p.id);
+                self.lift(ev(&x.interface_expr), &|v| match v {
+                    V::Iface(k, t) if k == want => self.force(&t),
+                    V::Iface(..) => V::Fail("wrong template".into()),
+                    _ => V::Opaque("interface conversion of a symbolic value".into()),
+                })
+            }
+            S::CallInterface(x) => {
+                let i = p.tycon(x.interface_type.as_ref()).absolute(&p.id);
+                let m = p.id(x.method_interned_name);
+                self.lift(ev(&x.interface_expr), &|v| self.instance(v, &i, Some(&m)))
+            }
+            S::ViewInterface(x) => {
+                let i = p.tycon(x.interface.as_ref()).absolute(&p.id);
+                self.lift(ev(&x.expr), &|v| self.instance(v, &i, None))
+            }
+            S::SignatoryInterface(x) => self.lift(ev(&x.expr), &|v| self.template_part(v, true)),
+            S::ObserverInterface(x) => self.lift(ev(&x.expr), &|v| self.template_part(v, false)),
             _ => V::Opaque(format!("{} expressions", expr_kind(sum))),
         }
     }
@@ -1111,7 +1259,23 @@ impl<'w, 'a> Ev<'w, 'a> {
             | BF::UnixMicrosecondsToTimestamp
             | BF::DateToUnixDays
             | BF::UnixDaysToDate
-            | BF::PartyToText => vs[0].clone(),
+            | BF::PartyToText
+            | BF::CoerceContractId => vs[0].clone(),
+            // Daml lists keys in key order; the model uses Quint's set order.
+            BF::GenmapKeys | BF::GenmapValues | BF::TextmapToList => match q(0) {
+                Ok(m) => {
+                    let (l, k) = (self.fresh("ks"), self.fresh("k"));
+                    let elem = match b {
+                        BF::GenmapKeys => k.clone(),
+                        BF::GenmapValues => format!("{m}.get({k})"),
+                        _ => format!("{{ key: {k}, value: {m}.get({k}) }}"),
+                    };
+                    V::Q(format!(
+                        "{m}.keys().fold([], ({l}, {k}) => {l}.append({elem}))"
+                    ))
+                }
+                Err(e) => V::Opaque(e),
+            },
             BF::Less | BF::LessEq | BF::Greater | BF::GreaterEq | BF::Equal => {
                 let op = match b {
                     BF::Less => "<",
@@ -1204,7 +1368,17 @@ impl<'w, 'a> Ev<'w, 'a> {
                 }
                 V::Q(s) => break Some(s),
                 V::Fail(_) | V::Opaque(_) => return cur,
-                V::Ite(..) => return V::Opaque("fold over a conditional list".into()),
+                V::Ite(c, a, b) => {
+                    // fold f z (prefix ++ (if c then a else b))
+                    let branch = |t: &Th<'a>| {
+                        let mut l = Th::done(self.force(t));
+                        for h in items.iter().rev() {
+                            l = Th::done(V::Cons(h.clone(), l));
+                        }
+                        Th::done(self.fold(left, f, z.clone(), self.force(&l)))
+                    };
+                    return V::Ite(c.clone(), branch(&a), branch(&b));
+                }
                 _ => return V::Opaque("fold over a non-list".into()),
             }
         };
@@ -1236,6 +1410,31 @@ impl<'w, 'a> Ev<'w, 'a> {
             };
             V::Q(format!("{over}.foldl({accq}, ({a}, {i}) => {body})"))
         };
+        // A symbolic tail whose step is not a pure Quint expression (an
+        // update, say): unroll it for each length up to MAX_LIST.
+        if let Some(l) = &tail {
+            let probe = sym(z.clone(), l);
+            if matches!(probe, V::Opaque(_)) && !self.depth_bounded(l) {
+                let mut acc = V::Fail("bound".into());
+                for n in (0..=MAX_LIST).rev() {
+                    let mut lst = Th::done(V::Nil);
+                    for i in (0..n).rev() {
+                        lst = Th::done(V::Cons(Th::done(V::Q(format!("{l}.nth({i})"))), lst));
+                    }
+                    for h in items.iter().rev() {
+                        lst = Th::done(V::Cons(h.clone(), lst));
+                    }
+                    let r = self.fold(left, f, z.clone(), self.force(&lst));
+                    acc = if n == MAX_LIST {
+                        self.bounded.set(true);
+                        V::Ite(format!("({l}.length() <= {n})"), Th::done(r), Th::done(acc))
+                    } else {
+                        V::Ite(format!("({l}.length() == {n})"), Th::done(r), Th::done(acc))
+                    };
+                }
+                return acc;
+            }
+        }
         if left {
             let mut acc = z;
             for x in items {
@@ -1258,6 +1457,9 @@ impl<'w, 'a> Ev<'w, 'a> {
     }
 
     fn case(&self, p: P<'a>, env: &Env<'a>, s: V<'a>, alts: &'a [lf::CaseAlt]) -> V<'a> {
+        if !self.tick() {
+            return V::Opaque("evaluation budget exhausted".into());
+        }
         use lf::case_alt::Sum as A;
         let body = |a: &'a lf::CaseAlt, env: &Env<'a>| match a.body.as_ref() {
             Some(b) => self.eval(p, env, b),
@@ -1298,12 +1500,12 @@ impl<'w, 'a> Ev<'w, 'a> {
                     let hit: Option<Env<'a>> = match (a.sum.as_ref(), &s) {
                         (Some(A::Default(_)), _) => Some(env.clone()),
                         (Some(A::BuiltinCon(c)), v) => {
-                            let ok = match (lf::BuiltinCon::try_from(*c), v) {
-                                (Ok(lf::BuiltinCon::ConTrue), V::Bool(true)) => true,
-                                (Ok(lf::BuiltinCon::ConFalse), V::Bool(false)) => true,
-                                (Ok(lf::BuiltinCon::ConUnit), V::Unit) => true,
-                                _ => false,
-                            };
+                            let ok = matches!(
+                                (lf::BuiltinCon::try_from(*c), v),
+                                (Ok(lf::BuiltinCon::ConTrue), V::Bool(true))
+                                    | (Ok(lf::BuiltinCon::ConFalse), V::Bool(false))
+                                    | (Ok(lf::BuiltinCon::ConUnit), V::Unit)
+                            );
                             ok.then(|| env.clone())
                         }
                         (Some(A::Variant(x)), V::Variant(_, n, t)) => {
@@ -1340,13 +1542,14 @@ impl<'w, 'a> Ev<'w, 'a> {
     /// operators. Lists are unrolled at most `MAX_LIST` deep.
     fn case_sym(&self, p: P<'a>, env: &Env<'a>, q: &str, alts: &'a [lf::CaseAlt]) -> V<'a> {
         use lf::case_alt::Sum as A;
-        const MAX_LIST: usize = 4;
         // (condition, environment) per alternative, up to the first default.
         let mut arms: Vec<(Option<String>, Env<'a>, &'a lf::CaseAlt)> = Vec::new();
         let mut exhaustive = false;
         let mut seen_ctors: Vec<String> = Vec::new();
         let mut ctor_total = usize::MAX;
         let mut kinds = (false, false); // (empty-like, nonempty-like) seen
+                                        // Index of a cons alternative cut off at the unrolling bound.
+        let mut cut: Option<usize> = None;
         for a in alts {
             let Some(sum) = a.sum.as_ref() else {
                 return V::Opaque("alternative without pattern".into());
@@ -1418,10 +1621,10 @@ impl<'w, 'a> Ev<'w, 'a> {
                 }
                 A::Cons(x) => {
                     kinds.1 = true;
-                    if q.matches(".tail()").count() >= MAX_LIST {
-                        return V::Opaque(format!(
-                            "recursion over a symbolic list (unrolled {MAX_LIST} deep)"
-                        ));
+                    if self.depth_bounded(q) {
+                        // Longer lists are left out of the model (see `bounded`).
+                        self.bounded.set(true);
+                        cut = Some(arms.len());
                     }
                     let e = extend(
                         env,
@@ -1466,24 +1669,31 @@ impl<'w, 'a> Ev<'w, 'a> {
             Some(b) => Th::todo(p, e, b),
             None => Th::done(V::Opaque("alternative without body".into())),
         };
-        let mut arms = arms.into_iter().rev();
+        let mk = |i: usize, e: &Env<'a>, a: &'a lf::CaseAlt| {
+            if cut == Some(i) {
+                Th::done(V::Fail("list longer than the unrolling bound".into()))
+            } else {
+                mk(e, a)
+            }
+        };
+        let mut arms = arms.into_iter().enumerate().rev();
         let mut acc = match (exhaustive, arms.next()) {
             (_, None) => return V::Fail("no matching case alternative".into()),
             // The last alternative of an exhaustive match needs no test.
-            (true, Some((_, e, a))) => mk(&e, a),
-            (false, Some((c, e, a))) => match c {
+            (true, Some((i, (_, e, a)))) => mk(i, &e, a),
+            (false, Some((i, (c, e, a)))) => match c {
                 Some(c) => Th::done(V::Ite(
                     c,
-                    mk(&e, a),
+                    mk(i, &e, a),
                     Th::done(V::Fail("no matching case alternative".into())),
                 )),
-                None => mk(&e, a),
+                None => mk(i, &e, a),
             },
         };
-        for (c, e, a) in arms {
+        for (i, (c, e, a)) in arms {
             acc = match c {
-                Some(c) => Th::done(V::Ite(c, mk(&e, a), acc)),
-                None => mk(&e, a),
+                Some(c) => Th::done(V::Ite(c, mk(i, &e, a), acc)),
+                None => mk(i, &e, a),
             };
         }
         self.force(&acc)
@@ -1550,6 +1760,12 @@ struct Gen<'w, 'a> {
     ev: Ev<'w, 'a>,
     tmpls: Vec<Tmpl<'a>>,
     fresh: Cell<u32>,
+    /// Templates the translation needed but the model does not have.
+    missing: RefCell<Vec<Key>>,
+    /// Path splits in the current action.
+    forks: Cell<usize>,
+    /// Shared nondeterministic domains: (type, Quint set expression).
+    doms: RefCell<Vec<(QTy, String)>>,
 }
 
 impl<'w, 'a> Gen<'w, 'a> {
@@ -1559,7 +1775,7 @@ impl<'w, 'a> Gen<'w, 'a> {
         format!("{base}{n}")
     }
 
-    fn map<'t>(&self, tx: &'t Tx, ti: usize) -> String {
+    fn map(&self, tx: &Tx, ti: usize) -> String {
         tx.maps
             .get(&ti)
             .cloned()
@@ -1568,10 +1784,10 @@ impl<'w, 'a> Gen<'w, 'a> {
 
     fn tmpl_of(&self, p: P<'a>, t: Option<&lf::TypeConId>) -> Result<usize, String> {
         let k = p.tycon(t).absolute(&p.id);
-        self.tmpls
-            .iter()
-            .position(|x| x.key == k)
-            .ok_or_else(|| format!("template {}:{} is not modelled", k.1, k.2))
+        self.tmpls.iter().position(|x| x.key == k).ok_or_else(|| {
+            self.missing.borrow_mut().push(k.clone());
+            format!("template {}:{} is not modelled", k.1, k.2)
+        })
     }
 
     fn to_q(&self, tx: &mut Tx, v: V<'a>) -> R<String> {
@@ -1678,6 +1894,9 @@ impl<'w, 'a> Gen<'w, 'a> {
                     };
                     if !out.contains(&q) {
                         out.push(q);
+                    }
+                    if out.len() > 100 {
+                        return Err("party list longer than 100".into());
                     }
                     cur = self.ev.force(&t);
                 }
@@ -1800,7 +2019,7 @@ impl<'w, 'a> Gen<'w, 'a> {
 
     fn exercise(
         &self,
-        mut tx: Tx,
+        tx: Tx,
         ti: usize,
         cname: &str,
         cid: V<'a>,
@@ -1816,6 +2035,24 @@ impl<'w, 'a> Gen<'w, 'a> {
         else {
             return Err(format!("choice {cname} not found"));
         };
+        self.exercise_choice(tx, ti, t.p, ch, None, cid, arg, auth)
+    }
+
+    /// Exercise `ch` on a contract of template `ti`. `cp` is the package
+    /// that defines the choice; `iface` is set for an interface choice.
+    #[allow(clippy::too_many_arguments)]
+    fn exercise_choice(
+        &self,
+        mut tx: Tx,
+        ti: usize,
+        cp: P<'a>,
+        ch: &'a lf::TemplateChoice,
+        iface: Option<&'a lf::DefInterface>,
+        cid: V<'a>,
+        arg: Th<'a>,
+        auth: &str,
+    ) -> Result<Vec<(Tx, V<'a>)>, String> {
+        let t = &self.tmpls[ti];
         let Some(c) = self.to_q(&mut tx, cid)? else {
             return Ok(vec![]);
         };
@@ -1824,16 +2061,27 @@ impl<'w, 'a> Gen<'w, 'a> {
         let r = self.fresh("x");
         tx.steps
             .push(Step::Let(r.clone(), format!("{cur}.get({c})")));
-        let mut env = self.tmpl_env(ti, &r);
+        let mut env = match iface {
+            None => self.tmpl_env(ti, &r),
+            Some(idef) => extend(
+                &None,
+                cp.id(idef.param_interned_str),
+                Th::done(V::Iface(t.key.clone(), Th::done(V::Q(r.clone())))),
+            ),
+        };
         env = extend(
             &env,
-            t.p.id(ch.self_binder_interned_str),
+            cp.id(ch.self_binder_interned_str),
             Th::done(V::Q(c.clone())),
         );
         if let Some(a) = &ch.arg_binder {
-            env = extend(&env, t.p.id(a.var_interned_str), arg);
+            env = extend(&env, cp.id(a.var_interned_str), arg);
         }
-        let ctrl = self.eval_in(ti, &env, ch.controllers.as_ref());
+        let ev_in = |e: Option<&'a lf::Expr>| match e {
+            Some(e) => self.ev.eval(cp, &env, e),
+            None => V::Nil,
+        };
+        let ctrl = ev_in(ch.controllers.as_ref());
         let Some(ctrl) = self.parties(&mut tx, ctrl)? else {
             return Ok(vec![]);
         };
@@ -1850,8 +2098,15 @@ impl<'w, 'a> Gen<'w, 'a> {
             tx.maps.insert(ti, m);
         }
         let auth2 = format!("{sigs}.union({ctrl})");
-        let body = self.eval_in(ti, &env, ch.update.as_ref());
+        let body = ev_in(ch.update.as_ref());
         self.run(tx, body, &auth2)
+    }
+
+    /// Modelled templates that implement the interface.
+    fn implementers(&self, i: &Key) -> Vec<usize> {
+        (0..self.tmpls.len())
+            .filter(|&ti| self.ev.implements(&self.tmpls[ti].key, i))
+            .collect()
     }
 
     fn run(&self, mut tx: Tx, v: V<'a>, auth: &str) -> Result<Vec<(Tx, V<'a>)>, String> {
@@ -1860,6 +2115,22 @@ impl<'w, 'a> Gen<'w, 'a> {
             V::Fail(_) => Ok(vec![]),
             V::Opaque(r) => Err(r),
             V::Ite(c, a, b) => {
+                self.forks.set(self.forks.get() + 1);
+                if self.forks.get() > 16 * MAX_PATHS {
+                    return Err(format!("more than {MAX_PATHS} paths"));
+                }
+                if tx
+                    .steps
+                    .iter()
+                    .map(|s| match s {
+                        Step::Guard(g) => g.len(),
+                        Step::Let(a, b) => a.len() + b.len(),
+                    })
+                    .sum::<usize>()
+                    > 50 * MAX_EXPR
+                {
+                    return Err("translation too large".into());
+                }
                 let mut t2 = tx.clone();
                 tx.guard(c.clone());
                 t2.guard(format!("not({c})"));
@@ -1894,6 +2165,96 @@ impl<'w, 'a> Gen<'w, 'a> {
                         };
                         self.exercise(tx, ti, &p.id(x.choice_interned_str), ev(&x.cid), arg, auth)
                     }
+                    Some(U::ExerciseInterface(x)) => {
+                        let ikey = p.tycon(x.interface.as_ref()).absolute(&p.id);
+                        let cname = p.id(x.choice_interned_str);
+                        let (ip, idef) = self
+                            .ev
+                            .w
+                            .interface_by_key(&ikey)
+                            .ok_or_else(|| format!("interface {} not in the DAR", ikey.2))?;
+                        let ch = idef
+                            .choices
+                            .iter()
+                            .find(|c| ip.id(c.name_interned_str) == cname)
+                            .ok_or_else(|| format!("interface choice {cname} not found"))?;
+                        let impls = self.implementers(&ikey);
+                        if impls.is_empty() {
+                            self.missing
+                                .borrow_mut()
+                                .extend(self.ev.w.implementers_of(&ikey));
+                            return Err(format!("no modelled template implements {}", ikey.2));
+                        }
+                        let Some(c) = self.to_q(&mut tx, ev(&x.cid))? else {
+                            return Ok(vec![]);
+                        };
+                        let arg = match x.arg.as_deref() {
+                            Some(a) => Th::todo(p, &env, a),
+                            None => Th::done(V::Unit),
+                        };
+                        let mut out = Vec::new();
+                        // One path per implementing template; contract ids are unique.
+                        for ti in impls {
+                            let mut t2 = tx.clone();
+                            if let Some(g) = x.guard.as_deref() {
+                                let cur = self.map(&t2, ti);
+                                t2.guard(format!("{cur}.keys().contains({c})"));
+                                let iv = V::Iface(
+                                    self.tmpls[ti].key.clone(),
+                                    Th::done(V::Q(format!("{cur}.get({c})"))),
+                                );
+                                let gv =
+                                    self.ev.apply(self.ev.eval(p, &env, g), vec![Th::done(iv)]);
+                                if self.to_guard(&mut t2, gv)?.is_none() {
+                                    continue;
+                                }
+                            }
+                            out.extend(self.exercise_choice(
+                                t2,
+                                ti,
+                                ip,
+                                ch,
+                                Some(idef),
+                                V::Q(c.clone()),
+                                arg.clone(),
+                                auth,
+                            )?);
+                        }
+                        Ok(out)
+                    }
+                    Some(U::FetchInterface(x)) => {
+                        let ikey = p.tycon(x.interface.as_ref()).absolute(&p.id);
+                        let impls = self.implementers(&ikey);
+                        if impls.is_empty() {
+                            self.missing
+                                .borrow_mut()
+                                .extend(self.ev.w.implementers_of(&ikey));
+                            return Err(format!("no modelled template implements {}", ikey.2));
+                        }
+                        let Some(c) = self.to_q(&mut tx, ev(&x.cid))? else {
+                            return Ok(vec![]);
+                        };
+                        let mut out = Vec::new();
+                        for ti in impls {
+                            for (t2, v) in self.fetch(tx.clone(), ti, V::Q(c.clone()), auth)? {
+                                out.push((t2, V::Iface(self.tmpls[ti].key.clone(), Th::done(v))));
+                            }
+                        }
+                        Ok(out)
+                    }
+                    Some(U::CreateInterface(x)) => match ev(&x.expr) {
+                        V::Iface(k, payload) => {
+                            let ti =
+                                self.tmpls.iter().position(|t| t.key == k).ok_or_else(|| {
+                                    self.missing.borrow_mut().push(k.clone());
+                                    format!("template {}:{} is not modelled", k.1, k.2)
+                                })?;
+                            self.create(tx, ti, self.ev.force(&payload), auth)
+                        }
+                        V::Fail(_) => Ok(vec![]),
+                        V::Opaque(r) => Err(r),
+                        _ => Err("create through an interface of a non-interface value".into()),
+                    },
                     Some(U::GetTime(_)) => {
                         self.ev.uses_now.set(true);
                         Ok(vec![(tx, V::Q("now".into()))])
@@ -1979,6 +2340,10 @@ pub struct Output {
     pub skipped: Vec<(String, String)>,
     /// Translated actions with their number of paths, for coverage reports.
     pub translated: Vec<(String, usize)>,
+    /// Quint names of templates taken from other packages of the DAR.
+    pub imported: Vec<String>,
+    /// Translated actions that leave out paths with long lists.
+    pub bounded: Vec<String>,
 }
 
 fn ident(s: &str) -> String {
@@ -2044,12 +2409,41 @@ fn render(steps: &[Step], assigns: &[String], ind: usize) -> String {
     }
 }
 
-pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Output, String> {
+/// Generate the model. Templates of other (non-SDK) packages in the DAR
+/// are added when a choice of the main package creates, fetches or
+/// exercises them.
+pub fn generate<'a>(
+    w: &World<'a>,
+    main: &'a LoadedPackage,
+    opts: &Options,
+) -> Result<Output, String> {
+    let mut extra: Vec<Key> = Vec::new();
+    for _ in 0..4 {
+        let (out, missing) = generate_with(w, main, opts, &extra)?;
+        let before = extra.len();
+        for k in missing {
+            if !extra.contains(&k) && k.0 != main.id && w.template_by_key(&k).is_some() {
+                extra.push(k);
+            }
+        }
+        if extra.len() == before {
+            return Ok(out);
+        }
+    }
+    generate_with(w, main, opts, &extra).map(|r| r.0)
+}
+
+fn generate_with<'a>(
+    w: &World<'a>,
+    main: &'a LoadedPackage,
+    opts: &Options,
+    extra: &[Key],
+) -> Result<(Output, Vec<Key>), String> {
     let module_name = ident(&main.name());
     let mut skipped = Vec::new();
 
-    // Templates of the main package with flat, supported payloads.
-    let mut cands: Vec<(Key, String, &lf::DefTemplate, String)> = Vec::new();
+    // Templates of the main package, then the extra ones.
+    let mut cands: Vec<(Key, String, &'a lf::DefTemplate, P<'a>)> = Vec::new();
     for m in &main.pkg.modules {
         let module = main.dname(m.name_interned_dname);
         for tp in &m.templates {
@@ -2058,8 +2452,20 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                 (main.id.clone(), module.clone(), n.clone()),
                 ident(&n),
                 tp,
-                module.clone(),
+                main,
             ));
+        }
+    }
+    for k in extra {
+        if let Some((owner, tp)) = w.template_by_key(k) {
+            let base = ident(&k.2);
+            let mut name = base.clone();
+            let mut i = 1;
+            while cands.iter().any(|c| c.1 == name) {
+                i += 1;
+                name = format!("{base}{i}");
+            }
+            cands.push((k.clone(), name, tp, owner));
         }
     }
     let ev = Ev {
@@ -2075,15 +2481,16 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
             ..Types::default()
         }),
         uses_now: Cell::new(false),
+        bounded: Cell::new(false),
         fresh: Cell::new(0),
     };
     let mut tmpls = Vec::new();
-    for (key, name, def, _module) in &cands {
+    for (key, name, def, owner) in &cands {
         match ev.qty_con(key, vec![], 0) {
             Ok(QTy::Rec(fields)) => tmpls.push(Tmpl {
                 key: key.clone(),
                 name: name.clone(),
-                p: main,
+                p: owner,
                 def,
                 fields,
             }),
@@ -2098,7 +2505,7 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                 ));
                 for c in &def.choices {
                     skipped.push((
-                        format!("{}.{}", ident(&key.2), main.id(c.name_interned_str)),
+                        format!("{}.{}", ident(&key.2), owner.id(c.name_interned_str)),
                         format!("template not modelled: {e}"),
                     ));
                 }
@@ -2106,14 +2513,46 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
         }
     }
 
+    let imported: Vec<String> = tmpls
+        .iter()
+        .filter(|t| t.key.0 != main.id)
+        .map(|t| t.name.clone())
+        .collect();
     let g = Gen {
         ev,
         tmpls,
         fresh: Cell::new(0),
+        missing: RefCell::new(Vec::new()),
+        forks: Cell::new(0),
+        doms: RefCell::new(Vec::new()),
     };
 
     // The set of values of a type, for nondeterministic choices.
+    // Compound domains are defined once, as `val DOMn`, so nested types do
+    // not repeat their element domains.
     fn domain(g: &Gen, q: &QTy) -> String {
+        if matches!(
+            q,
+            QTy::Str
+                | QTy::Int
+                | QTy::Time
+                | QTy::Bool
+                | QTy::Unit
+                | QTy::Cid(_)
+                | QTy::Abstract(_)
+        ) {
+            return domain_raw(g, q);
+        }
+        if let Some(i) = g.doms.borrow().iter().position(|(t, _)| t == q) {
+            return format!("DOM{i}");
+        }
+        let e = domain_raw(g, q);
+        let mut d = g.doms.borrow_mut();
+        d.push((q.clone(), e));
+        format!("DOM{}", d.len() - 1)
+    }
+
+    fn domain_raw(g: &Gen, q: &QTy) -> String {
         let ty = g.ev.types.borrow();
         let set = |parts: Vec<String>| {
             let mut it = parts.into_iter();
@@ -2132,7 +2571,23 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                 .and_then(|k| g.tmpls.iter().find(|t| t.key == *k))
             {
                 Some(t) => format!("{}_acs.keys()", t.name),
-                None => "Set(-1)".into(),
+                None => {
+                    // An interface: the ids of every modelled template implementing it.
+                    let impls: Vec<String> = match k {
+                        Some(k) => g
+                            .tmpls
+                            .iter()
+                            .filter(|t| g.ev.implements(&t.key, k))
+                            .map(|t| format!("{}_acs.keys()", t.name))
+                            .collect(),
+                        None => vec![],
+                    };
+                    if impls.is_empty() {
+                        "Set(-1)".into()
+                    } else {
+                        set(impls)
+                    }
+                }
             },
             QTy::Rec(fs) if fs.len() == 1 => {
                 let x = g.ev.fresh("r");
@@ -2266,6 +2721,7 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
 
     let mut translated: Vec<(String, usize)> = Vec::new();
     let trace = std::env::var_os("LFAUDIT_TRACE").is_some();
+    let mut bounded: Vec<String> = Vec::new();
     let mut actions = Vec::new();
     let mut bodies = String::new();
 
@@ -2276,7 +2732,9 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
         let mut nondets = vec![("actor".to_string(), "PARTIES".to_string())];
         let payload = leaves(&g, "v", &QTy::Rec(t.fields.clone()), &mut nondets);
         g.ev.uses_now.set(false);
+        g.ev.bounded.set(false);
         g.ev.fuel.set(200_000);
+        g.forks.set(0);
         if trace {
             eprintln!("lfaudit: {label}");
         }
@@ -2302,20 +2760,82 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                 ));
                 bodies.push_str("  }\n\n");
                 actions.push(an);
+                if g.ev.bounded.get() {
+                    bounded.push(label.clone());
+                }
                 translated.push((label, npaths));
             }
             Err(e) => skipped.push((label, e)),
         }
     }
 
-    // Choices.
+    // Choices: each template's own, then the choices of the interfaces it
+    // implements (`T.I.C`).
+    #[allow(clippy::type_complexity)]
+    let mut work: Vec<(
+        usize,
+        P,
+        &lf::TemplateChoice,
+        Option<&lf::DefInterface>,
+        String,
+    )> = Vec::new();
     for ti in 0..g.tmpls.len() {
         let t = &g.tmpls[ti];
         for ch in &t.def.choices {
             let cname = t.p.id(ch.name_interned_str);
-            let label = format!("{}.{}", t.name, cname);
+            work.push((ti, t.p, ch, None, format!("{}.{}", t.name, cname)));
+        }
+    }
+    for ti in 0..g.tmpls.len() {
+        let t = &g.tmpls[ti];
+        let ikeys: Vec<Key> = t
+            .def
+            .implements
+            .iter()
+            .map(|imp| t.p.tycon(imp.interface.as_ref()).absolute(&t.p.id))
+            .collect();
+        let short = |k: &Key| ident(k.2.rsplit('.').next().unwrap_or(&k.2));
+        for ikey in &ikeys {
+            // Qualify the interface name when two of them share it
+            // (`HoldingV1_Holding`, `HoldingV2_Holding`).
+            let iname = if ikeys.iter().filter(|k| short(k) == short(ikey)).count() > 1 {
+                ident(&format!(
+                    "{}_{}",
+                    ikey.1.rsplit('.').next().unwrap_or(&ikey.1),
+                    short(ikey)
+                ))
+            } else {
+                short(ikey)
+            };
+            let ikey = ikey.clone();
+            match w.interface_by_key(&ikey) {
+                Some((ip, idef)) => {
+                    for ch in &idef.choices {
+                        let cname = ip.id(ch.name_interned_str);
+                        work.push((
+                            ti,
+                            ip,
+                            ch,
+                            Some(idef),
+                            format!("{}.{}.{}", t.name, iname, cname),
+                        ));
+                    }
+                }
+                None => skipped.push((
+                    format!("{}.{}", t.name, iname),
+                    "interface not in the DAR".into(),
+                )),
+            }
+        }
+    }
+    for (ti, cp, ch, iface, label) in work {
+        let t = &g.tmpls[ti];
+        if trace {
+            eprintln!("lfaudit: (argument) {label}");
+        }
+        {
             let arg_ty = match ch.arg_binder.as_ref().and_then(|b| b.r#type.as_ref()) {
-                Some(ty) => match g.ev.qty(t.p, ty, &HashMap::new(), 0) {
+                Some(ty) => match g.ev.qty(cp, ty, &HashMap::new(), 0) {
                     Ok(q) => q,
                     Err(e) => {
                         skipped.push((label, format!("choice argument: {e}")));
@@ -2333,7 +2853,9 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                 q => leaves(&g, "a", q, &mut nondets),
             };
             g.ev.uses_now.set(false);
+            g.ev.bounded.set(false);
             g.ev.fuel.set(200_000);
+            g.forks.set(0);
             if trace {
                 eprintln!("lfaudit: {label}");
             }
@@ -2350,10 +2872,12 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                     return Ok(vec![]);
                 };
                 tx.guard(format!("(DISCLOSED or {stk}.contains(actor))"));
-                let paths = g.exercise(
+                let paths = g.exercise_choice(
                     tx.clone(),
                     ti,
-                    &cname,
+                    cp,
+                    ch,
+                    iface,
                     V::Q("self".into()),
                     Th::done(arg.clone()),
                     "Set(actor)",
@@ -2366,7 +2890,13 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                         nondets.push(("now".into(), "TIMES".into()));
                         g.ev.types.borrow_mut().uses_time = true;
                     }
-                    let an = ident(&format!("{}_{}", t.name, cname));
+                    let mut an = ident(&label.replace('.', "_"));
+                    let base = an.clone();
+                    let mut k = 1;
+                    while actions.contains(&an) {
+                        k += 1;
+                        an = format!("{base}_{k}");
+                    }
                     let kind = if ch.consuming {
                         "consuming"
                     } else {
@@ -2381,6 +2911,9 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                     bodies.push_str(&emit(&label, &nondets, vec![], paths));
                     bodies.push_str("  }\n\n");
                     actions.push(an);
+                    if g.ev.bounded.get() {
+                        bounded.push(label.clone());
+                    }
                     translated.push((label, npaths));
                 }
                 Err(e) => skipped.push((label, e)),
@@ -2389,15 +2922,22 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
     }
     for m in &main.pkg.modules {
         for i in &m.interfaces {
-            for c in &i.choices {
-                skipped.push((
-                    format!(
-                        "{}.{}",
-                        main.dname(i.tycon_interned_dname),
-                        main.id(c.name_interned_str)
-                    ),
-                    "interface choices are not translated yet".into(),
-                ));
+            let ikey = (
+                main.id.clone(),
+                main.dname(m.name_interned_dname),
+                main.dname(i.tycon_interned_dname),
+            );
+            if !g.tmpls.iter().any(|t| g.ev.implements(&t.key, &ikey)) {
+                for c in &i.choices {
+                    skipped.push((
+                        format!(
+                            "{}.{}",
+                            main.dname(i.tycon_interned_dname),
+                            main.id(c.name_interned_str)
+                        ),
+                        "no template in the model implements this interface".into(),
+                    ));
+                }
             }
         }
     }
@@ -2428,6 +2968,15 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
         main.version(),
         main.id
     );
+    if !bounded.is_empty() {
+        let _ = writeln!(
+            s,
+            "//\n// Bounded (paths through a symbolic list longer than {MAX_LIST} are left out):"
+        );
+        for b in &bounded {
+            let _ = writeln!(s, "// - {b}");
+        }
+    }
     if !skipped.is_empty() {
         s.push_str("//\n// Not translated:\n");
         for (what, why) in &skipped {
@@ -2478,6 +3027,14 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
         let _ = writeln!(s, "  var prev_{0}_acs: int -> {0}", t.name);
     }
     s.push_str("  var nextCid: int\n  var lastActor: str\n  var lastAction: str\n\n");
+    let doms = g.doms.borrow();
+    if !doms.is_empty() {
+        s.push_str("  // Values that nondeterministic arguments range over\n");
+        for (i, (_, e)) in doms.iter().enumerate() {
+            let _ = writeln!(s, "  val DOM{i} = {e}");
+        }
+        s.push('\n');
+    }
     s.push_str("  action init = all {\n");
     for t in &g.tmpls {
         let _ = writeln!(
@@ -2507,13 +3064,19 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
             "  // Nothing to do: no template or choice could be translated.\n  action step = all {{\n{}\n  }}\n}}",
             keep.iter().map(|a| format!("    {a},")).collect::<Vec<_>>().join("\n")
         );
-        return Ok(Output {
-            module_name,
-            text: s,
-            actions,
-            skipped,
-            translated,
-        });
+        let missing = g.missing.take();
+        return Ok((
+            Output {
+                module_name,
+                text: s,
+                actions,
+                skipped,
+                translated,
+                imported: imported.clone(),
+                bounded: bounded.clone(),
+            },
+            missing,
+        ));
     }
     let _ = writeln!(
         s,
@@ -2525,11 +3088,17 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
             .join("\n")
     );
 
-    Ok(Output {
-        module_name,
-        text: s,
-        actions,
-        skipped,
-        translated,
-    })
+    let missing = g.missing.take();
+    Ok((
+        Output {
+            module_name,
+            text: s,
+            actions,
+            skipped,
+            translated,
+            imported,
+            bounded,
+        },
+        missing,
+    ))
 }

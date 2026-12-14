@@ -13,10 +13,9 @@ An example execution:
 
 [State 1]
 {
-  Iou_acs:
-    Map(0 -> { amount: 100, currency: "bank", issuer: "bob", owner: "bob" }),
-  SloppyIou_acs: Map(),
-  lastAction: "create Iou",
+  Iou_acs: Map(),
+  SloppyIou_acs: Map(0 -> { amount: 10, issuer: "bob", owner: "bank" }),
+  lastAction: "create SloppyIou",
   lastActor: "bob",
   nextCid: 1,
   prev_Iou_acs: Map(),
@@ -26,122 +25,161 @@ An example execution:
 [State 2]
 {
   Iou_acs: Map(),
-  SloppyIou_acs: Map(),
-  lastAction: "Iou.Archive",
-  lastActor: "bob",
-  nextCid: 1,
-  prev_Iou_acs:
-    Map(0 -> { amount: 100, currency: "bank", issuer: "bob", owner: "bob" }),
-  prev_SloppyIou_acs: Map()
+  SloppyIou_acs:
+    Map(
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      1 -> { amount: 10, issuer: "bob", owner: "bank" }
+    ),
+  lastAction: "SloppyIou.Duplicate",
+  lastActor: "bank",
+  nextCid: 2,
+  prev_Iou_acs: Map(),
+  prev_SloppyIou_acs: Map(0 -> { amount: 10, issuer: "bob", owner: "bank" })
 }
 
 [State 3]
 {
   Iou_acs: Map(),
-  SloppyIou_acs: Map(1 -> { amount: 10, issuer: "alice", owner: "bank" }),
+  SloppyIou_acs:
+    Map(
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      1 -> { amount: 10, issuer: "bob", owner: "bank" },
+      2 -> { amount: 10, issuer: "bank", owner: "alice" }
+    ),
   lastAction: "create SloppyIou",
-  lastActor: "alice",
-  nextCid: 2,
+  lastActor: "bank",
+  nextCid: 3,
   prev_Iou_acs: Map(),
-  prev_SloppyIou_acs: Map()
+  prev_SloppyIou_acs:
+    Map(
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      1 -> { amount: 10, issuer: "bob", owner: "bank" }
+    )
 }
 
 [State 4]
 {
-  Iou_acs:
-    Map(2 -> { amount: 100, currency: "bank", issuer: "bank", owner: "bank" }),
-  SloppyIou_acs: Map(1 -> { amount: 10, issuer: "alice", owner: "bank" }),
-  lastAction: "create Iou",
-  lastActor: "bank",
-  nextCid: 3,
+  Iou_acs: Map(),
+  SloppyIou_acs:
+    Map(
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      1 -> { amount: 10, issuer: "bob", owner: "bank" },
+      2 -> { amount: 10, issuer: "bank", owner: "alice" },
+      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+    ),
+  lastAction: "create SloppyIou",
+  lastActor: "bob",
+  nextCid: 4,
   prev_Iou_acs: Map(),
-  prev_SloppyIou_acs: Map(1 -> { amount: 10, issuer: "alice", owner: "bank" })
+  prev_SloppyIou_acs:
+    Map(
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      1 -> { amount: 10, issuer: "bob", owner: "bank" },
+      2 -> { amount: 10, issuer: "bank", owner: "alice" }
+    )
 }
 
 [State 5]
 {
-  Iou_acs:
+  Iou_acs: Map(),
+  SloppyIou_acs:
     Map(
-      3 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bank" },
-      4 -> { amount: 90, currency: "bank", issuer: "bank", owner: "bank" }
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      2 -> { amount: 10, issuer: "bank", owner: "alice" },
+      3 -> { amount: 10, issuer: "bob", owner: "bob" }
     ),
-  SloppyIou_acs: Map(1 -> { amount: 10, issuer: "alice", owner: "bank" }),
-  lastAction: "Iou.Split",
-  lastActor: "bank",
-  nextCid: 5,
-  prev_Iou_acs:
-    Map(2 -> { amount: 100, currency: "bank", issuer: "bank", owner: "bank" }),
-  prev_SloppyIou_acs: Map(1 -> { amount: 10, issuer: "alice", owner: "bank" })
+  lastAction: "SloppyIou.Archive",
+  lastActor: "bob",
+  nextCid: 4,
+  prev_Iou_acs: Map(),
+  prev_SloppyIou_acs:
+    Map(
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      1 -> { amount: 10, issuer: "bob", owner: "bank" },
+      2 -> { amount: 10, issuer: "bank", owner: "alice" },
+      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+    )
 }
 
 [State 6]
 {
   Iou_acs:
+    Map(4 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bob" }),
+  SloppyIou_acs:
     Map(
-      3 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bank" },
-      5 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bank" },
-      6 -> { amount: 80, currency: "bank", issuer: "bank", owner: "bank" }
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      2 -> { amount: 10, issuer: "bank", owner: "alice" },
+      3 -> { amount: 10, issuer: "bob", owner: "bob" }
     ),
-  SloppyIou_acs: Map(1 -> { amount: 10, issuer: "alice", owner: "bank" }),
-  lastAction: "Iou.Split",
+  lastAction: "create Iou",
   lastActor: "bank",
-  nextCid: 7,
-  prev_Iou_acs:
+  nextCid: 5,
+  prev_Iou_acs: Map(),
+  prev_SloppyIou_acs:
     Map(
-      3 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bank" },
-      4 -> { amount: 90, currency: "bank", issuer: "bank", owner: "bank" }
-    ),
-  prev_SloppyIou_acs: Map(1 -> { amount: 10, issuer: "alice", owner: "bank" })
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      2 -> { amount: 10, issuer: "bank", owner: "alice" },
+      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+    )
 }
 
 [State 7]
 {
   Iou_acs:
     Map(
-      3 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bank" },
-      5 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bank" },
-      6 -> { amount: 80, currency: "bank", issuer: "bank", owner: "bank" },
-      7 -> { amount: 100, currency: "bob", issuer: "alice", owner: "bob" }
+      4 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bob" },
+      5 -> { amount: 10, currency: "alice", issuer: "alice", owner: "alice" }
     ),
-  SloppyIou_acs: Map(1 -> { amount: 10, issuer: "alice", owner: "bank" }),
+  SloppyIou_acs:
+    Map(
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      2 -> { amount: 10, issuer: "bank", owner: "alice" },
+      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+    ),
   lastAction: "create Iou",
   lastActor: "alice",
-  nextCid: 8,
+  nextCid: 6,
   prev_Iou_acs:
+    Map(4 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bob" }),
+  prev_SloppyIou_acs:
     Map(
-      3 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bank" },
-      5 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bank" },
-      6 -> { amount: 80, currency: "bank", issuer: "bank", owner: "bank" }
-    ),
-  prev_SloppyIou_acs: Map(1 -> { amount: 10, issuer: "alice", owner: "bank" })
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      2 -> { amount: 10, issuer: "bank", owner: "alice" },
+      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+    )
 }
 
 [State 8]
 {
   Iou_acs:
     Map(
-      3 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bank" },
-      5 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bank" },
-      6 -> { amount: 80, currency: "bank", issuer: "bank", owner: "bank" },
-      7 -> { amount: 100, currency: "bob", issuer: "alice", owner: "bob" }
+      5 -> { amount: 10, currency: "alice", issuer: "alice", owner: "alice" },
+      6 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bob" }
     ),
-  SloppyIou_acs: Map(),
-  lastAction: "SloppyIou.Archive",
-  lastActor: "alice",
-  nextCid: 8,
+  SloppyIou_acs:
+    Map(
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      2 -> { amount: 10, issuer: "bank", owner: "alice" },
+      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+    ),
+  lastAction: "Iou.Asset.GiveAway",
+  lastActor: "bob",
+  nextCid: 7,
   prev_Iou_acs:
     Map(
-      3 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bank" },
-      5 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bank" },
-      6 -> { amount: 80, currency: "bank", issuer: "bank", owner: "bank" },
-      7 -> { amount: 100, currency: "bob", issuer: "alice", owner: "bob" }
+      4 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bob" },
+      5 -> { amount: 10, currency: "alice", issuer: "alice", owner: "alice" }
     ),
-  prev_SloppyIou_acs: Map(1 -> { amount: 10, issuer: "alice", owner: "bank" })
+  prev_SloppyIou_acs:
+    Map(
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      2 -> { amount: 10, issuer: "bank", owner: "alice" },
+      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+    )
 }
 
-[ok] No violation found (27597ms at 362 traces/second).
+[ok] No violation found (55022ms at 182 traces/second).
 Checked invariants: safeIou
 Trace length statistics: max=9, min=9, average=9.00
 You may increase --max-samples and --max-steps.
 Use --verbosity to produce more (or less) output.
-Use --seed=0x7 --backend=typescript to reproduce.

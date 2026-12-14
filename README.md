@@ -375,9 +375,17 @@ Quint `foldl`. Nondeterministic arguments are drawn from small domains: lists
 of up to 2 elements and maps of up to 1 entry.
 
 Anything the evaluator can't model is listed at the top of the module as "not
-translated". That covers interfaces, keys, caught exceptions, text building,
-fractional literals and templates from other packages
+translated". That covers contract keys, caught exceptions, text building,
+fractional literals and listing a map's keys
 ([#4](https://github.com/gyorgybalazsi/daml-lf-audit/issues/4)).
+
+**Interfaces and other packages.** A choice that exercises, fetches or
+creates through an interface is split into one path per modelled template that
+implements it, and interface methods and views are evaluated in that
+template's instance. Every interface choice a template implements also becomes
+an action, `T.I.C` (in the sample, `Iou.Asset.GiveAway`). Templates from other
+packages of the DAR are added to the model when a choice of the main package
+uses them.
 **The whole choice is then left out of the model.** Quint can't take a
 dropped choice, so it can miss a violation that goes through one. A clean
 result only covers the translated choices; always read the "not translated"
@@ -421,22 +429,26 @@ traces, Quint 0.35, TypeScript backend) is in `samples/quint/out/`:
 
 | Property | Result | Shortest trace found |
 |---|---|---|
-| `noMintSloppyIou` | ❌ violated | alice issues 100 to bob → bob runs **Duplicate** → alice's supply is 200 |
-| `noMintSloppyIouBesidesDuplicate` | ❌ violated | bob holds 100 from alice; bob issues 10 to bank → bob **Merges** bank's IOU into his → alice's supply is 110 |
-| `noTheftSloppyIou` | ❌ violated | bank holds 100 from bank, bob holds 10 → bob **Merges** bank's IOU into his own |
+| `noMintSloppyIou` | ❌ violated | bob issues 10 to bank → bank runs **Duplicate** → bob's supply is 20 |
+| `noMintSloppyIouBesidesDuplicate` | ❌ violated | alice holds 10 from herself; bob issues alice an IOU for 0 → alice **Merges** her own IOU into bob's → bob's supply is 10 |
+| `noTheftSloppyIou` | ❌ violated | bob issues 100 to alice and 0 to bank → bank **Merges** alice's IOU into its own |
 | `safeIou` (noMint + noTheft for `Iou`) | ✅ none found | 10,000 random runs of 8 steps |
 
 The two Merge attacks are why `caller-supplied-contract-id` is flagged. The
 model shows their real cost: the fetched `other` only needs *a* stakeholder
 among this contract's issuer and owner, and archiving it only needs its
-issuer's authority. So bob can merge in an IOU he issued himself, or one
-owned by someone else.
+issuer's authority. So an owner can merge in an IOU from another issuer, and
+an IOU owned by someone else can be merged away.
 
 Limits:
 
 * Choices the evaluator can't translate are dropped, not approximated, so
-  Quint may miss violations that go through them. In the sample, only the two
-  interface choices of `Asset` are dropped ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
+  Quint may miss violations that go through them. In the sample nothing is
+  dropped; on Splice, see the coverage numbers in
+  [#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6).
+* Where a choice walks a symbolic list (a recursive function or a fold whose
+  step is an update), lists are unrolled up to 4 elements and longer ones are
+  left out. Such actions are listed as "Bounded" at the top of the module.
 * The simulator samples random runs, so "none found" is evidence, not proof.
   Symbolic checking with Apalache needs bounded integers ([#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3)).
 * Contract ids in choice arguments range over all active contracts, as if

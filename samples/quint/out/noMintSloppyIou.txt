@@ -14,9 +14,9 @@ An example execution:
 [State 1]
 {
   Iou_acs: Map(),
-  SloppyIou_acs: Map(0 -> { amount: 100, issuer: "alice", owner: "bob" }),
+  SloppyIou_acs: Map(0 -> { amount: 10, issuer: "bob", owner: "bank" }),
   lastAction: "create SloppyIou",
-  lastActor: "alice",
+  lastActor: "bob",
   nextCid: 1,
   prev_Iou_acs: Map(),
   prev_SloppyIou_acs: Map()
@@ -27,37 +27,17 @@ An example execution:
   Iou_acs: Map(),
   SloppyIou_acs:
     Map(
-      0 -> { amount: 100, issuer: "alice", owner: "bob" },
-      1 -> { amount: 100, issuer: "bob", owner: "bank" }
-    ),
-  lastAction: "create SloppyIou",
-  lastActor: "bob",
-  nextCid: 2,
-  prev_Iou_acs: Map(),
-  prev_SloppyIou_acs: Map(0 -> { amount: 100, issuer: "alice", owner: "bob" })
-}
-
-[State 3]
-{
-  Iou_acs: Map(),
-  SloppyIou_acs:
-    Map(
-      0 -> { amount: 100, issuer: "alice", owner: "bob" },
-      1 -> { amount: 100, issuer: "bob", owner: "bank" },
-      2 -> { amount: 100, issuer: "alice", owner: "bob" }
+      0 -> { amount: 10, issuer: "bob", owner: "bank" },
+      1 -> { amount: 10, issuer: "bob", owner: "bank" }
     ),
   lastAction: "SloppyIou.Duplicate",
-  lastActor: "bob",
-  nextCid: 3,
+  lastActor: "bank",
+  nextCid: 2,
   prev_Iou_acs: Map(),
-  prev_SloppyIou_acs:
-    Map(
-      0 -> { amount: 100, issuer: "alice", owner: "bob" },
-      1 -> { amount: 100, issuer: "bob", owner: "bank" }
-    )
+  prev_SloppyIou_acs: Map(0 -> { amount: 10, issuer: "bob", owner: "bank" })
 }
 
-[violation] Found an issue (90ms at 367 traces/second).
+[violation] Found an issue (29ms at 34 traces/second).
   ❌ noMintSloppyIou
 Use --verbosity=3 to show executions.
 error: Invariant violated
