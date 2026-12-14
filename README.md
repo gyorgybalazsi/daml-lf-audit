@@ -24,11 +24,12 @@ This repo shows it with:
   the real `damlc inspect` / `inspect-dar` output captured on the same machine,
   used by the tests.
 
+**Try it yourself:** install [`just`](https://github.com/casey/just), [Nushell](https://www.nushell.sh), Rust and Node.js (on a Mac: `brew install just nushell node` plus [rustup](https://rustup.rs)), then run `just demo`. It installs Quint if it's missing, builds the tool and runs the checks. It then generates the Quint model, runs every property and confirms each result matches the table in section 5. `just` on its own lists the smaller recipes.
+
 ```
 cargo test                                   # 12 end-to-end tests
 cargo run --release -- check samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar
 cargo run --release -- quint samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar -o model.qnt
-samples/quint/run.sh                         # regenerate the model and run Quint on it
 ```
 
 The binary is named in one place (`[[bin]]` in `Cargo.toml`); `check` also
@@ -352,9 +353,10 @@ which imports the generated module, so regenerating doesn't touch them:
 * `noTheft…`: an owner's holdings of one issuer's IOUs shrink only when the
   owner or that issuer submitted the transaction.
 
-[`samples/quint/run.sh`](samples/quint/run.sh) regenerates the model and runs
-the Quint simulator. Results are in `samples/quint/out/` (text plus ITF
-traces), with Quint 0.35 and the TypeScript backend:
+`just quint` ([`scripts/quint.nu`](scripts/quint.nu)) regenerates the model, runs
+the Quint simulator, prints each counterexample and checks every result against
+this table. Fresh output goes to `target/quint/`. A captured run (text plus ITF
+traces, Quint 0.35, TypeScript backend) is in `samples/quint/out/`:
 
 | Property | Result | Shortest trace found |
 |---|---|---|

@@ -255,7 +255,7 @@ fn quint_model_is_derived_from_the_compiled_choices() {
     let saved = std::fs::read_to_string(root().join("samples/quint/dar_audit_sample.qnt")).unwrap();
     assert_eq!(
         qnt, saved,
-        "samples/quint/dar_audit_sample.qnt is stale: run samples/quint/run.sh"
+        "samples/quint/dar_audit_sample.qnt is stale: run `just quint`"
     );
 
     for a in [

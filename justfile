@@ -1,0 +1,32 @@
+# Recipes for the daml-lf-audit demo. Each recipe runs a Nushell script in scripts/.
+# Needs: just, nu (Nushell), cargo, and Node.js for Quint.  `just` lists the recipes.
+
+set shell := ["nu", "-c"]
+
+# List the recipes
+default:
+    @just --list
+
+# Check the tools and install Quint (npm) if it's missing
+setup:
+    nu scripts/setup.nu
+
+# Build lfaudit (release)
+build:
+    nu scripts/build.nu
+
+# Static security checks on the sample DAR (expect 7 findings, none on Iou)
+check: build
+    nu scripts/check.nu
+
+# Generate the Quint model from the sample DAR and run the properties on it
+quint: build
+    nu scripts/quint.nu
+
+# Run the test suite, including the Quint test
+test:
+    nu scripts/test.nu
+
+# Everything: setup, build, check, quint, with a summary at the end
+demo:
+    nu scripts/demo.nu
