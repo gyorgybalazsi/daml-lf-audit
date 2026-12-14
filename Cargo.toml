@@ -1,9 +1,14 @@
 [package]
-name = "dar-audit"
+name = "daml-lf-audit"
 version = "0.1.0"
 edition = "2021"
 description = "Decode Daml DAR / DALF packages (Daml-LF 2) and run static security checks"
 license = "Apache-2.0"
+
+# The installed command. Rename here (and in tests/ via CARGO_BIN_EXE_lfaudit).
+[[bin]]
+name = "lfaudit"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"

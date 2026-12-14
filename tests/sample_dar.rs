@@ -2,9 +2,9 @@
 //! the `damlc inspect` output captured on the same machine
 //! (see samples/sdk-3.7.1/).
 
-use dar_audit::archive::load_dalf;
-use dar_audit::dar::read_dar;
-use dar_audit::proto::daml_lf::{archive_payload, Archive, ArchivePayload};
+use daml_lf_audit::archive::load_dalf;
+use daml_lf_audit::dar::read_dar;
+use daml_lf_audit::proto::daml_lf::{archive_payload, Archive, ArchivePayload};
 use prost::Message;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ fn sample_dar() -> PathBuf {
     root().join("samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar")
 }
 fn run(args: &[&str]) -> (i32, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_dar-audit"))
+    let out = Command::new(env!("CARGO_BIN_EXE_lfaudit"))
         .args(args)
         .output()
         .unwrap();
@@ -117,7 +117,7 @@ fn package_id_is_sha256_of_payload() {
 }
 
 fn findings(dar: &Path) -> Vec<(String, String)> {
-    let (_, out) = run(&["audit", "--json", dar.to_str().unwrap()]);
+    let (_, out) = run(&["check", "--json", dar.to_str().unwrap()]);
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     v["findings"]
         .as_array()
@@ -152,10 +152,10 @@ fn audit_finds_every_planted_bug_and_nothing_in_iou() {
 
 #[test]
 fn audit_fail_on_sets_exit_code() {
-    let (code, _) = run(&["audit", "--fail-on", "high", sample_dar().to_str().unwrap()]);
+    let (code, _) = run(&["check", "--fail-on", "high", sample_dar().to_str().unwrap()]);
     assert_eq!(code, 1);
     let (code, _) = run(&[
-        "audit",
+        "check",
         "--fail-on",
         "critical",
         sample_dar().to_str().unwrap(),
@@ -236,4 +236,97 @@ fn inspect_matches_damlc_for_daml_stdlib() {
     if let Some(i) = a.iter().zip(&b).position(|(x, y)| x != y) {
         panic!("first difference at token {i}: {} vs {}", a[i], b[i]);
     }
+}
+
+/// Pull one `action <name> = { ... }` block out of a generated module.
+fn action_block<'a>(qnt: &'a str, name: &str) -> &'a str {
+    let start = qnt
+        .find(&format!("action {name} = "))
+        .unwrap_or_else(|| panic!("no action {name}"));
+    let end = qnt[start..].find("\n  }\n").unwrap() + start;
+    &qnt[start..end]
+}
+
+#[test]
+fn quint_model_is_derived_from_the_compiled_choices() {
+    let (code, qnt) = run(&["quint", sample_dar().to_str().unwrap()]);
+    assert_eq!(code, 0);
+    // The checked-in model is what the generator produces.
+    let saved = std::fs::read_to_string(root().join("samples/quint/dar_audit_sample.qnt")).unwrap();
+    assert_eq!(
+        qnt, saved,
+        "samples/quint/dar_audit_sample.qnt is stale: run samples/quint/run.sh"
+    );
+
+    for a in [
+        "create_Iou",
+        "create_SloppyIou",
+        "Iou_Transfer",
+        "Iou_Split",
+        "Iou_Archive",
+        "SloppyIou_Duplicate",
+        "SloppyIou_Redeem",
+        "SloppyIou_Merge",
+        "SloppyIou_Reassign",
+    ] {
+        assert!(
+            qnt.contains(&format!("    {a},\n")),
+            "{a} missing from step"
+        );
+    }
+    // Iou's `ensure amount > 0` guards every Iou create; SloppyIou has none.
+    assert!(action_block(&qnt, "create_Iou").contains(".amount > 0)"));
+    assert!(!action_block(&qnt, "create_SloppyIou").contains(".amount > 0)"));
+    // Split's two asserts become guards and both halves are created.
+    let split = action_block(&qnt, "Iou_Split");
+    assert!(split.contains("(a_splitAmount > 0)") && split.contains("(a_splitAmount < x"));
+    assert!(split.contains("nextCid' = nextCid + 2"));
+    // Duplicate is non-consuming: nothing is removed, one contract is added.
+    let dup = action_block(&qnt, "SloppyIou_Duplicate");
+    assert!(!dup.contains("exclude(") && dup.contains("nextCid' = nextCid + 1"));
+    // Redeem's controller is the argument, so any stakeholder can name itself.
+    assert!(action_block(&qnt, "SloppyIou_Redeem").contains("Set(a_actor).subseteq(Set(actor))"));
+    // Merge fetches and archives `other` with the authority of this contract.
+    let merge = action_block(&qnt, "SloppyIou_Merge");
+    assert!(merge.contains(".keys().contains(a_other)"));
+    assert!(merge.contains(".keys().exclude(Set(a_other))"));
+    // Interface choices are listed, not silently dropped.
+    assert!(qnt.contains("// - Asset.GiveAway: interface choices are not translated yet"));
+}
+
+/// Runs Quint when it is installed (set QUINT to its path, or have `quint`
+/// on PATH); skipped otherwise.
+#[test]
+fn quint_finds_the_duplicate_mint() {
+    let quint = std::env::var("QUINT").unwrap_or_else(|_| "quint".into());
+    if Command::new(&quint).arg("--version").output().is_err() {
+        eprintln!("quint not installed; skipping");
+        return;
+    }
+    let dir = root().join("samples/quint");
+    let check = |inv: &str, steps: &str, samples: &str| {
+        let out = Command::new(&quint)
+            .current_dir(&dir)
+            .args([
+                "run",
+                "props.qnt",
+                "--main=props",
+                &format!("--invariant={inv}"),
+            ])
+            .args([
+                &format!("--max-steps={steps}"),
+                &format!("--max-samples={samples}"),
+            ])
+            .args(["--backend=typescript", "--seed=7"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let dup = check("noMintSloppyIou", "3", "5000");
+    assert!(dup.contains("❌ noMintSloppyIou"), "{dup}");
+    assert!(dup.contains("lastAction: \"SloppyIou.Duplicate\""), "{dup}");
+    let merge = check("noMintSloppyIouBesidesDuplicate", "3", "5000");
+    assert!(merge.contains("lastAction: \"SloppyIou.Merge\""), "{merge}");
+    let iou = check("safeIou", "6", "1000");
+    assert!(iou.contains("[ok] No violation found"), "{iou}");
 }

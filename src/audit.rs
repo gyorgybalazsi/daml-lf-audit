@@ -246,7 +246,7 @@ impl<'a> World<'a> {
         out
     }
 
-    fn value(
+    pub fn value(
         &self,
         p: &LoadedPackage,
         v: &lf::ValueId,
@@ -409,7 +409,7 @@ impl<'a> World<'a> {
     }
 
     /// The data type definition behind a `Con` type.
-    fn data_type(
+    pub fn data_type(
         &self,
         p: &'a LoadedPackage,
         ty: &'a lf::Type,

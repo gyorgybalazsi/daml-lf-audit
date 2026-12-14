@@ -11,20 +11,28 @@ This repo shows it with:
 
 * **`daml/sample`**: a small Daml project with a safe `Iou`, an interface, and
   a deliberately vulnerable `SloppyIou` with five planted bugs.
-* **`src/`**: `dar-audit`, a Rust tool built directly on the Daml-LF protos. It
+* **`src/`**: `lfaudit` (crate `daml-lf-audit`), a Rust tool built directly on the Daml-LF protos. It
   - decodes DARs and `.dalf`s and checks every package hash,
   - re-implements `damlc inspect`; its output is **token-for-token identical**
     to damlc's (checked on the sample package at detail levels 0 and 1, on an
     LF 2.dev build, and on the whole 110k-token `daml-stdlib`),
-  - runs security checks on the compiled code, with no access to source.
+  - runs security checks on the compiled code, with no access to source,
+  - generates a **Quint state machine** from the compiled choices, so a model
+    checker can look for counterexamples to properties such as "no party but
+    the issuer can increase the issuer's supply" (section 5).
 * **`samples/sdk-3.7.1`**: the DAR built with Daml SDK 3.7.1 (`dpm` 1.1.1) and
   the real `damlc inspect` / `inspect-dar` output captured on the same machine,
   used by the tests.
 
 ```
-cargo test                                   # 10 end-to-end tests
-cargo run --release -- audit samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar
+cargo test                                   # 12 end-to-end tests
+cargo run --release -- check samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar
+cargo run --release -- quint samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar -o model.qnt
+samples/quint/run.sh                         # regenerate the model and run Quint on it
 ```
+
+The binary is named in one place (`[[bin]]` in `Cargo.toml`); `check` also
+answers to its old name `audit`.
 
 ---
 
@@ -42,7 +50,7 @@ META-INF/MANIFEST.MF                    Main-Dalf, Dalfs, Sdk-Version, Name, For
 <name>-<pkgid>/data/<name>.conf         package database config for the compiler
 ```
 
-`dar-audit manifest <dar>` lists all of it, with each package's id, LF version,
+`lfaudit manifest <dar>` lists all of it, with each package's id, LF version,
 hash check and whether it is the main package, an SDK package or a third-party
 dependency.
 
@@ -56,7 +64,7 @@ Points that matter for an audit:
 * **The package id is the SHA-256 of the package bytes**, so it identifies the
   code exactly. If you audit package `d089cf…` and the ledger runs package
   `d089cf…`, it is the same code. Participants recompute the hash on upload; a
-  modified `.dalf` gets a new id. `dar-audit` recomputes it too and reports
+  modified `.dalf` gets a new id. `lfaudit` recomputes it too and reports
   `package-hash-mismatch` (test: `tampered_dalf_is_detected`).
 * **All dependencies are included, compiled.** You can audit third-party
   libraries the same way, see exactly which versions are linked (Splice's
@@ -110,7 +118,7 @@ the stdlib fails.)
 `{ tycon_interned_dname: 259, param_interned_str: 88, precond: {InternedExpr: 2343}, … }`
 and a choice is `{ name_interned_str: 386, consuming: false, controllers: {InternedExpr: 2354}, … }`.
 Resolving those indices gives `SloppyIou`, `this`, `Duplicate` and the
-expression trees. `dar-audit raw <dar>` dumps the package in this raw form as
+expression trees. `lfaudit raw <dar>` dumps the package in this raw form as
 JSON; [`src/ctx.rs`](src/ctx.rs) undoes the interning.
 
 **Name mangling.** Daml-LF identifiers may only use `[A-Za-z0-9_$]`, so
@@ -153,11 +161,11 @@ Other facts about `inspect` (from the captured `inspect-help.txt` and outputs):
   `ArchivePayload`: `{"Sum":{"daml_lf_2":"<base64>"},"minor":"3","patch":0}`.
   The base64 is the raw package bytes (test:
   `damlc_json_is_just_the_archive_payload`). For a structured dump use
-  `dar-audit raw`.
+  `lfaudit raw`.
 * `damlc inspect-dar [--json]` lists the zip entries and the
   `name-version-id` of each package; it does not decode them.
 
-`dar-audit inspect` re-implements step 1 and 2 in about 1,000 lines of Rust over
+`lfaudit inspect` re-implements step 1 and 2 in about 1,000 lines of Rust over
 the prost-generated types ([`src/pretty.rs`](src/pretty.rs)). Line breaks
 differ (Haskell's HughesPJ vs a Wadler printer), but the token stream is
 identical to damlc's for every package we compared. That shows the
@@ -200,11 +208,11 @@ template SloppyIou this where
   (`record Merge = {other : ContractId SloppyIou}`).
 * **Choice locations** are not set on `TemplateChoice` in SDK 3.7.1, and the
   lifted bodies carry none either. The choice argument record does keep its
-  location (the `with` line of the choice). `dar-audit` uses that.
+  location (the `with` line of the choice). `lfaudit` uses that.
 
 ## 4. Using the compiled code for a security audit
 
-`dar-audit audit <dar>` works only on the decoded `.dalf`s. For each choice
+`lfaudit check <dar>` works only on the decoded `.dalf`s. For each choice
 of the main package it prints the controller and the ledger actions it can
 reach (transitively through every called value, across all packages in the
 DAR), then the findings:
@@ -271,7 +279,107 @@ reviewer to work through; they do not decide what is a bug.
 * Variable shadowing is not tracked in the data-flow check (it errs towards
   reporting).
 
-## 5. Reproducing the sample
+## 5. From the DAR to a Quint model
+
+`lfaudit check` says what a choice *may* do. `lfaudit quint` turns the compiled
+choices into a [Quint](https://quint-lang.org) state machine. A model checker
+can then search for a sequence of transactions that breaks a property you
+write.
+
+```
+lfaudit quint samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar -o samples/quint/dar_audit_sample.qnt
+```
+
+**How it works.** Choice bodies are not translated statement by statement,
+because damlc 3.x lifts them into `$$sc_…` helpers and type-class dictionaries
+(section 3). Instead, a small **symbolic evaluator** runs the Daml-LF:
+
+* The contract and the choice argument are Quint expressions
+  (`SloppyIou_acs.get(self)`, `a_other`).
+* Every call is followed into the lifted helpers and into `daml-stdlib`,
+  which damlc compiles into the DAR. That covers `assertMsg` and its
+  dictionaries, `fromSomeNote`, `debug`, `archive`, `+` on `Numeric` and the
+  rest.
+* What comes out is one or more *paths* per choice. Each path is a list of
+  guards plus the final contract maps:
+  * the controllers authorized,
+  * `ensure` holding,
+  * each `assert` holding,
+  * every fetched or exercised contract being active,
+  * every created contract's signatories being among the authorizers.
+* A path that ends in an exception is dropped, because the ledger would
+  reject the transaction.
+
+The generated module has:
+
+* one record type and one `int -> T` contract map per template,
+* a `create_T` action per template,
+* one action per choice, with `self`, the submitting `actor` and every
+  argument field chosen nondeterministically,
+* `prev_…` copies of the maps and `lastActor` / `lastAction`, so a state
+  invariant can talk about a single transaction.
+
+Anything the evaluator can't model is listed at the top of the module as "not
+translated", never approximated. That covers interfaces, keys, time, caught
+exceptions and text building ([#4](https://github.com/gyorgybalazsi/daml-lf-audit/issues/4)).
+The modelling assumptions are written out in the module's header comment.
+
+The SloppyIou Merge choice comes out like this (lightly trimmed):
+
+```
+action SloppyIou_Merge = {
+  nondet self = SloppyIou_acs.keys().oneOf()
+  nondet actor = PARTIES.oneOf()
+  nondet a_other = SloppyIou_acs.keys().oneOf()
+  all {
+    (DISCLOSED or Set(..issuer).union(Set(..owner)).contains(actor)),   // actor sees it
+    { val x22 = SloppyIou_acs.get(self)
+      all { Set(x22.owner).subseteq(Set(actor)),                          // controller owner
+      { val SloppyIou_23 = <SloppyIou_acs without self>                    // consuming
+        all { SloppyIou_23.keys().contains(a_other),                       // fetch other
+        { val f24 = SloppyIou_23.get(a_other)
+          all { <a stakeholder of f24 among {x22.issuer, x22.owner}>,
+          ...                                                              // archive other
+          { val c27 = { ...x22, amount: (x22.amount + f24.amount) }        // create merged
+            ... SloppyIou_acs' = SloppyIou_26.put(nextCid, c27) ...
+```
+
+**Properties** are hand-written in [`samples/quint/props.qnt`](samples/quint/props.qnt),
+which imports the generated module, so regenerating doesn't touch them:
+
+* `noMint…`: an issuer's total supply grows only in a transaction the issuer
+  submitted.
+* `noTheft…`: an owner's holdings of one issuer's IOUs shrink only when the
+  owner or that issuer submitted the transaction.
+
+[`samples/quint/run.sh`](samples/quint/run.sh) regenerates the model and runs
+the Quint simulator. Results are in `samples/quint/out/` (text plus ITF
+traces), with Quint 0.35 and the TypeScript backend:
+
+| Property | Result | Shortest trace found |
+|---|---|---|
+| `noMintSloppyIou` | ❌ violated | alice issues 100 to bob → bob runs **Duplicate** → alice's supply is 200 |
+| `noMintSloppyIouBesidesDuplicate` | ❌ violated | bob holds 100 from alice; bob issues 10 to bank → bob **Merges** bank's IOU into his → alice's supply is 110 |
+| `noTheftSloppyIou` | ❌ violated | bank holds 100 from bank, bob holds 10 → bob **Merges** bank's IOU into his own |
+| `safeIou` (noMint + noTheft for `Iou`) | ✅ none found | 10,000 random runs of 8 steps |
+
+The two Merge attacks are why `caller-supplied-contract-id` is flagged. The
+model shows their real cost: the fetched `other` only needs *a* stakeholder
+among this contract's issuer and owner, and archiving it only needs its
+issuer's authority. So bob can merge in an IOU he issued himself, or one
+owned by someone else.
+
+Limits:
+
+* The simulator samples random runs, so "none found" is evidence, not proof.
+  Symbolic checking with Apalache needs bounded integers ([#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3)).
+* Contract ids in choice arguments range over all active contracts, as if
+  they had been disclosed. Set `DISCLOSED = true` to also let non-stakeholders
+  exercise choices.
+* Replaying a counterexample on a real ledger is [#2](https://github.com/gyorgybalazsi/daml-lf-audit/issues/2).
+* Proving properties of the arithmetic in Lean is [#1](https://github.com/gyorgybalazsi/daml-lf-audit/issues/1).
+
+## 6. Reproducing the sample
 
 On a machine with `dpm` (SDK 3.7.1):
 
@@ -296,10 +404,11 @@ is `d089cfefa76e6092bf0308ff30fb4ae04f3f2ba0c586b3356173899332f4f8c4`
 ## Tool reference
 
 ```
-dar-audit manifest <dar|dalf>                      zip entries, manifest, packages + hash check
-dar-audit inspect  <dar|dalf> [--package NAME|ID] [--detail -2..1] [--width N]
-dar-audit raw      <dar|dalf> [--package NAME|ID] [--envelope]
-dar-audit audit    <dar|dalf> [--all] [--json] [--fail-on SEVERITY]
+lfaudit manifest <dar|dalf>                      zip entries, manifest, packages + hash check
+lfaudit inspect  <dar|dalf> [--package NAME|ID] [--detail -2..1] [--width N]
+lfaudit raw      <dar|dalf> [--package NAME|ID] [--envelope]
+lfaudit check    <dar|dalf> [--all] [--json] [--fail-on SEVERITY]
+lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [-o FILE]
 ```
 
 The protos are compiled at build time by [`protox`](https://crates.io/crates/protox)
