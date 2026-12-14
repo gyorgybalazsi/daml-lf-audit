@@ -11,7 +11,10 @@
 // - The submitter must be a stakeholder of the exercised contract unless DISCLOSED.
 // - Contract ids passed in choice arguments range over all active contracts.
 // - `ensure`, `assert` and every other exception reject the transaction.
-// - Parties and Text are str; Numeric and Int are int (no fractions).
+// - Parties and Text are str; Numeric and Int are int (no fractions; division truncates).
+// - Time and Date are ints. `now` (getTime) is any value in TIMES, chosen per transaction.
+// - Records are Quint records, Optional is a set of at most one element, variants and
+//   enums are sum types. Nondeterministic lists have at most 2 elements, maps at most 1.
 //
 // Not translated:
 // - Asset.Archive: interface choices are not translated yet

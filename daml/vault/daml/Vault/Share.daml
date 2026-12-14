@@ -1,0 +1,11 @@
+module Vault.Share where
+
+-- A holder's claim on a vault, in vault units.
+template Share
+  with
+    operator : Party
+    holder : Party
+    units : Decimal
+  where
+    signatory operator, holder
+    ensure units > 0.0

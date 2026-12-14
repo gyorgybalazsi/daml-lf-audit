@@ -355,9 +355,29 @@ The generated module has:
 * `prev_…` copies of the maps and `lastActor` / `lastAction`, so a state
   invariant can talk about a single transaction.
 
+**Types.** Payloads and choice arguments can use any serializable Daml type
+except interfaces:
+
+| Daml | Quint |
+|---|---|
+| `Party`, `Text` | `str` |
+| `Int`, `Numeric n` | `int` (whole numbers only; division truncates) |
+| `Time`, `Date` | `int`; `getTime` is a nondeterministic `now` from `TIMES` |
+| records (also nested, generic, tuples) | Quint records |
+| `Optional a` | `Set[a]` with at most one element |
+| `[a]`, `Map k v`, `TextMap v` | `List[a]`, `k -> v` |
+| variants, enums | Quint sum types, declared at the top of the module |
+| recursive types (such as `AnyValue`) | an opaque `str`: a choice that inspects one is not translated |
+
+Pattern matches on symbolic values become `if` chains over Quint operators
+(`size()`, `length()`, `match`), and `foldl`/`foldr` on a symbolic list become
+Quint `foldl`. Nondeterministic arguments are drawn from small domains: lists
+of up to 2 elements and maps of up to 1 entry.
+
 Anything the evaluator can't model is listed at the top of the module as "not
-translated". That covers interfaces, keys, time, caught exceptions and text
-building ([#4](https://github.com/gyorgybalazsi/daml-lf-audit/issues/4)).
+translated". That covers interfaces, keys, caught exceptions, text building,
+fractional literals and templates from other packages
+([#4](https://github.com/gyorgybalazsi/daml-lf-audit/issues/4)).
 **The whole choice is then left out of the model.** Quint can't take a
 dropped choice, so it can miss a violation that goes through one. A clean
 result only covers the translated choices; always read the "not translated"

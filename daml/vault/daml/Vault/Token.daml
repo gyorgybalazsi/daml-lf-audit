@@ -1,0 +1,40 @@
+module Vault.Token where
+
+-- A fungible holding. Issuer and owner both sign, so moving a token to a new
+-- owner needs that owner's consent.
+template Token
+  with
+    issuer : Party
+    owner : Party
+    symbol : Text
+    amount : Decimal
+  where
+    signatory issuer, owner
+    ensure amount > 0.0
+
+    choice Token_Transfer : ContractId Token
+      with
+        recipient : Party
+      controller owner, recipient
+      do
+        create this with owner = recipient
+
+    choice Token_Split : (ContractId Token, ContractId Token)
+      with
+        part : Decimal
+      controller owner
+      do
+        assertMsg "the part must be strictly between zero and the amount" (part > 0.0 && part < amount)
+        first <- create this with amount = part
+        rest <- create this with amount = amount - part
+        pure (first, rest)
+
+    choice Token_Merge : ContractId Token
+      with
+        other : ContractId Token
+      controller owner
+      do
+        o <- fetch other
+        assertMsg "only identical tokens merge" (o.issuer == issuer && o.owner == owner && o.symbol == symbol)
+        archive other
+        create this with amount = amount + o.amount

@@ -408,6 +408,24 @@ impl<'a> World<'a> {
         (p, e)
     }
 
+    /// The data type definition with this absolute (package id, module, name).
+    pub fn data_type_by_key(
+        &self,
+        (pid, m, n): &(String, String, String),
+    ) -> Option<(&'a LoadedPackage, &'a lf::DefDataType)> {
+        let owner = *self.by_id.get(pid.as_str())?;
+        let module = owner
+            .pkg
+            .modules
+            .iter()
+            .find(|x| owner.dname(x.name_interned_dname) == *m)?;
+        let dt = module
+            .data_types
+            .iter()
+            .find(|d| owner.dname(d.name_interned_dname) == *n)?;
+        Some((owner, dt))
+    }
+
     /// The data type definition behind a `Con` type.
     pub fn data_type(
         &self,
