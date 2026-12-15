@@ -24,10 +24,49 @@ This repo shows it with:
   the real `damlc inspect` / `inspect-dar` output captured on the same machine,
   used by the tests.
 
+## Status: an ongoing experiment
+
+This is a research prototype, started in November 2026. What it shows so far:
+
+* **The decoder agrees with the compiler.** `lfaudit inspect` reproduces
+  `damlc inspect` token for token on the sample package, an LF 2.dev build and
+  all of `daml-stdlib` (section 3).
+* **The static checks find the planted bugs.** On the sample, all five planted
+  bugs are reported at the right source lines, with no finding on the safe
+  `Iou` (section 4).
+* **Generated Quint models find real attacks without a hand-written model.**
+  Only the properties are written by hand. On the sample, Quint turns the
+  planted bugs into concrete attacks: a `Duplicate` that mints, a `Merge` that
+  mints for another issuer, and a `Redeem` by a party that only saw the
+  contract. On our own vault benchmark, it tells both buggy variants apart
+  from the correct one: one leaves a duplicate vault, the other can never be
+  emptied (section 5).
+* **On real code it covers a growing share.** Across the 34 main packages of
+  Canton Network's [Splice](https://github.com/canton-network/splice),
+  `lfaudit quint` models 184 of 355 business choices, and 210 with
+  `--any-value`, up from 0 at the start
+  ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
+
+Still open:
+
+* **Whether it scales to a whole real application is unproven.** 145 Splice
+  business choices are still left out of the model, and a choice left out can
+  hide a violation. The plan to close that gap is at the end of section 5.
+  Models the size of Splice are also slow for Quint to load.
+* **A clean Quint result is evidence, not proof.** The simulator samples
+  random runs. Proofs for every input are planned through Lean
+  ([#1](https://github.com/gyorgybalazsi/daml-lf-audit/issues/1)).
+* **Some of Daml's main bug classes are not modelled yet:** whose authority
+  each nested action uses, and divulgence
+  ([#9](https://github.com/gyorgybalazsi/daml-lf-audit/issues/9)).
+
+The open work is tracked in the
+[issues](https://github.com/gyorgybalazsi/daml-lf-audit/issues).
+
 **Try it yourself:** install [`just`](https://github.com/casey/just), [Nushell](https://www.nushell.sh), [Bun](https://bun.sh) and Rust (on a Mac: `brew install just nushell oven-sh/bun/bun` plus [rustup](https://rustup.rs)), then run `just demo`. It installs Quint with Bun if it's missing and runs it on Bun (without Bun it falls back to npm and Node.js), builds the tool and runs the checks. It then generates the Quint model, runs every property and confirms each result matches the table in section 5. `just` on its own lists the smaller recipes.
 
 ```
-cargo test                                   # 12 end-to-end tests
+just test                                    # 20 tests; plain `cargo test` skips the Quint ones
 cargo run --release -- check samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar
 cargo run --release -- quint samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar -o model.qnt
 ```
