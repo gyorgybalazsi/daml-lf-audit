@@ -1755,6 +1755,16 @@ impl Tx {
             self.steps.push(Step::Guard(g));
         }
     }
+
+    /// Weakens the guards added since `mark` to `(unless or g)`, for guards
+    /// that only apply in one branch of a conditional.
+    fn cond_guards(&mut self, mark: usize, unless: &str) {
+        for s in &mut self.steps[mark..] {
+            if let Step::Guard(g) = s {
+                *g = format!("({unless} or {g})");
+            }
+        }
+    }
 }
 
 /// `Ok(None)` means the path is infeasible (the transaction is rejected).
@@ -1814,11 +1824,24 @@ impl<'w, 'a> Gen<'w, 'a> {
                         return self.to_q(tx, vb);
                     }
                     _ => {
-                        let Some(x) = self.to_q(tx, va)? else {
-                            return Ok(None);
+                        // A failure inside one branch only rejects the
+                        // transaction when that branch is taken, so the
+                        // guards each branch adds are conditioned on it.
+                        let mark = tx.steps.len();
+                        let x = self.to_q(tx, va)?;
+                        tx.cond_guards(mark, &format!("not({c})"));
+                        let Some(x) = x else {
+                            tx.steps.truncate(mark);
+                            tx.guard(format!("not({c})"));
+                            return self.to_q(tx, vb);
                         };
-                        let Some(y) = self.to_q(tx, vb)? else {
-                            return Ok(None);
+                        let mark = tx.steps.len();
+                        let y = self.to_q(tx, vb)?;
+                        tx.cond_guards(mark, &c);
+                        let Some(y) = y else {
+                            tx.steps.truncate(mark);
+                            tx.guard(c);
+                            return Ok(Some(x));
                         };
                         format!("(if ({c}) {x} else {y})")
                     }
@@ -2335,6 +2358,8 @@ pub struct Options {
     pub parties: Vec<String>,
     pub amounts: Vec<i64>,
     pub source: String,
+    /// A second submitter per transaction (`coActor`).
+    pub multi_party: bool,
 }
 
 pub struct Output {
@@ -2682,6 +2707,15 @@ fn generate_with<'a>(
         }
     }
 
+    // The parties that submit a transaction: `actor`, plus `coActor` with
+    // --multi-party (which may be the same party).
+    let multi = opts.multi_party;
+    let auth: &str = if multi {
+        "Set(actor, coActor)"
+    } else {
+        "Set(actor)"
+    };
+
     let assigns = |tx: &Tx, label: &str| -> Vec<String> {
         let mut a = Vec::new();
         for (i, t) in g.tmpls.iter().enumerate() {
@@ -2692,6 +2726,9 @@ fn generate_with<'a>(
         }
         a.push(format!("nextCid' = nextCid + {}", tx.created));
         a.push("lastActor' = actor".into());
+        if multi {
+            a.push(format!("lastActors' = {auth}"));
+        }
         a.push(format!("lastAction' = {}", quote(label)));
         a
     };
@@ -2734,6 +2771,9 @@ fn generate_with<'a>(
         let t = &g.tmpls[ti];
         let label = format!("create {}", t.name);
         let mut nondets = vec![("actor".to_string(), "PARTIES".to_string())];
+        if multi {
+            nondets.push(("coActor".into(), "PARTIES".into()));
+        }
         let payload = leaves(&g, "v", &QTy::Rec(t.fields.clone()), &mut nondets);
         g.ev.uses_now.set(false);
         g.ev.bounded.set(false);
@@ -2747,7 +2787,7 @@ fn generate_with<'a>(
             maps: BTreeMap::new(),
             created: 0,
         };
-        match g.create(tx, ti, payload, "Set(actor)") {
+        match g.create(tx, ti, payload, auth) {
             Ok(paths) => {
                 if g.ev.uses_now.get() {
                     nondets.push(("now".into(), "TIMES".into()));
@@ -2852,6 +2892,9 @@ fn generate_with<'a>(
                 ("self".to_string(), format!("{}_acs.keys()", t.name)),
                 ("actor".to_string(), "PARTIES".to_string()),
             ];
+            if multi {
+                nondets.push(("coActor".into(), "PARTIES".into()));
+            }
             let arg = match &arg_ty {
                 QTy::Unit => V::Rec(Rc::new(vec![])),
                 q => leaves(&g, "a", q, &mut nondets),
@@ -2875,7 +2918,11 @@ fn generate_with<'a>(
                 let Some(stk) = g.stakeholders(&mut tx, ti, &this0)? else {
                     return Ok(vec![]);
                 };
-                tx.guard(format!("(DISCLOSED or {stk}.contains(actor))"));
+                tx.guard(if multi {
+                    format!("(DISCLOSED or {auth}.exists(p => {stk}.contains(p)))")
+                } else {
+                    format!("(DISCLOSED or {stk}.contains(actor))")
+                });
                 let paths = g.exercise_choice(
                     tx.clone(),
                     ti,
@@ -2884,7 +2931,7 @@ fn generate_with<'a>(
                     iface,
                     V::Q("self".into()),
                     Th::done(arg.clone()),
-                    "Set(actor)",
+                    auth,
                 )?;
                 Ok(paths.into_iter().map(|p| p.0).collect())
             })();
@@ -2972,6 +3019,13 @@ fn generate_with<'a>(
         main.version(),
         main.id
     );
+    if multi {
+        s.push_str(
+            "// - --multi-party: each transaction has a second submitter, `coActor` (possibly the\n\
+             //   same party). Both authorize, at least one must see the exercised contract, and\n\
+             //   `lastActors` records both.\n",
+        );
+    }
     if !bounded.is_empty() {
         let _ = writeln!(
             s,
@@ -3030,7 +3084,11 @@ fn generate_with<'a>(
         let _ = writeln!(s, "  var {0}_acs: int -> {0}", t.name);
         let _ = writeln!(s, "  var prev_{0}_acs: int -> {0}", t.name);
     }
-    s.push_str("  var nextCid: int\n  var lastActor: str\n  var lastAction: str\n\n");
+    s.push_str("  var nextCid: int\n  var lastActor: str\n");
+    if multi {
+        s.push_str("  // Every submitter of the last transaction (--multi-party)\n  var lastActors: Set[str]\n");
+    }
+    s.push_str("  var lastAction: str\n\n");
     let doms = g.doms.borrow();
     if !doms.is_empty() {
         s.push_str("  // Values that nondeterministic arguments range over\n");
@@ -3047,7 +3105,11 @@ fn generate_with<'a>(
             t.name
         );
     }
-    s.push_str("    nextCid' = 0,\n    lastActor' = \"\",\n    lastAction' = \"init\",\n  }\n\n");
+    s.push_str("    nextCid' = 0,\n    lastActor' = \"\",\n");
+    if multi {
+        s.push_str("    lastActors' = Set(),\n");
+    }
+    s.push_str("    lastAction' = \"init\",\n  }\n\n");
     s.push_str(&bodies);
     if actions.is_empty() {
         let mut keep: Vec<String> = Vec::new();
@@ -3063,6 +3125,9 @@ fn generate_with<'a>(
             ]
             .map(String::from),
         );
+        if multi {
+            keep.push("lastActors' = lastActors".into());
+        }
         let _ = writeln!(
             s,
             "  // Nothing to do: no template or choice could be translated.\n  action step = all {{\n{}\n  }}\n}}",

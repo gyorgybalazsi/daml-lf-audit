@@ -334,3 +334,86 @@ fn quint_finds_the_duplicate_mint() {
     let iou = check("safeIou", "6", "1000");
     assert!(iou.contains("[ok] No violation found"), "{iou}");
 }
+
+fn vault_dar() -> PathBuf {
+    root().join("samples/vault/lfaudit-vault-1.0.0.dar")
+}
+
+#[test]
+fn vault_model_is_derived_from_the_compiled_choices() {
+    let (code, qnt) = run(&["quint", "--multi-party", vault_dar().to_str().unwrap()]);
+    assert_eq!(code, 0);
+    let saved = std::fs::read_to_string(root().join("samples/vault/vault.qnt")).unwrap();
+    assert_eq!(
+        qnt, saved,
+        "samples/vault/vault.qnt is stale: run `just vault`"
+    );
+    assert!(!qnt.contains("// Not translated:"));
+    // Two controllers: with --multi-party the depositor and the operator can
+    // be different submitters.
+    let dep = action_block(&qnt, "Vault_Vault_Deposit");
+    assert!(dep.contains("nondet coActor = PARTIES.oneOf()"));
+    assert!(dep.contains(".operator).subseteq(Set(actor, coActor))"));
+    assert!(dep.contains("lastActors' = Set(actor, coActor)"));
+    // `if shares == 0 then amount else amount * shares / deposited`: the
+    // division only fails in the else branch, so its zero check is
+    // conditioned on that branch and the first deposit is possible.
+    assert!(dep.contains("((x11.shares == 0) or not((x11.deposited == 0)))"));
+    // AlwaysSplit has one Withdraw path (always split), Correct has two.
+    let (_, rep) = run(&[
+        "quint",
+        "--multi-party",
+        "--report",
+        vault_dar().to_str().unwrap(),
+    ]);
+    let rep: serde_json::Value = serde_json::from_str(&rep).unwrap();
+    let paths = |a: &str| {
+        rep["translated"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["action"] == a)
+            .unwrap()["paths"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(paths("Vault.Vault_Withdraw"), 2);
+    assert_eq!(paths("VaultAlwaysSplit.VaultAlwaysSplit_Withdraw"), 1);
+}
+
+/// The vault benchmark (#10); runs only when QUINT is set.
+#[test]
+fn quint_tells_the_vault_variants_apart() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let check = |variant: &str, inv: &str| {
+        let out = Command::new(quint[0])
+            .args(&quint[1..])
+            .current_dir(root().join("samples/vault"))
+            .args(["run", "props.qnt", "--main=props"])
+            .arg(format!("--init=init{variant}"))
+            .arg(format!("--step=step{variant}"))
+            .arg(format!("--invariant={inv}"))
+            .args([
+                "--max-steps=6",
+                "--max-samples=500",
+                "--backend=typescript",
+                "--seed=7",
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let r = check("Correct", "neverEmptied");
+    assert!(r.contains("lastAction: \"Vault.Vault_Withdraw\""), "{r}");
+    let r = check("AlwaysSplit", "neverEmptied");
+    assert!(r.contains("[ok] No violation found"), "{r}");
+    let r = check("NoArchive", "singleVault");
+    assert!(
+        r.contains("lastAction: \"VaultNoArchive.VaultNoArchive_Deposit\""),
+        "{r}"
+    );
+}
