@@ -385,6 +385,7 @@ fn is_limit(why: &str) -> bool {
         || why.ends_with(" not in the DAR")
         || (why.starts_with("unsupported type (") && why.ends_with(" not in the DAR)"))
         || why.ends_with(" is not modelled")
+        || why.ends_with(&format!(" is not modelled (import stopped after {IMPORT_ROUNDS} rounds)"))
         || why.starts_with("template not modelled")
         || why.starts_with("no modelled template implements ")
         || why.contains(" does not implement ")
@@ -2284,6 +2285,8 @@ struct Gen<'w, 'a> {
     /// Sizes of PARTIES and AMOUNTS, to estimate domain sizes.
     n_parties: u64,
     n_amounts: u64,
+    /// The last round of `generate`: templates still missing were cut off.
+    import_cut: bool,
     /// What the current action approximated (--any-value).
     approx: RefCell<Vec<String>>,
 }
@@ -2406,8 +2409,21 @@ impl<'w, 'a> Gen<'w, 'a> {
         let k = p.tycon(t).absolute(&p.id);
         self.tmpls.iter().position(|x| x.key == k).ok_or_else(|| {
             self.missing.borrow_mut().push(k.clone());
-            format!("template {}:{} is not modelled", k.1, k.2)
+            self.not_modelled(&k)
         })
+    }
+
+    /// Why a template the code uses is not in the model. In the last round
+    /// of `generate`, one that could still be loaded was cut off by the cap.
+    fn not_modelled(&self, k: &Key) -> String {
+        if self.import_cut && self.ev.w.template_by_key(k).is_some() {
+            format!(
+                "template {}:{} is not modelled (import stopped after {IMPORT_ROUNDS} rounds)",
+                k.1, k.2
+            )
+        } else {
+            format!("template {}:{} is not modelled", k.1, k.2)
+        }
     }
 
     fn to_q(&self, tx: &mut Tx, v: V<'a>) -> R<String> {
@@ -2937,7 +2953,7 @@ impl<'w, 'a> Gen<'w, 'a> {
                             let ti =
                                 self.tmpls.iter().position(|t| t.key == k).ok_or_else(|| {
                                     self.missing.borrow_mut().push(k.clone());
-                                    format!("template {}:{} is not modelled", k.1, k.2)
+                                    self.not_modelled(&k)
                                 })?;
                             self.create(tx, ti, self.ev.force(&payload), auth)
                         }
@@ -3287,17 +3303,18 @@ fn render(steps: &[Step], assigns: &[String], ind: usize) -> String {
     }
 }
 
-/// Generate the model. Templates of other (non-SDK) packages in the DAR
-/// are added when a choice of the main package creates, fetches or
-/// exercises them.
+/// Generate the model. Templates of other (non-SDK) packages in the DAR,
+/// or in a `--with` DAR, are added when a choice of the model creates,
+/// fetches or exercises them, or implements an interface the model uses or
+/// the main package declares, for up to `IMPORT_ROUNDS` rounds.
 pub fn generate<'a>(
     w: &World<'a>,
     main: &'a LoadedPackage,
     opts: &Options,
 ) -> Result<Output, String> {
     let mut extra: Vec<Key> = Vec::new();
-    for _ in 0..4 {
-        let (out, missing) = generate_with(w, main, opts, &extra)?;
+    for _ in 0..IMPORT_ROUNDS {
+        let (out, missing) = generate_with(w, main, opts, &extra, false)?;
         let before = extra.len();
         for k in missing {
             if !extra.contains(&k) && k.0 != main.id && w.template_by_key(&k).is_some() {
@@ -3308,14 +3325,18 @@ pub fn generate<'a>(
             return Ok(out);
         }
     }
-    generate_with(w, main, opts, &extra).map(|r| r.0)
+    generate_with(w, main, opts, &extra, true).map(|r| r.0)
 }
+
+/// Rounds of adding the templates a model's code uses (`generate`).
+const IMPORT_ROUNDS: usize = 8;
 
 fn generate_with<'a>(
     w: &World<'a>,
     main: &'a LoadedPackage,
     opts: &Options,
     extra: &[Key],
+    import_cut: bool,
 ) -> Result<(Output, Vec<Key>), String> {
     let module_name = ident(&main.name());
     let mut skipped = Vec::new();
@@ -3415,6 +3436,7 @@ fn generate_with<'a>(
         approx: RefCell::new(Vec::new()),
         n_parties: opts.parties.len() as u64,
         n_amounts: opts.amounts.len() as u64,
+        import_cut,
     };
 
     // Nondeterministic values for a record: one `nondet` per leaf field.

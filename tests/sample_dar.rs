@@ -762,6 +762,26 @@ fn with_takes_implementers_from_another_dar() {
 
 
 
+/// Two versions of the implementer's package (lfaudit-impl 1.0.0 and 1.1.0)
+/// give one Coin, from the higher version, whatever the order on the command
+/// line: with smart contract upgrades they are one template.
+#[test]
+fn with_keeps_one_version_of_an_implementer() {
+    let iface = iface_dar();
+    let old = impl_dar();
+    let new = root().join("samples/iface/lfaudit-impl-1.1.0.dar");
+    let (iface, old, new) = (iface.to_str().unwrap(), old.to_str().unwrap(), new.to_str().unwrap());
+    for pair in [format!("{old},{new}"), format!("{new},{old}")] {
+        let rep = report(&["quint", iface, "--with", &pair, "--report"]);
+        assert_eq!(rep["imported_templates"], serde_json::json!(["Coin", "Pass"]), "{pair}");
+        let (code, qnt) = run(&["quint", iface, "--with", &pair]);
+        assert_eq!(code, 0);
+        // 1.1.0's Coin needs an amount of at least 1.0 (SCALE = 10^10).
+        let create = action_block(&qnt, "create_Coin");
+        assert!(create.contains(">= 10000000000"), "{pair}: {create}");
+    }
+}
+
 /// A package that is already loaded is not loaded twice, and a DAR that adds
 /// nothing changes no action.
 #[test]

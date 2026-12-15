@@ -28,3 +28,8 @@ Apache License, Version 2.0:
   every DAR they contain compiled copies of the Daml standard library and its
   source.
   Copyright (c) Digital Asset (Switzerland) GmbH and/or its affiliates.
+
+- samples/iface/lfaudit-impl-1.1.0.dar
+  Our own Daml (daml/impl-next), built with Daml SDK 3.7.1. Like every DAR it
+  contains compiled copies of the Daml standard library and its source.
+  Copyright (c) Digital Asset (Switzerland) GmbH and/or its affiliates.
