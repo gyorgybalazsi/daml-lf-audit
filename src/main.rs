@@ -58,14 +58,15 @@ enum Cmd {
         /// Party names the model ranges over.
         #[arg(long, value_delimiter = ',', default_value = "alice,bob,bank")]
         parties: Vec<String>,
-        /// Values for Numeric/Int fields and arguments.
+        /// Values for Numeric/Int fields and arguments. Decimals such as
+        /// 0.0000000001 are allowed; Int arguments take only the whole ones.
         #[arg(
             long,
             value_delimiter = ',',
             allow_hyphen_values = true,
             default_value = "0,10,100"
         )]
-        amounts: Vec<i64>,
+        amounts: Vec<String>,
         /// Let a transaction have a second submitter (`coActor`), so choices
         /// with two controllers can be exercised by two different parties.
         #[arg(long)]

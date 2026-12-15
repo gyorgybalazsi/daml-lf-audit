@@ -16,6 +16,9 @@
 //   is lazy: a value that would throw but is never used does not reject it.
 // - Parties and Text are str; Int is int. Numeric is a fixed-point int (n means n / SCALE)
 //   with Daml's half-even rounding; nondeterministic Numerics range over NUMS.
+// - Ints are unbounded: Daml's Int64 and Numeric overflow errors are not modelled, so
+//   code that relies on them to reject a transaction can look more permissive here.
+//   ROUND_NUMERIC to more decimals than the type's scale is not rejected either.
 // - Time and Date are ints. `now` (getTime) is any value in TIMES, chosen per transaction.
 // - Records are Quint records, Optional is a set of at most one element, variants and
 //   enums are sum types. Nondeterministic lists have at most 2 elements, maps at most 1.
@@ -24,7 +27,7 @@ module dar_audit_sample {
   pure val AMOUNTS: Set[int] = Set(0, 10, 100)
   // Numeric (Decimal) values are fixed-point ints: n stands for n / SCALE.
   pure val SCALE: int = 10000000000
-  pure val NUMS: Set[int] = AMOUNTS.map(a => a * SCALE)
+  pure val NUMS: Set[int] = Set(0, 100000000000, 1000000000000)
   pure val DISCLOSED: bool = false
 
   // n / d rounded half to even (banker's rounding), as Daml rounds Numeric results.
@@ -36,6 +39,12 @@ module dar_audit_sample {
     val q2 = if (2 * r > ad or (2 * r == ad and q % 2 == 1)) q + 1 else q
     if ((n < 0) != (d < 0)) -q2 else q2
   }
+  // Integer division and remainder rounding towards zero, as in Daml.
+  pure def truncDiv(n: int, d: int): int = {
+    val q = (if (n < 0) -n else n) / (if (d < 0) -d else d)
+    if ((n < 0) != (d < 0)) -q else q
+  }
+  pure def truncMod(n: int, d: int): int = n - d * truncDiv(n, d)
 
   // template Bank.Iou:Iou
   type Iou = { issuer: str, owner: str, amount: int, currency: str }
@@ -318,7 +327,6 @@ module dar_audit_sample {
                   {
                     val x25 = SloppyIou_23.get(a_other)
                     all {
-                      (DISCLOSED or a_other >= nextCid or Set(x25.issuer).union(Set(x25.owner)).exists(p => Set(actor).contains(p))),
                       Set(x25.issuer).subseteq(Set(x22.issuer).union(Set(x22.owner))),
                       {
                         val SloppyIou_26 = SloppyIou_23.keys().exclude(Set(a_other)).mapBy(k => SloppyIou_23.get(k))

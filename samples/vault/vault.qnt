@@ -16,6 +16,9 @@
 //   is lazy: a value that would throw but is never used does not reject it.
 // - Parties and Text are str; Int is int. Numeric is a fixed-point int (n means n / SCALE)
 //   with Daml's half-even rounding; nondeterministic Numerics range over NUMS.
+// - Ints are unbounded: Daml's Int64 and Numeric overflow errors are not modelled, so
+//   code that relies on them to reject a transaction can look more permissive here.
+//   ROUND_NUMERIC to more decimals than the type's scale is not rejected either.
 // - Time and Date are ints. `now` (getTime) is any value in TIMES, chosen per transaction.
 // - Records are Quint records, Optional is a set of at most one element, variants and
 //   enums are sum types. Nondeterministic lists have at most 2 elements, maps at most 1.
@@ -27,7 +30,7 @@ module lfaudit_vault {
   pure val AMOUNTS: Set[int] = Set(0, 10, 100)
   // Numeric (Decimal) values are fixed-point ints: n stands for n / SCALE.
   pure val SCALE: int = 10000000000
-  pure val NUMS: Set[int] = AMOUNTS.map(a => a * SCALE)
+  pure val NUMS: Set[int] = Set(0, 100000000000, 1000000000000)
   pure val DISCLOSED: bool = false
 
   // n / d rounded half to even (banker's rounding), as Daml rounds Numeric results.
@@ -39,6 +42,12 @@ module lfaudit_vault {
     val q2 = if (2 * r > ad or (2 * r == ad and q % 2 == 1)) q + 1 else q
     if ((n < 0) != (d < 0)) -q2 else q2
   }
+  // Integer division and remainder rounding towards zero, as in Daml.
+  pure def truncDiv(n: int, d: int): int = {
+    val q = (if (n < 0) -n else n) / (if (d < 0) -d else d)
+    if ((n < 0) != (d < 0)) -q else q
+  }
+  pure def truncMod(n: int, d: int): int = n - d * truncDiv(n, d)
 
   // template Vault.Correct:Vault
   type Vault = { operator: str, issuer: str, symbol: str, deposited: int, shares: int }
@@ -296,7 +305,6 @@ module lfaudit_vault {
               {
                 val x13 = Token_acs.get(a_tokenCid)
                 all {
-                  (DISCLOSED or a_tokenCid >= nextCid or Set(x13.owner, x13.issuer).exists(p => Set(actor, coActor).contains(p))),
                   Set(x13.owner, x11.operator).subseteq(Set(x11.operator).union(Set(a_depositor, x11.operator))),
                   {
                     val Token_14 = Token_acs.keys().exclude(Set(a_tokenCid)).mapBy(k => Token_acs.get(k))
@@ -412,7 +420,6 @@ module lfaudit_vault {
                     {
                       val x26 = Share_acs.get(a_shareCid)
                       all {
-                        (DISCLOSED or a_shareCid >= nextCid or Set(x26.holder, x26.operator).exists(p => Set(actor, coActor).contains(p))),
                         Set(x26.holder, x26.operator).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
                         {
                           val Share_27 = Share_acs.keys().exclude(Set(a_shareCid)).mapBy(k => Share_acs.get(k))
@@ -423,7 +430,6 @@ module lfaudit_vault {
                             {
                               val x28 = Token_acs.get(a_poolCid)
                               all {
-                                (DISCLOSED or a_poolCid >= nextCid or Set(x28.owner, x28.issuer).exists(p => Set(actor, coActor).contains(p))),
                                 Set(x28.owner, a_withdrawer).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
                                 {
                                   val Token_29 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k))
@@ -521,7 +527,6 @@ module lfaudit_vault {
                     {
                       val x26 = Share_acs.get(a_shareCid)
                       all {
-                        (DISCLOSED or a_shareCid >= nextCid or Set(x26.holder, x26.operator).exists(p => Set(actor, coActor).contains(p))),
                         Set(x26.holder, x26.operator).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
                         {
                           val Share_27 = Share_acs.keys().exclude(Set(a_shareCid)).mapBy(k => Share_acs.get(k))
@@ -532,7 +537,6 @@ module lfaudit_vault {
                             {
                               val x32 = Token_acs.get(a_poolCid)
                               all {
-                                (DISCLOSED or a_poolCid >= nextCid or Set(x32.owner, x32.issuer).exists(p => Set(actor, coActor).contains(p))),
                                 Set(x32.owner).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
                                 {
                                   val Token_33 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k))
@@ -887,7 +891,6 @@ module lfaudit_vault {
                   {
                     val x69 = Token_67.get(a_other)
                     all {
-                      (DISCLOSED or a_other >= nextCid or Set(x69.owner, x69.issuer).exists(p => Set(actor, coActor).contains(p))),
                       Set(x69.owner, x69.issuer).subseteq(Set(x66.owner, x66.issuer).union(Set(x66.owner))),
                       {
                         val Token_70 = Token_67.keys().exclude(Set(a_other)).mapBy(k => Token_67.get(k))
@@ -954,7 +957,6 @@ module lfaudit_vault {
               {
                 val x75 = Token_acs.get(a_tokenCid)
                 all {
-                  (DISCLOSED or a_tokenCid >= nextCid or Set(x75.owner, x75.issuer).exists(p => Set(actor, coActor).contains(p))),
                   Set(x75.owner, x73.operator).subseteq(Set(x73.operator).union(Set(a_depositor, x73.operator))),
                   {
                     val Token_76 = Token_acs.keys().exclude(Set(a_tokenCid)).mapBy(k => Token_acs.get(k))
@@ -1069,7 +1071,6 @@ module lfaudit_vault {
                   {
                     val x88 = Share_acs.get(a_shareCid)
                     all {
-                      (DISCLOSED or a_shareCid >= nextCid or Set(x88.holder, x88.operator).exists(p => Set(actor, coActor).contains(p))),
                       Set(x88.holder, x88.operator).subseteq(Set(x85.operator).union(Set(a_withdrawer, x85.operator))),
                       {
                         val Share_89 = Share_acs.keys().exclude(Set(a_shareCid)).mapBy(k => Share_acs.get(k))
@@ -1078,7 +1079,6 @@ module lfaudit_vault {
                           {
                             val x90 = Token_acs.get(a_poolCid)
                             all {
-                              (DISCLOSED or a_poolCid >= nextCid or Set(x90.owner, x90.issuer).exists(p => Set(actor, coActor).contains(p))),
                               Set(x90.owner).subseteq(Set(x85.operator).union(Set(a_withdrawer, x85.operator))),
                               {
                                 val Token_91 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k))
@@ -1254,7 +1254,6 @@ module lfaudit_vault {
               {
                 val x108 = Token_acs.get(a_tokenCid)
                 all {
-                  (DISCLOSED or a_tokenCid >= nextCid or Set(x108.owner, x108.issuer).exists(p => Set(actor, coActor).contains(p))),
                   Set(x108.owner, x106.operator).subseteq(Set(x106.operator).union(Set(a_depositor, x106.operator))),
                   {
                     val Token_109 = Token_acs.keys().exclude(Set(a_tokenCid)).mapBy(k => Token_acs.get(k))
@@ -1358,7 +1357,6 @@ module lfaudit_vault {
                     {
                       val x119 = Share_acs.get(a_shareCid)
                       all {
-                        (DISCLOSED or a_shareCid >= nextCid or Set(x119.holder, x119.operator).exists(p => Set(actor, coActor).contains(p))),
                         Set(x119.holder, x119.operator).subseteq(Set(x116.operator).union(Set(a_withdrawer, x116.operator))),
                         {
                           val Share_120 = Share_acs.keys().exclude(Set(a_shareCid)).mapBy(k => Share_acs.get(k))
@@ -1369,7 +1367,6 @@ module lfaudit_vault {
                             {
                               val x121 = Token_acs.get(a_poolCid)
                               all {
-                                (DISCLOSED or a_poolCid >= nextCid or Set(x121.owner, x121.issuer).exists(p => Set(actor, coActor).contains(p))),
                                 Set(x121.owner, a_withdrawer).subseteq(Set(x116.operator).union(Set(a_withdrawer, x116.operator))),
                                 {
                                   val Token_122 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k))
@@ -1467,7 +1464,6 @@ module lfaudit_vault {
                     {
                       val x119 = Share_acs.get(a_shareCid)
                       all {
-                        (DISCLOSED or a_shareCid >= nextCid or Set(x119.holder, x119.operator).exists(p => Set(actor, coActor).contains(p))),
                         Set(x119.holder, x119.operator).subseteq(Set(x116.operator).union(Set(a_withdrawer, x116.operator))),
                         {
                           val Share_120 = Share_acs.keys().exclude(Set(a_shareCid)).mapBy(k => Share_acs.get(k))
@@ -1478,7 +1474,6 @@ module lfaudit_vault {
                             {
                               val x125 = Token_acs.get(a_poolCid)
                               all {
-                                (DISCLOSED or a_poolCid >= nextCid or Set(x125.owner, x125.issuer).exists(p => Set(actor, coActor).contains(p))),
                                 Set(x125.owner).subseteq(Set(x116.operator).union(Set(a_withdrawer, x116.operator))),
                                 {
                                   val Token_126 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k))

@@ -55,7 +55,7 @@ An example execution:
     )
 }
 
-[violation] Found an issue (723ms at 787 traces/second).
+[violation] Found an issue (665ms at 856 traces/second).
   ❌ noMintSloppyIouBesidesDuplicate
 Use --verbosity=3 to show executions.
 error: Invariant violated
