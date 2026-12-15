@@ -3388,7 +3388,7 @@ fn generate_with<'a>(
                     })
                     .collect(),
             )),
-            _ => V::Q(leaf_expr(g, name, q, out)),
+            _ => V::Q(leaf_expr(g, name, q, false, out)),
         }
     }
 
@@ -3396,13 +3396,15 @@ fn generate_with<'a>(
     // types take one `nondet` over their whole domain. Lists, optionals and
     // maps whose domain would be large are built from nondeterministic
     // elements instead, so that the simulator never enumerates a product of
-    // large domains.
-    fn leaf_expr(g: &Gen, name: &str, q: &QTy, out: &mut Vec<(String, String)>) -> String {
+    // large domains. Inside such a value (`split`), records are built field
+    // by field too: the simulator rebuilds a record domain on every pick,
+    // which made each step of a model with a list of records take seconds.
+    fn leaf_expr(g: &Gen, name: &str, q: &QTy, split: bool, out: &mut Vec<(String, String)>) -> String {
         let pick = |out: &mut Vec<(String, String)>, n: String, d: String| {
             out.push((n.clone(), d));
             n
         };
-        if card(g, q) <= LARGE_DOMAIN {
+        if !(split && matches!(q, QTy::Rec(_))) && card(g, q) <= LARGE_DOMAIN {
             return pick(out, name.to_string(), domain(g, q));
         }
         match q {
@@ -3412,26 +3414,26 @@ fn generate_with<'a>(
                     .map(|(f, t)| format!(
                         "{}: {}",
                         fname(f),
-                        leaf_expr(g, &format!("{name}_{f}"), t, out)
+                        leaf_expr(g, &format!("{name}_{f}"), t, true, out)
                     ))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
             QTy::List(a) => {
                 let n = pick(out, format!("{name}_len"), "Set(0, 1, 2)".into());
-                let x = leaf_expr(g, &format!("{name}_0"), a, out);
-                let y = leaf_expr(g, &format!("{name}_1"), a, out);
+                let x = leaf_expr(g, &format!("{name}_0"), a, true, out);
+                let y = leaf_expr(g, &format!("{name}_1"), a, true, out);
                 format!("[{x}, {y}].slice(0, {n})")
             }
             QTy::Opt(a) => {
                 let b = pick(out, format!("{name}_none"), "Set(true, false)".into());
-                let x = leaf_expr(g, &format!("{name}_some"), a, out);
+                let x = leaf_expr(g, &format!("{name}_some"), a, true, out);
                 format!("(if ({b}) Set() else Set({x}))")
             }
             QTy::Map(k, v) => {
                 let b = pick(out, format!("{name}_empty"), "Set(true, false)".into());
-                let x = leaf_expr(g, &format!("{name}_k"), k, out);
-                let y = leaf_expr(g, &format!("{name}_v"), v, out);
+                let x = leaf_expr(g, &format!("{name}_k"), k, true, out);
+                let y = leaf_expr(g, &format!("{name}_v"), v, true, out);
                 format!("(if ({b}) Map() else Map({x} -> {y}))")
             }
             _ => pick(out, name.to_string(), domain(g, q)),
@@ -3503,11 +3505,16 @@ fn generate_with<'a>(
     for ti in 0..g.tmpls.len() {
         let t = &g.tmpls[ti];
         let label = format!("create {}", t.name);
-        let mut nondets = vec![("actor".to_string(), "PARTIES".to_string())];
+        // The submitters are picked after the payload: when the signatories
+        // are not among them the action is disabled, and the simulator then
+        // retries the nondets declared last first, so a payload with many
+        // leaves no longer makes each step search all of its values.
+        let mut nondets = vec![];
+        let payload = leaves(&g, "v", &QTy::Rec(t.fields.clone()), &mut nondets);
+        nondets.push(("actor".to_string(), "PARTIES".to_string()));
         if multi {
             nondets.push(("coActor".into(), "PARTIES".into()));
         }
-        let payload = leaves(&g, "v", &QTy::Rec(t.fields.clone()), &mut nondets);
         g.ev.uses_now.set(false);
         g.ev.bounded.set(false);
         g.approx.borrow_mut().clear();

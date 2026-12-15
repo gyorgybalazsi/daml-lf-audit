@@ -71,11 +71,11 @@ module dar_audit_sample {
 
   // create Iou
   action create_Iou = {
-    nondet actor = PARTIES.oneOf()
     nondet v_issuer = PARTIES.oneOf()
     nondet v_owner = PARTIES.oneOf()
     nondet v_amount = NUMS.oneOf()
     nondet v_currency = PARTIES.oneOf()
+    nondet actor = PARTIES.oneOf()
     {
       val c1 = { issuer: v_issuer, owner: v_owner, amount: v_amount, currency: v_currency }
       all {
@@ -99,10 +99,10 @@ module dar_audit_sample {
 
   // create SloppyIou
   action create_SloppyIou = {
-    nondet actor = PARTIES.oneOf()
     nondet v_issuer = PARTIES.oneOf()
     nondet v_owner = PARTIES.oneOf()
     nondet v_amount = NUMS.oneOf()
+    nondet actor = PARTIES.oneOf()
     {
       val c3 = { issuer: v_issuer, owner: v_owner, amount: v_amount }
       all {

@@ -95,13 +95,13 @@ module lfaudit_vault {
 
   // create Vault
   action create_Vault = {
-    nondet actor = PARTIES.oneOf()
-    nondet coActor = PARTIES.oneOf()
     nondet v_operator = PARTIES.oneOf()
     nondet v_issuer = PARTIES.oneOf()
     nondet v_symbol = PARTIES.oneOf()
     nondet v_deposited = NUMS.oneOf()
     nondet v_shares = NUMS.oneOf()
+    nondet actor = PARTIES.oneOf()
+    nondet coActor = PARTIES.oneOf()
     {
       val c1 = { operator: v_operator, issuer: v_issuer, symbol: v_symbol, deposited: v_deposited, shares: v_shares }
       all {
@@ -133,11 +133,11 @@ module lfaudit_vault {
 
   // create Share
   action create_Share = {
-    nondet actor = PARTIES.oneOf()
-    nondet coActor = PARTIES.oneOf()
     nondet v_operator = PARTIES.oneOf()
     nondet v_holder = PARTIES.oneOf()
     nondet v_units = NUMS.oneOf()
+    nondet actor = PARTIES.oneOf()
+    nondet coActor = PARTIES.oneOf()
     {
       val c3 = { operator: v_operator, holder: v_holder, units: v_units }
       all {
@@ -168,12 +168,12 @@ module lfaudit_vault {
 
   // create Token
   action create_Token = {
-    nondet actor = PARTIES.oneOf()
-    nondet coActor = PARTIES.oneOf()
     nondet v_issuer = PARTIES.oneOf()
     nondet v_owner = PARTIES.oneOf()
     nondet v_symbol = PARTIES.oneOf()
     nondet v_amount = NUMS.oneOf()
+    nondet actor = PARTIES.oneOf()
+    nondet coActor = PARTIES.oneOf()
     {
       val c5 = { issuer: v_issuer, owner: v_owner, symbol: v_symbol, amount: v_amount }
       all {
@@ -204,13 +204,13 @@ module lfaudit_vault {
 
   // create VaultAlwaysSplit
   action create_VaultAlwaysSplit = {
-    nondet actor = PARTIES.oneOf()
-    nondet coActor = PARTIES.oneOf()
     nondet v_operator = PARTIES.oneOf()
     nondet v_issuer = PARTIES.oneOf()
     nondet v_symbol = PARTIES.oneOf()
     nondet v_deposited = NUMS.oneOf()
     nondet v_shares = NUMS.oneOf()
+    nondet actor = PARTIES.oneOf()
+    nondet coActor = PARTIES.oneOf()
     {
       val c7 = { operator: v_operator, issuer: v_issuer, symbol: v_symbol, deposited: v_deposited, shares: v_shares }
       all {
@@ -242,13 +242,13 @@ module lfaudit_vault {
 
   // create VaultNoArchive
   action create_VaultNoArchive = {
-    nondet actor = PARTIES.oneOf()
-    nondet coActor = PARTIES.oneOf()
     nondet v_operator = PARTIES.oneOf()
     nondet v_issuer = PARTIES.oneOf()
     nondet v_symbol = PARTIES.oneOf()
     nondet v_deposited = NUMS.oneOf()
     nondet v_shares = NUMS.oneOf()
+    nondet actor = PARTIES.oneOf()
+    nondet coActor = PARTIES.oneOf()
     {
       val c9 = { operator: v_operator, issuer: v_issuer, symbol: v_symbol, deposited: v_deposited, shares: v_shares }
       all {
