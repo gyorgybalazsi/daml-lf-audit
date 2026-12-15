@@ -295,6 +295,8 @@ fn quint_model_is_derived_from_the_compiled_choices() {
     assert!(merge.contains(
         "(DISCLOSED or a_other >= nextCid or Set(f24.issuer).union(Set(f24.owner)).exists(p => Set(actor).contains(p)))"
     ));
+    // `other` is fetched and then archived: its visibility is guarded once.
+    assert_eq!(merge.matches("(DISCLOSED or a_other >= nextCid").count(), 1);
     // Interface choices become actions of each implementing template, with
     // the controller taken from the interface instance.
     let give = action_block(&qnt, "Iou_Asset_GiveAway");

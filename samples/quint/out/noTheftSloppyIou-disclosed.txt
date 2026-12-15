@@ -48,7 +48,7 @@ An example execution:
     Map(1 -> { amount: 1000000000000, issuer: "alice", owner: "alice" })
 }
 
-[violation] Found an issue (91ms at 121 traces/second).
+[violation] Found an issue (77ms at 143 traces/second).
   ❌ noTheftSloppyIou
 Use --verbosity=3 to show executions.
 error: Invariant violated

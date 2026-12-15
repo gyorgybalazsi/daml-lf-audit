@@ -217,7 +217,7 @@ An example execution:
     )
 }
 
-[ok] No violation found (35056ms at 285 traces/second).
+[ok] No violation found (26835ms at 373 traces/second).
 Checked invariants: safeIou
 Trace length statistics: max=9, min=9, average=9.00
 You may increase --max-samples and --max-steps.

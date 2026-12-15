@@ -362,7 +362,7 @@ except interfaces:
 |---|---|
 | `Party`, `Text` | `str` |
 | `Int` | `int` |
-| `Numeric n` (`Decimal` is `Numeric 10`) | `int` in fixed point: `n` stands for `n / SCALE`, `SCALE` = 10^10. `*`, `/` and rounding round half to even, like Daml. Nondeterministic values range over `NUMS` (`AMOUNTS` times `SCALE`). A type or literal with more than 10 decimals is not translated |
+| `Numeric n` (`Decimal` is `Numeric 10`) | `int` in fixed point: `n` stands for `n / SCALE`, `SCALE` = 10^10. `*`, `/` and rounding round half to even, like Daml. Nondeterministic values range over `NUMS`: every `--amounts` value, which may have decimals. A type or literal with more than 10 decimals is not translated |
 | `Time`, `Date` | `int`; `getTime` is a nondeterministic `now` from `TIMES` |
 | records (also nested, generic, tuples) | Quint records |
 | `Optional a` | `Set[a]` with at most one element |
@@ -443,8 +443,9 @@ shows its real cost: the fetched `other` only needs *a* stakeholder among this
 contract's issuer and owner, and archiving it only needs its issuer's
 authority. So an owner can merge in an IOU from another issuer.
 
-`noTheftSloppyIou` shows what visibility changes. On a default ledger a party
-can only use contracts it is a stakeholder of, and then no theft turns up: the
+`noTheftSloppyIou` shows what visibility changes. On a Daml 3 (Canton 3)
+ledger a party can only use contracts it is a stakeholder of, unless they are
+explicitly disclosed to it, and then no theft turns up: the
 parties who could take alice's IOU are its issuer and alice herself. Once
 contracts are shared by explicit disclosure (`DISCLOSED = true`, which `just
 quint` runs on a copy of the model), anyone who is shown alice's IOU can burn
@@ -462,22 +463,32 @@ Limits:
   left out. Such actions are listed as "Bounded" at the top of the module.
 * The simulator samples random runs, so "none found" is evidence, not proof.
   Symbolic checking with Apalache needs bounded integers ([#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3)).
-* Visibility follows the ledger: a submitter must be a stakeholder of every
-  contract the transaction uses (the exercised one and any it fetches or
-  exercises), except contracts created earlier in the same transaction.
+* Visibility follows a Daml 3 ledger: a submitter must be a stakeholder of
+  every contract the transaction uses (the exercised one and any it fetches
+  or exercises), except contracts created earlier in the same transaction.
   Contract ids in choice arguments range over all active contracts, but using
   one still needs that visibility. Set `DISCLOSED = true` to model explicit
   disclosure, where any party may use any contract
-  ([#13](https://github.com/gyorgybalazsi/daml-lf-audit/issues/13)).
+  ([#13](https://github.com/gyorgybalazsi/daml-lf-audit/issues/13)). Daml 2
+  also lets a party use contracts *divulged* to it (seen as a witness of an
+  earlier transaction), and submissions can carry `readAs` parties. Neither is
+  modelled, so for a Daml 2 target, or one where parties read as others, use
+  `DISCLOSED = true`.
 * A translated choice can still be narrower than the Daml code: each
   transaction has one submitter, so a choice with several controllers only
   fires when they are the same party. `--multi-party` adds a second submitter
   (used by the vault benchmark).
 * `Numeric` arithmetic is exact fixed point with Daml's half-even rounding
-  ([#12](https://github.com/gyorgybalazsi/daml-lf-audit/issues/12)), but
-  nondeterministic amounts come only from `AMOUNTS` (whole numbers), so small
-  fractional inputs are only reached through arithmetic. Daml's overflow
-  errors are not modelled: Quint ints are unbounded.
+  ([#12](https://github.com/gyorgybalazsi/daml-lf-audit/issues/12)).
+  Nondeterministic Numerics range over `--amounts`, which takes decimals:
+  `--amounts 0,0.0000000001,1,100` lets Quint try a smallest-unit deposit, the
+  starting point of rounding attacks. Int arguments take only the whole
+  values.
+* Daml's Int64 and Numeric overflow errors are not modelled (Quint ints are
+  unbounded), so code that relies on an overflow to reject a transaction can
+  look more permissive in the model. Integer division and `NUMERIC_TO_INT64`
+  truncate towards zero through `truncDiv`, whatever the backend's `/` does
+  with negatives.
 * Evaluation is lazy: a value that would throw but is never used does not
   reject the transaction. The model then allows a little more than the
   ledger, which can only add false alarms.
