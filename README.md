@@ -292,7 +292,7 @@ dependencies, and `--fail-on high` sets the exit code for CI.
 ### Run on real code: Splice
 
 The same tool on `splice-amulet-0.1.19.dar` (Canton Network's Amulet, from
-[hyperledger-labs/splice](https://github.com/hyperledger-labs/splice/tree/main/daml/dars),
+[canton-network/splice](https://github.com/canton-network/splice/tree/main/daml/dars),
 SDK 3.4.11, LF 2.1) runs in about 0.1 s and reports 18 flexible controllers,
 23 non-consuming choices that create, 14 templates without `ensure`, 19
 choices taking caller-supplied contract ids, `TRACE` reachable from
