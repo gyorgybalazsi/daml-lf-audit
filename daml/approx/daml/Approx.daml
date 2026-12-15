@@ -1,0 +1,171 @@
+module Approx where
+
+import DA.Optional (listToOptional)
+import DA.List (sort, head)
+import DA.Text (sha256)
+import qualified DA.Map as Map
+
+-- A recursive type: Quint cannot represent it, so the model sees an opaque value.
+data Shape = Leaf | Node with left : Shape; size : Int; right : Shape
+  deriving (Eq, Show)
+
+-- Each choice below needs a value the evaluator cannot compute. Without
+-- --any-value each one is left out of the model; with it, each is kept and
+-- the unknown value becomes a nondeterministic one.
+template Locker
+  with
+    guardian : Party
+    owner : Party
+    secretHash : Text
+    amounts : [Int]
+    shape : Shape
+  where
+    signatory guardian
+    observer owner
+
+    -- A hash: the owner may unlock (archive) the locker with the right secret.
+    choice Unlock : ()
+      with
+        secret : Text
+      controller owner
+      do
+        assertMsg "wrong secret" (sha256 secret == secretHash)
+
+    -- Sorting a list of unknown length decides what is paid out.
+    choice TakeSmallest : ContractId Payout
+      controller owner
+      do
+        case sort amounts of
+          [] -> abort "nothing to take"
+          x :: _ -> create Payout with guardian; owner; amount = x
+
+    -- Sorting a list of known length runs the real sort: nothing to
+    -- approximate. The guardian pays itself, so the properties in
+    -- samples/approx/props.qnt hold for this choice.
+    choice TakeSmallestFixed : ContractId Payout
+      controller guardian
+      do
+        case sort [3, 1, 2] of
+          [] -> abort "nothing to take"
+          x :: _ -> create Payout with guardian; owner = guardian; amount = x
+
+    -- Exhausting the evaluation budget is a limit of the translation, not an
+    -- unknown value: the choice is left out even with --any-value.
+    choice PayCountdown : ContractId Payout
+      controller owner
+      do
+        create Payout with guardian; owner; amount = countDown 1000000
+
+    -- Values of every shape built from a list of unknown length: a list, an
+    -- optional, a map and a record.
+    choice Pack : ContractId Bag
+      controller guardian
+      do
+        let sorted = sort amounts
+        create Bag with
+          guardian
+          items = sorted
+          best = listToOptional sorted
+          index = Map.fromList (map (\a -> (guardian, a)) sorted)
+          first = Entry with from = guardian; to = owner; qty = sum sorted; price = 0
+
+    -- A contract id the evaluator loses track of, possibly one created
+    -- earlier in the same transaction.
+    choice ArchiveAny : ()
+      with
+        cids : [ContractId Payout]
+      controller guardian
+      do
+        p <- create Payout with guardian; owner = guardian; amount = 5
+        case sort (p :: cids) of
+          [] -> pure ()
+          c :: _ -> archive c
+
+    -- 2^7 paths: more than the translation follows, so the choice is left
+    -- out even with --any-value.
+    choice Many : ()
+      with
+        a : Bool; b : Bool; c : Bool; d : Bool; e : Bool; f : Bool; g : Bool
+      controller guardian
+      do
+        payIf a guardian; payIf b guardian; payIf c guardian; payIf d guardian
+        payIf e guardian; payIf f guardian; payIf g guardian
+
+    -- A case on a recursive value decides which update runs.
+    choice Prune : ()
+      controller owner
+      do
+        case shape of
+          Leaf -> pure ()
+          Node {} -> do
+            _ <- create Payout with guardian; owner; amount = 1
+            pure ()
+
+payIf : Bool -> Party -> Update ()
+payIf x p =
+  if x
+    then do
+      _ <- create Payout with guardian = p; owner = p; amount = 1
+      pure ()
+    else pure ()
+
+-- A loop much longer than the evaluator's budget.
+countDown : Int -> Int
+countDown n = if n <= 0 then 0 else countDown (n - 1)
+
+-- A list of these has more than 1000 possible values (with at most 2
+-- elements), so a nondeterministic one is built element by element.
+data Entry = Entry with from : Party; to : Party; qty : Int; price : Int
+  deriving (Eq, Show)
+
+template Book
+  with
+    guardian : Party
+    entries : [Entry]
+  where
+    signatory guardian
+
+-- The hash in `ensure` is an unknown condition.
+template Sealed
+  with
+    guardian : Party
+    tag : Text
+  where
+    signatory guardian
+    ensure sha256 tag /= ""
+
+-- Observers that are an unknown list of parties.
+template Club
+  with
+    guardian : Party
+    members : [Party]
+  where
+    signatory guardian
+    observer sort members
+
+-- An observer that is an unknown party.
+template Host
+  with
+    guardian : Party
+    guests : [Party]
+  where
+    signatory guardian
+    observer head (sort guests)
+
+template Bag
+  with
+    guardian : Party
+    items : [Int]
+    best : Optional Int
+    index : Map.Map Party Int
+    first : Entry
+  where
+    signatory guardian
+
+template Payout
+  with
+    guardian : Party
+    owner : Party
+    amount : Int
+  where
+    signatory guardian, owner

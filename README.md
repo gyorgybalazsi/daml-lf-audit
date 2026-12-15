@@ -382,9 +382,31 @@ numerics with more than 10 decimals and listing a map's keys
 **The whole choice is then left out of the model.** Quint can't take a
 dropped choice, so it can miss a violation that goes through one. A clean
 result only covers the translated choices; always read the "not translated"
-list ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6) tracks
-replacing dropped parts with "any value", which would make the model safe to
-rely on).
+list.
+
+**`--any-value`.** With this flag, a value the evaluator cannot compute (a
+hash, text processing, a field of a recursive type such as `AnyValue`) no
+longer drops the choice. It becomes a nondeterministic value of the right type
+(`nondet any12 = PARTIES.oneOf()`), an unknown condition becomes a
+nondeterministic boolean, and a `case` on an unknown value that decides which
+update runs may take any of its alternatives. Within the model's finite
+domains (`PARTIES`, `AMOUNTS`, `NUMS`, `TIMES`, any contract id so far,
+lists of at most 2 elements and maps of at most 1 entry) the model can then do
+everything the ledger can, and possibly more, so Quint may report false
+alarms there but no longer misses a violation that goes through such a value.
+A violation that needs a value outside those domains (an amount of 7 when
+`AMOUNTS` is `0, 10, 100`, a Text that is not a party name) is still missed;
+widen the domains with `--parties` and `--amounts`. The header states the mode,
+the affected actions are listed as "Approximated" at the top of the module,
+and `--report` has `"any_value"` and `"approximated"`. Sorting or deduplicating a list of unknown length
+(`DA.List.sort`, `dedup`, `unique` and their `By`/`On` forms) is treated the
+same way: unrolling the sort would exhaust the evaluation budget, so its
+result is an unknown value (a list of known length, up to 100 elements, is
+sorted for real in both modes). Limits of the translation itself still drop
+the choice: the evaluation budget, more than 64 paths, an expression or list
+too large, code or a template that is not in the DAR or not modelled, an
+interface with no modelled implementation, and an unknown value of a generic
+type parameter.
 
 **Interfaces and other packages.** A choice that exercises, fetches or
 creates through an interface is split into one path per modelled template that
@@ -454,8 +476,9 @@ it with `Redeem`, whose controller is a choice argument
 
 Limits:
 
-* Choices the evaluator can't translate are dropped, not approximated, so
-  Quint may miss violations that go through them. In the sample nothing is
+* Choices the evaluator can't translate are dropped, so Quint may miss
+  violations that go through them. `--any-value` approximates unknown values
+  instead, but not choices that hit the evaluation budget or path limit. In the sample nothing is
   dropped; on Splice, see the coverage numbers in
   [#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6).
 * Where a choice walks a symbolic list (a recursive function or a fold whose
@@ -549,16 +572,30 @@ text building, hashing. Three things keep this from undermining the idea:
 * **Most of it is evaluated away.** The generator does not translate Daml
   functions one by one. It runs each choice symbolically, so helpers,
   type-class dictionaries, and `map` or `foldl` with a known function over a
-  list of known length simply disappear into plain Quint. This is how Splice
-  went from 0 to 180 of 355 business choices translated
+  list of known length simply disappear into plain Quint. This is how, across
+  Splice's 34 main packages, business choices translated went from 0 to 184
+  of 355, and to 210 with `--any-value`
   ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
-* **What is left can be approximated soundly.** Today such a choice is
-  dropped, and a walk over a symbolic list is cut after 4 elements, so Quint
-  can *miss* a violation there. Both are listed at the top of the module. The
-  planned "any value" mode replaces the untranslatable part with a
-  nondeterministic result instead. Quint may then report false alarms, but it
-  can no longer miss a real violation
-  ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
+* **What is left can be approximated soundly.** The two modes fail in
+  opposite directions. By default a choice the evaluator cannot fully compute
+  (a hash, a sort of a list of unknown length) is dropped, and a walk over a
+  symbolic list is cut after 4 elements. Everything Quint then reports is
+  something the real code can do, so there are no false alarms, but the model
+  does strictly less than the ledger: a property can hold only because the
+  choice that would break it was dropped. Both are listed at the top of the
+  module. With `--any-value` the value the evaluator cannot compute is
+  replaced by any value of its type instead. Within the model's finite
+  domains the model can then do at least everything the ledger can, so Quint
+  cannot miss a violation that goes through such a value. In exchange it may
+  report violations the real code cannot produce, because the real hash or
+  sort would never give that value. So the default suits confirming a
+  finding, and `--any-value` suits asking whether a contract is safe.
+  Choices that hit a limit of the translation (evaluation budget, too many
+  paths) are still dropped in both modes, and so, for now, are values of a
+  recursive data type
+  ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) and an
+  `if` whose branch fails inside an expression
+  ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)).
 * **Lean covers the rest exactly.** Lean handles recursion and higher-order
   functions natively, so a choice that Quint can only approximate, or a false
   alarm, can be settled with a proof
@@ -567,6 +604,25 @@ text building, hashing. Three things keep this from undermining the idea:
 The real risk is practical rather than fundamental: in code that works
 heavily on lists, the approximation could produce too many false alarms to be
 useful. The Splice measurements will show how often that happens.
+
+### The plan from 210 to all 355 Splice choices
+
+With `--any-value`, 145 of Splice's 355 business choices are still dropped.
+Each reason has an issue:
+
+| Business choices | Why they are dropped | Plan |
+|---|---|---|
+| 64 | They use an interface whose implementing templates are in other packages, which one DAR does not contain | Read implementers from further DARs ([#26](https://github.com/gyorgybalazsi/daml-lf-audit/issues/26)) |
+| 40 | More than 64 paths: each `if` or `case` that changes the updates forks a path, so sequential branches multiply | Merge paths with the same updates, or split the choice ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27)) |
+| 24 | The evaluator's step budget runs out, mostly in `splice-amulet` | Profile, then summarise the expensive functions ([#28](https://github.com/gyorgybalazsi/daml-lf-audit/issues/28)) |
+| 3 | A value of the recursive type `AnyValue` | Approximate it with a placeholder ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) |
+| 2 | `if c then x else error ...` inside an expression | Translate exactly, as a guard on `c` ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)) |
+| 12 | Smaller gaps: templates whose payload is not a record, expressions too large, comparing text, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
+
+The first three rows are 128 of the 145, so they decide how far coverage gets.
+They are limits of the translator itself, so fixing them helps both modes. Interface choices (44 of 101
+translated) and archives have the same reasons, with `AnyValue` the largest
+group among interface choices (23).
 
 ## 6. Reproducing the sample
 
@@ -597,7 +653,7 @@ lfaudit manifest <dar|dalf>                      zip entries, manifest, packages
 lfaudit inspect  <dar|dalf> [--package NAME|ID] [--detail -2..1] [--width N]
 lfaudit raw      <dar|dalf> [--package NAME|ID] [--envelope]
 lfaudit check    <dar|dalf> [--all] [--json] [--fail-on SEVERITY]
-lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--report] [-o FILE]
+lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--report] [-o FILE]
 ```
 
 The protos are compiled at build time by [`protox`](https://crates.io/crates/protox)

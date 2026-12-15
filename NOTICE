@@ -17,3 +17,8 @@ Apache License, Version 2.0:
   related packages) and its source. The captured output includes a printout
   of that library.
   Copyright (c) Digital Asset (Switzerland) GmbH and/or its affiliates.
+
+- samples/approx/lfaudit-approx-1.0.0.dar
+  Our own Daml (daml/approx), built with Daml SDK 3.7.1. Like every DAR it
+  contains compiled copies of the Daml standard library and its source.
+  Copyright (c) Digital Asset (Switzerland) GmbH and/or its affiliates.

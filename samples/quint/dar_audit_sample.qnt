@@ -22,6 +22,8 @@
 // - Time and Date are ints. `now` (getTime) is any value in TIMES, chosen per transaction.
 // - Records are Quint records, Optional is a set of at most one element, variants and
 //   enums are sum types. Nondeterministic lists have at most 2 elements, maps at most 1.
+// - Mode default: a choice that needs a value the evaluator cannot compute is left out
+//   of the model ("Not translated"); `--any-value` keeps it with an unknown value.
 module dar_audit_sample {
   pure val PARTIES: Set[str] = Set("alice", "bob", "bank")
   pure val AMOUNTS: Set[int] = Set(0, 10, 100)
@@ -71,11 +73,11 @@ module dar_audit_sample {
 
   // create Iou
   action create_Iou = {
-    nondet actor = PARTIES.oneOf()
     nondet v_issuer = PARTIES.oneOf()
     nondet v_owner = PARTIES.oneOf()
     nondet v_amount = NUMS.oneOf()
     nondet v_currency = PARTIES.oneOf()
+    nondet actor = PARTIES.oneOf()
     {
       val c1 = { issuer: v_issuer, owner: v_owner, amount: v_amount, currency: v_currency }
       all {
@@ -99,10 +101,10 @@ module dar_audit_sample {
 
   // create SloppyIou
   action create_SloppyIou = {
-    nondet actor = PARTIES.oneOf()
     nondet v_issuer = PARTIES.oneOf()
     nondet v_owner = PARTIES.oneOf()
     nondet v_amount = NUMS.oneOf()
+    nondet actor = PARTIES.oneOf()
     {
       val c3 = { issuer: v_issuer, owner: v_owner, amount: v_amount }
       all {
