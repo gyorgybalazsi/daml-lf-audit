@@ -156,6 +156,10 @@ enum V<'a> {
     /// `<`, `<=`, `>`, `>=` at a type Quint cannot order (text, parties,
     /// records, ...): computed on concrete values, untranslatable otherwise.
     OrdPrim(BF, Rc<Vec<Th<'a>>>),
+    /// A DA.List sort or dedup function (the value, its arity, the
+    /// arguments so far): run on a list of known length, unknown otherwise.
+    /// Unrolling a merge sort over a symbolic list exhausts any budget.
+    Sorting(Rc<V<'a>>, usize, Rc<Vec<Th<'a>>>),
     /// An update (not yet run) and the environment it closes over.
     Upd(P<'a>, Env<'a>, &'a lf::Update),
     /// `if cond then a else b` on a symbolic condition.
@@ -300,6 +304,43 @@ fn rescale(q: String, e: i128) -> String {
         q
     } else {
         format!("({q} * {e})")
+    }
+}
+
+/// DA.List functions that sort or deduplicate (see `V::Sorting`).
+fn is_sorting(key: &Key) -> bool {
+    key.1 == "DA.List"
+        && [
+            "sort", "sortBy", "sortOn", "dedup", "dedupBy", "dedupOn", "dedupSort",
+            "dedupSortBy", "unique", "uniqueBy", "uniqueOn",
+        ]
+        .contains(&key.2.as_str())
+}
+
+/// The number of value arguments of a function type (after any foralls).
+fn arity_of(p: P, t: &lf::Type) -> usize {
+    use lf::r#type::Sum as T;
+    match p.ty(t).sum.as_ref() {
+        Some(T::Forall(f)) => f.body.as_deref().map_or(0, |b| arity_of(p, b)),
+        Some(T::Builtin(b)) if b.builtin == lf::BuiltinType::Arrow as i32 && b.args.len() == 2 => {
+            1 + arity_of(p, &b.args[1])
+        }
+        Some(T::Tapp(a)) => {
+            // ((->) x) y
+            match (a.lhs.as_deref().map(|l| p.ty(l)), a.rhs.as_deref()) {
+                (Some(l), Some(r)) => match l.sum.as_ref() {
+                    Some(T::Tapp(inner)) => match inner.lhs.as_deref().map(|x| p.ty(x).sum.as_ref()) {
+                        Some(Some(T::Builtin(b))) if b.builtin == lf::BuiltinType::Arrow as i32 => {
+                            1 + arity_of(p, r)
+                        }
+                        _ => 0,
+                    },
+                    _ => 0,
+                },
+                _ => 0,
+            }
+        }
+        _ => 0,
     }
 }
 
@@ -991,7 +1032,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                     Some(t) => format!("{lit}.concat({t})"),
                 }
             }
-            V::Clo(_) | V::Prim(..) | V::OrdPrim(..) => {
+            V::Clo(_) | V::Prim(..) | V::OrdPrim(..) | V::Sorting(..) => {
                 return Err("a function value in the state".into());
             }
             V::Iface(..) => return Err("an interface value in the state".into()),
@@ -1031,6 +1072,21 @@ impl<'w, 'a> Ev<'w, 'a> {
                 Some(t) => t.clone(),
                 None => match self.w.value(p, v) {
                     Some((vp, def)) => match def.expr.as_ref() {
+                        Some(e) if is_sorting(&key) => {
+                            let n = def
+                                .name_with_type
+                                .as_ref()
+                                .and_then(|n| n.r#type.as_ref())
+                                .map_or(0, |t| arity_of(vp, t));
+                            let f = self.eval(vp, &None, e);
+                            let t = if n == 0 {
+                                Th::done(f)
+                            } else {
+                                Th::done(V::Sorting(Rc::new(f), n, Rc::new(vec![])))
+                            };
+                            g.insert(key.clone(), t.clone());
+                            t
+                        }
                         Some(e) => {
                             let t = Th::todo(vp, &None, e);
                             g.insert(key.clone(), t.clone());
@@ -1351,6 +1407,20 @@ impl<'w, 'a> Ev<'w, 'a> {
                         self.apply(r, rest)
                     }
                 }
+            }
+            V::Sorting(f, n, have) => {
+                let mut all = (*have).clone();
+                all.extend(args);
+                if all.len() < n {
+                    return V::Sorting(f, n, Rc::new(all));
+                }
+                let rest = all.split_off(n);
+                let r = if self.known_length(self.force(&all[n - 1]), 16) {
+                    self.apply((*f).clone(), all)
+                } else {
+                    V::Opaque("sorting or deduplicating a list of unknown length".into())
+                };
+                self.apply(r, rest)
             }
             V::OrdPrim(b, have) => {
                 let mut all = (*have).clone();
@@ -1774,6 +1844,19 @@ impl<'w, 'a> Ev<'w, 'a> {
             }
             self.force(&acc)
         }
+    }
+
+    /// Whether `v` is a list whose length is known (at most `max`).
+    fn known_length(&self, v: V<'a>, max: usize) -> bool {
+        let mut cur = v;
+        for _ in 0..=max {
+            match cur {
+                V::Nil => return true,
+                V::Cons(_, t) => cur = self.force(&t),
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn case(&self, p: P<'a>, env: &Env<'a>, s: V<'a>, alts: &'a [lf::CaseAlt]) -> V<'a> {
