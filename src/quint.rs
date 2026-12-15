@@ -164,7 +164,11 @@ const KEYWORDS: &[&str] = &[
 /// A Daml field name as a Quint record field name.
 fn fname(s: &str) -> String {
     let s = ident(s);
-    if KEYWORDS.contains(&s.as_str()) {
+    // `x._1` is tuple projection in Quint, so Daml's tuple fields `_1`, `_2`
+    // cannot be record field names there.
+    let tuple_like =
+        s.len() > 1 && s.starts_with('_') && s[1..].chars().all(|c| c.is_ascii_digit());
+    if KEYWORDS.contains(&s.as_str()) || tuple_like {
         format!("{s}_")
     } else {
         s
