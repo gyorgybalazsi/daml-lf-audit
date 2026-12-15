@@ -33,9 +33,10 @@ module props {
     lastActors' = Set(),
     lastAction' = "init",
   }
+  // Decimal amounts are fixed-point ints in the model: 100.0 is 100 * SCALE.
   pure val TOKENS: int -> Token = Map(
-    1 -> { issuer: "bank", owner: "alice", symbol: "USD", amount: 100 },
-    2 -> { issuer: "bank", owner: "bob", symbol: "USD", amount: 10 },
+    1 -> { issuer: "bank", owner: "alice", symbol: "USD", amount: 100 * SCALE },
+    2 -> { issuer: "bank", owner: "bob", symbol: "USD", amount: 10 * SCALE },
   )
   pure val EMPTY = { operator: "bank", issuer: "bank", symbol: "USD", deposited: 0, shares: 0 }
 

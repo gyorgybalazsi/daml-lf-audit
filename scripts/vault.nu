@@ -17,11 +17,14 @@ const CASES = [
     [NoArchive, singleVault, 6, 2000, violated, "VaultNoArchive.VaultNoArchive_Deposit"]
 ]
 
+# The Decimal fields of the vault templates, shown as decimals in traces.
+const DECIMALS = [amount deposited shares units]
+
 # One line per contract: id, template and payload.
 def contracts [state: record] {
     $state | columns | where {|c| ($c | str ends-with "_acs") and not ($c | str starts-with "prev_")} | each {|var|
         $state | get $var | get "#map" | each {|kv|
-            let p = ($kv | get 1 | items {|k, v| $"($k)=(if ($v | describe | str starts-with 'record') { $v.'#bigint'? | default $v } else { $v })" } | str join " ")
+            let p = ($kv | get 1 | items {|k, v| $"($k)=(if ($v | describe | str starts-with 'record') { if $k in $DECIMALS { decimal $v.'#bigint' } else { $v.'#bigint'? | default $v } } else { $v })" } | str join " ")
             $"#($kv.0.'#bigint') ($var | str replace '_acs' ''){($p)}"
         }
     } | flatten

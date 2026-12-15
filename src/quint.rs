@@ -21,7 +21,9 @@
 //! and the module header says where:
 //! - walks over symbolic lists are unrolled up to `MAX_LIST` elements
 //!   ("Bounded");
-//! - Numeric values are whole numbers, so division truncates;
+//! - Numeric values are fixed-point ints with `NUM_SCALE` decimals and
+//!   Daml's half-even rounding; a type or literal with more decimals is not
+//!   translated;
 //! - one submitter per transaction, unless `--multi-party` adds a second;
 //! - evaluation is lazy, so a `let` whose value throws but is never used
 //!   does not reject the transaction (the model allows a little more than
@@ -40,6 +42,54 @@ type P<'a> = &'a LoadedPackage;
 /// Limits that keep the translation of one action small.
 const MAX_EXPR: usize = 20_000;
 const MAX_PATHS: usize = 64;
+/// Numeric values are fixed-point ints with this many decimals (Daml's
+/// `Decimal` is `Numeric 10`): the int `n` stands for `n / 10^NUM_SCALE`.
+/// Types with a larger scale are not translated.
+const NUM_SCALE: u32 = 10;
+
+fn pow10(k: u32) -> i128 {
+    10i128.pow(k)
+}
+
+/// `n / d` rounded half to even, as Daml rounds Numeric results.
+fn div_half_even(n: i128, d: i128) -> i128 {
+    let (an, ad) = (n.abs(), d.abs());
+    let (q, r) = (an / ad, an % ad);
+    let q = if 2 * r > ad || (2 * r == ad && q % 2 == 1) {
+        q + 1
+    } else {
+        q
+    };
+    if (n < 0) != (d < 0) {
+        -q
+    } else {
+        q
+    }
+}
+
+/// A Daml-LF numeric literal (`"-1.50"`) as a fixed-point int and its scale.
+fn parse_numeric(s: &str) -> Option<(i128, u32)> {
+    let (neg, digits) = match s.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, s),
+    };
+    let (int, frac) = digits.split_once('.').unwrap_or((digits, ""));
+    let scale = frac.len() as u32;
+    if scale > NUM_SCALE || !frac.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let m = int
+        .parse::<i128>()
+        .ok()?
+        .checked_mul(pow10(NUM_SCALE))?
+        .checked_add(if frac.is_empty() {
+            0
+        } else {
+            frac.parse::<i128>().ok()? * pow10(NUM_SCALE - scale)
+        })?;
+    Some((if neg { -m } else { m }, scale))
+}
+
 /// Symbolic lists are unrolled this many elements deep.
 const MAX_LIST: usize = 4;
 type Key = (String, String, String);
@@ -51,6 +101,10 @@ enum V<'a> {
     /// A symbolic value, as a Quint expression.
     Q(String),
     Int(i128),
+    /// A Numeric literal: the fixed-point int (see `NUM_SCALE`) and the
+    /// literal's own scale, which the scale-witness argument of
+    /// MUL/DIV/CAST_NUMERIC carries.
+    Num(i128, u32),
     Text(String),
     Bool(bool),
     Unit,
@@ -205,6 +259,15 @@ fn orders_as_int(p: P, t: &lf::Type) -> bool {
     }
 }
 
+/// `q * e`, leaving out a factor of 1.
+fn rescale(q: String, e: i128) -> String {
+    if e == 1 {
+        q
+    } else {
+        format!("({q} * {e})")
+    }
+}
+
 fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
@@ -267,8 +330,10 @@ fn arity(b: BF) -> Option<usize> {
 enum QTy {
     /// Party and Text.
     Str,
-    /// Int64 and Numeric (no fractions).
+    /// Int64.
     Int,
+    /// Numeric, as a fixed-point int (see `NUM_SCALE`).
+    Num,
     /// Timestamp and Date, as an int (microseconds or days).
     Time,
     Bool,
@@ -322,7 +387,7 @@ impl Types {
     fn render(&self, q: &QTy) -> String {
         match q {
             QTy::Str | QTy::Abstract(_) => "str".into(),
-            QTy::Int | QTy::Time | QTy::Cid(_) => "int".into(),
+            QTy::Int | QTy::Num | QTy::Time | QTy::Cid(_) => "int".into(),
             QTy::Bool => "bool".into(),
             QTy::Unit => "()".into(),
             QTy::Rec(fs) => format!(
@@ -445,7 +510,15 @@ impl<'w, 'a> Ev<'w, 'a> {
                 Ok(match bt {
                     B::Unit => QTy::Unit,
                     B::Bool => QTy::Bool,
-                    B::Int64 | B::Numeric => QTy::Int,
+                    B::Int64 => QTy::Int,
+                    B::Numeric => match all.first().map(|a| p.ty(a).sum.as_ref()) {
+                        Some(Some(T::Nat(n))) if *n > NUM_SCALE as i64 => {
+                            return Err(format!(
+                                "unsupported type (Numeric {n}: more than {NUM_SCALE} decimals)"
+                            ))
+                        }
+                        _ => QTy::Num,
+                    },
                     B::Date | B::Timestamp => {
                         self.types.borrow_mut().uses_time = true;
                         QTy::Time
@@ -804,7 +877,7 @@ impl<'w, 'a> Ev<'w, 'a> {
             V::Fail(_) => return Ok(None),
             V::Opaque(r) => return Err(r),
             V::Q(s) => s,
-            V::Int(n) => n.to_string(),
+            V::Int(n) | V::Num(n, _) => n.to_string(),
             V::Text(s) => quote(&s),
             V::Bool(b) => b.to_string(),
             V::Unit => "()".into(),
@@ -967,10 +1040,11 @@ impl<'w, 'a> Ev<'w, 'a> {
                     Some(L::TextInternedStr(i)) => V::Text(p.s(*i).to_string()),
                     Some(L::NumericInternedStr(i)) => {
                         let s = p.s(*i);
-                        let (int, frac) = s.split_once('.').unwrap_or((s, ""));
-                        match int.parse::<i128>() {
-                            Ok(n) if frac.chars().all(|c| c == '0') => V::Int(n),
-                            _ => V::Opaque(format!("fractional numeric literal {s}")),
+                        match parse_numeric(s) {
+                            Some((m, scale)) => V::Num(m, scale),
+                            None => V::Opaque(format!(
+                                "numeric literal {s} (more than {NUM_SCALE} decimals)"
+                            )),
                         }
                     }
                     _ => V::Opaque("time/date literal".into()),
@@ -1285,6 +1359,20 @@ impl<'w, 'a> Ev<'w, 'a> {
             };
             return V::Ite(c.clone(), with(x), with(y));
         }
+        // The result scale of MUL/DIV/CAST_NUMERIC comes from their first
+        // argument, a Numeric literal of that scale (`numericOne`).
+        let wscale = match vs.first() {
+            Some(V::Num(_, k)) => Some(*k),
+            _ => None,
+        };
+        // From here on a Numeric literal is just its fixed-point int.
+        let vs: Vec<V<'a>> = vs
+            .into_iter()
+            .map(|v| match v {
+                V::Num(m, _) => V::Int(m),
+                v => v,
+            })
+            .collect();
         let q = |i: usize| self.qx(vs[i].clone());
         let bin2 = |x: usize, y: usize, op: &str| match (q(x), q(y)) {
             (Ok(x), Ok(y)) => V::Q(format!("({x} {op} {y})")),
@@ -1319,17 +1407,110 @@ impl<'w, 'a> Ev<'w, 'a> {
                 (Int(x), Int(y)) => Int(x * y),
                 _ => bin("*"),
             },
-            BF::MulNumeric => match (&vs[1], &vs[2]) {
-                (Int(x), Int(y)) => Int(x * y),
-                _ => bin2(1, 2, "*"),
-            },
             BF::DivInt64 => div(0, 1, "/"),
             BF::ModInt64 => div(0, 1, "%"),
-            BF::DivNumeric => div(1, 2, "/"),
-            // Scale changes and conversions: amounts are whole numbers.
-            BF::CastNumeric | BF::Int64ToNumeric | BF::RoundNumeric => vs[1].clone(),
-            BF::NumericToInt64
-            | BF::TimestampToUnixMicroseconds
+            // Fixed-point Numeric arithmetic, rounded half to even like Daml.
+            // `x * y` has 2 * NUM_SCALE decimals; keep `s`, then rescale.
+            BF::MulNumeric => {
+                let Some(sc) = wscale.filter(|k| *k <= NUM_SCALE) else {
+                    return V::Opaque("MUL_NUMERIC with an unknown result scale".into());
+                };
+                let (d, e) = (pow10(2 * NUM_SCALE - sc), pow10(NUM_SCALE - sc));
+                match (&vs[1], &vs[2]) {
+                    (Int(x), Int(y)) => match x.checked_mul(*y) {
+                        Some(xy) => Int(div_half_even(xy, d) * e),
+                        None => V::Opaque("Numeric overflow".into()),
+                    },
+                    _ => match (q(1), q(2)) {
+                        (Ok(x), Ok(y)) => {
+                            V::Q(rescale(format!("roundHalfEven({x} * {y}, {d})"), e))
+                        }
+                        (Err(err), _) | (_, Err(err)) => V::Opaque(err),
+                    },
+                }
+            }
+            // `x / y` with `s` decimals is `x * 10^s / y`, rounded.
+            BF::DivNumeric => {
+                let Some(sc) = wscale.filter(|k| *k <= NUM_SCALE) else {
+                    return V::Opaque("DIV_NUMERIC with an unknown result scale".into());
+                };
+                let (m, e) = (pow10(sc), pow10(NUM_SCALE - sc));
+                match (&vs[1], &vs[2]) {
+                    (_, Int(0)) => V::Fail("division by zero".into()),
+                    (Int(x), Int(y)) => match x.checked_mul(m) {
+                        Some(xm) => Int(div_half_even(xm, *y) * e),
+                        None => V::Opaque("Numeric overflow".into()),
+                    },
+                    _ => match (q(1), q(2)) {
+                        (Ok(x), Ok(y)) => {
+                            let r = V::Q(rescale(format!("roundHalfEven({x} * {m}, {y})"), e));
+                            if matches!(vs[2], Int(_)) {
+                                r
+                            } else {
+                                V::Ite(
+                                    format!("({y} == 0)"),
+                                    Th::done(V::Fail("division by zero".into())),
+                                    Th::done(r),
+                                )
+                            }
+                        }
+                        (Err(err), _) | (_, Err(err)) => V::Opaque(err),
+                    },
+                }
+            }
+            // A cast to fewer decimals fails if it would lose precision.
+            BF::CastNumeric => {
+                let Some(sc) = wscale else {
+                    return V::Opaque("CAST_NUMERIC with an unknown result scale".into());
+                };
+                if sc >= NUM_SCALE {
+                    return vs[1].clone();
+                }
+                let e = pow10(NUM_SCALE - sc);
+                match &vs[1] {
+                    Int(x) if x % e == 0 => Int(*x),
+                    Int(_) => V::Fail("CAST_NUMERIC loses precision".into()),
+                    _ => match q(1) {
+                        Ok(x) => V::Ite(
+                            format!("({x} % {e} == 0)"),
+                            Th::done(vs[1].clone()),
+                            Th::done(V::Fail("CAST_NUMERIC loses precision".into())),
+                        ),
+                        Err(err) => V::Opaque(err),
+                    },
+                }
+            }
+            BF::Int64ToNumeric => match &vs[1] {
+                Int(x) => Int(x * pow10(NUM_SCALE)),
+                _ => match q(1) {
+                    Ok(x) => V::Q(format!("({x} * {})", pow10(NUM_SCALE))),
+                    Err(err) => V::Opaque(err),
+                },
+            },
+            // Truncates towards zero, as Quint's `/` does.
+            BF::NumericToInt64 => match &vs[0] {
+                Int(x) => Int(x / pow10(NUM_SCALE)),
+                _ => match q(0) {
+                    Ok(x) => V::Q(format!("({x} / {})", pow10(NUM_SCALE))),
+                    Err(err) => V::Opaque(err),
+                },
+            },
+            // ROUND_NUMERIC n x: x rounded half to even to n decimals.
+            BF::RoundNumeric => match &vs[0] {
+                Int(n) if *n >= NUM_SCALE as i128 => vs[1].clone(),
+                Int(n) if *n >= NUM_SCALE as i128 - 37 => {
+                    let d = pow10((NUM_SCALE as i128 - n) as u32);
+                    match &vs[1] {
+                        Int(x) => Int(div_half_even(*x, d) * d),
+                        _ => match q(1) {
+                            Ok(x) => V::Q(format!("(roundHalfEven({x}, {d}) * {d})")),
+                            Err(err) => V::Opaque(err),
+                        },
+                    }
+                }
+                _ => V::Opaque("ROUND_NUMERIC to a symbolic or out-of-range scale".into()),
+            },
+            BF::TimestampToUnixMicroseconds
             | BF::UnixMicrosecondsToTimestamp
             | BF::DateToUnixDays
             | BF::UnixDaysToDate
@@ -1850,6 +2031,8 @@ struct Gen<'w, 'a> {
     forks: Cell<usize>,
     /// Shared nondeterministic domains: (type, Quint set expression).
     doms: RefCell<Vec<(QTy, String)>>,
+    /// The parties that submit the transaction, as a Quint set.
+    submitters: &'static str,
 }
 
 impl<'w, 'a> Gen<'w, 'a> {
@@ -2022,6 +2205,20 @@ impl<'w, 'a> Gen<'w, 'a> {
         Ok(Some(format!("Set({})", out.join(", "))))
     }
 
+    /// The submitting participant must know every contract the transaction
+    /// uses: one of the submitters is a stakeholder, unless DISCLOSED
+    /// (explicit disclosure). Contracts created earlier in the same
+    /// transaction (ids from `nextCid` on) are known anyway, and the
+    /// exercised contract (`self`) is checked once at the top.
+    fn visible(&self, tx: &mut Tx, c: &str, stk: &str) {
+        if c != "self" {
+            tx.guard(format!(
+                "(DISCLOSED or {c} >= nextCid or {stk}.exists(p => {}.contains(p)))",
+                self.submitters
+            ));
+        }
+    }
+
     fn tmpl_env(&self, ti: usize, this: &str) -> Env<'a> {
         let t = &self.tmpls[ti];
         extend(
@@ -2111,6 +2308,7 @@ impl<'w, 'a> Gen<'w, 'a> {
             return Ok(vec![]);
         };
         tx.guard(format!("{stk}.exists(p => {auth}.contains(p))"));
+        self.visible(&mut tx, &c, &stk);
         Ok(vec![(tx, V::Q(r))])
     }
 
@@ -2178,6 +2376,12 @@ impl<'w, 'a> Gen<'w, 'a> {
             Some(e) => self.ev.eval(cp, &env, e),
             None => V::Nil,
         };
+        if c != "self" {
+            let Some(stk) = self.stakeholders(&mut tx, ti, &r)? else {
+                return Ok(vec![]);
+            };
+            self.visible(&mut tx, &c, &stk);
+        }
         let ctrl = ev_in(ch.controllers.as_ref());
         let Some(ctrl) = self.parties(&mut tx, ctrl)? else {
             return Ok(vec![]);
@@ -2624,6 +2828,11 @@ fn generate_with<'a>(
         missing: RefCell::new(Vec::new()),
         forks: Cell::new(0),
         doms: RefCell::new(Vec::new()),
+        submitters: if opts.multi_party {
+            "Set(actor, coActor)"
+        } else {
+            "Set(actor)"
+        },
     };
 
     // The set of values of a type, for nondeterministic choices.
@@ -2634,6 +2843,7 @@ fn generate_with<'a>(
             q,
             QTy::Str
                 | QTy::Int
+                | QTy::Num
                 | QTy::Time
                 | QTy::Bool
                 | QTy::Unit
@@ -2661,6 +2871,7 @@ fn generate_with<'a>(
         match q {
             QTy::Str => "PARTIES".into(),
             QTy::Int => "AMOUNTS".into(),
+            QTy::Num => "NUMS".into(),
             QTy::Time => "TIMES".into(),
             QTy::Bool => "Set(true, false)".into(),
             QTy::Unit => "Set(())".into(),
@@ -3077,11 +3288,14 @@ fn generate_with<'a>(
          // - Authorization follows Daml: creates need every signatory in the authorizers;\n\
          //   exercises need every controller; inside a choice the authorizers are the\n\
          //   contract's signatories plus the controllers. Fetches need a stakeholder among them.\n\
-         // - The submitter must be a stakeholder of the exercised contract unless DISCLOSED.\n\
-         // - Contract ids passed in choice arguments range over all active contracts.\n\
+         // - A submitter must be a stakeholder of every contract the transaction uses (the\n\
+         //   exercised one, and any it fetches or exercises), unless DISCLOSED.\n\
+         // - Contract ids passed in choice arguments range over all active contracts (using one\n\
+         //   still needs the visibility above).\n\
          // - `ensure`, `assert` and every other exception reject the transaction. Evaluation\n\
          //   is lazy: a value that would throw but is never used does not reject it.\n\
-         // - Parties and Text are str; Numeric and Int are int (no fractions; division truncates).\n\
+         // - Parties and Text are str; Int is int. Numeric is a fixed-point int (n means n / SCALE)\n\
+         //   with Daml's half-even rounding; nondeterministic Numerics range over NUMS.\n\
          // - Time and Date are ints. `now` (getTime) is any value in TIMES, chosen per transaction.\n\
          // - Records are Quint records, Optional is a set of at most one element, variants and\n\
          //   enums are sum types. Nondeterministic lists have at most 2 elements, maps at most 1.",
@@ -3131,10 +3345,28 @@ fn generate_with<'a>(
             .collect::<Vec<_>>()
             .join(", ")
     );
+    let _ = writeln!(
+        s,
+        "  // Numeric (Decimal) values are fixed-point ints: n stands for n / SCALE.\n  \
+         pure val SCALE: int = {}\n  \
+         pure val NUMS: Set[int] = AMOUNTS.map(a => a * SCALE)",
+        pow10(NUM_SCALE)
+    );
     if g.ev.types.borrow().uses_time {
         let _ = writeln!(s, "  pure val TIMES: Set[int] = Set(0, 1, 2)");
     }
     let _ = writeln!(s, "  pure val DISCLOSED: bool = false\n");
+    s.push_str(
+        "  // n / d rounded half to even (banker's rounding), as Daml rounds Numeric results.\n  \
+         pure def roundHalfEven(n: int, d: int): int = {\n    \
+         val an = if (n < 0) -n else n\n    \
+         val ad = if (d < 0) -d else d\n    \
+         val q = an / ad\n    \
+         val r = an - q * ad\n    \
+         val q2 = if (2 * r > ad or (2 * r == ad and q % 2 == 1)) q + 1 else q\n    \
+         if ((n < 0) != (d < 0)) -q2 else q2\n  \
+         }\n\n",
+    );
     let decls = g.ev.types.borrow().declarations();
     if !decls.is_empty() {
         s.push_str("  // Daml variants and enums used by the templates\n");
@@ -3241,4 +3473,30 @@ fn generate_with<'a>(
         },
         missing,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numeric_literals_are_fixed_point() {
+        assert_eq!(parse_numeric("1.0000000000"), Some((10_000_000_000, 10)));
+        assert_eq!(parse_numeric("-0.5"), Some((-5_000_000_000, 1)));
+        assert_eq!(parse_numeric("12"), Some((120_000_000_000, 0)));
+        assert_eq!(parse_numeric("0.00000000001"), None); // 11 decimals
+    }
+
+    #[test]
+    fn rounding_is_half_even() {
+        // The cases of daml's NumericRounding test, rounded to 2 decimals:
+        // 0.055 -> 0.06, 0.025 -> 0.02, 0.016 -> 0.02, 0.011 -> 0.01, and
+        // the same with the sign flipped.
+        let d = 10;
+        for (x, want) in [(55, 6), (25, 2), (16, 2), (11, 1), (10, 1), (15, 2), (5, 0)] {
+            assert_eq!(div_half_even(x, d), want, "{x}");
+            assert_eq!(div_half_even(-x, d), -want, "-{x}");
+            assert_eq!(div_half_even(x, -d), -want, "{x} / -d");
+        }
+    }
 }

@@ -42,3 +42,10 @@ export def --wrapped run-quint [...args] {
     let cmd = quint-cmd
     run-external ($cmd | first) ...($cmd | skip 1) ...$args
 }
+
+# A Decimal from a Quint trace: the model stores Numeric values as
+# fixed-point ints (n stands for n / SCALE, SCALE = 10^10).
+export def decimal [n: string] {
+    let i = ($n | into int)
+    if ($i mod 10000000000) == 0 { $i // 10000000000 | into string } else { $i / 1e10 | into string }
+}

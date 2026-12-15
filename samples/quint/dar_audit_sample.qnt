@@ -8,18 +8,34 @@
 // - Authorization follows Daml: creates need every signatory in the authorizers;
 //   exercises need every controller; inside a choice the authorizers are the
 //   contract's signatories plus the controllers. Fetches need a stakeholder among them.
-// - The submitter must be a stakeholder of the exercised contract unless DISCLOSED.
-// - Contract ids passed in choice arguments range over all active contracts.
+// - A submitter must be a stakeholder of every contract the transaction uses (the
+//   exercised one, and any it fetches or exercises), unless DISCLOSED.
+// - Contract ids passed in choice arguments range over all active contracts (using one
+//   still needs the visibility above).
 // - `ensure`, `assert` and every other exception reject the transaction. Evaluation
 //   is lazy: a value that would throw but is never used does not reject it.
-// - Parties and Text are str; Numeric and Int are int (no fractions; division truncates).
+// - Parties and Text are str; Int is int. Numeric is a fixed-point int (n means n / SCALE)
+//   with Daml's half-even rounding; nondeterministic Numerics range over NUMS.
 // - Time and Date are ints. `now` (getTime) is any value in TIMES, chosen per transaction.
 // - Records are Quint records, Optional is a set of at most one element, variants and
 //   enums are sum types. Nondeterministic lists have at most 2 elements, maps at most 1.
 module dar_audit_sample {
   pure val PARTIES: Set[str] = Set("alice", "bob", "bank")
   pure val AMOUNTS: Set[int] = Set(0, 10, 100)
+  // Numeric (Decimal) values are fixed-point ints: n stands for n / SCALE.
+  pure val SCALE: int = 10000000000
+  pure val NUMS: Set[int] = AMOUNTS.map(a => a * SCALE)
   pure val DISCLOSED: bool = false
+
+  // n / d rounded half to even (banker's rounding), as Daml rounds Numeric results.
+  pure def roundHalfEven(n: int, d: int): int = {
+    val an = if (n < 0) -n else n
+    val ad = if (d < 0) -d else d
+    val q = an / ad
+    val r = an - q * ad
+    val q2 = if (2 * r > ad or (2 * r == ad and q % 2 == 1)) q + 1 else q
+    if ((n < 0) != (d < 0)) -q2 else q2
+  }
 
   // template Bank.Iou:Iou
   type Iou = { issuer: str, owner: str, amount: int, currency: str }
@@ -49,7 +65,7 @@ module dar_audit_sample {
     nondet actor = PARTIES.oneOf()
     nondet v_issuer = PARTIES.oneOf()
     nondet v_owner = PARTIES.oneOf()
-    nondet v_amount = AMOUNTS.oneOf()
+    nondet v_amount = NUMS.oneOf()
     nondet v_currency = PARTIES.oneOf()
     {
       val c1 = { issuer: v_issuer, owner: v_owner, amount: v_amount, currency: v_currency }
@@ -77,7 +93,7 @@ module dar_audit_sample {
     nondet actor = PARTIES.oneOf()
     nondet v_issuer = PARTIES.oneOf()
     nondet v_owner = PARTIES.oneOf()
-    nondet v_amount = AMOUNTS.oneOf()
+    nondet v_amount = NUMS.oneOf()
     {
       val c3 = { issuer: v_issuer, owner: v_owner, amount: v_amount }
       all {
@@ -167,7 +183,7 @@ module dar_audit_sample {
   action Iou_Split = {
     nondet self = Iou_acs.keys().oneOf()
     nondet actor = PARTIES.oneOf()
-    nondet a_splitAmount = AMOUNTS.oneOf()
+    nondet a_splitAmount = NUMS.oneOf()
     all {
       (DISCLOSED or Set(Iou_acs.get(self).issuer).union(Set(Iou_acs.get(self).owner)).contains(actor)),
       Iou_acs.keys().contains(self),
@@ -297,10 +313,12 @@ module dar_audit_sample {
                 val f24 = SloppyIou_23.get(a_other)
                 all {
                   Set(f24.issuer).union(Set(f24.owner)).exists(p => Set(x22.issuer).union(Set(x22.owner)).contains(p)),
+                  (DISCLOSED or a_other >= nextCid or Set(f24.issuer).union(Set(f24.owner)).exists(p => Set(actor).contains(p))),
                   SloppyIou_23.keys().contains(a_other),
                   {
                     val x25 = SloppyIou_23.get(a_other)
                     all {
+                      (DISCLOSED or a_other >= nextCid or Set(x25.issuer).union(Set(x25.owner)).exists(p => Set(actor).contains(p))),
                       Set(x25.issuer).subseteq(Set(x22.issuer).union(Set(x22.owner))),
                       {
                         val SloppyIou_26 = SloppyIou_23.keys().exclude(Set(a_other)).mapBy(k => SloppyIou_23.get(k))
