@@ -681,3 +681,145 @@ fn quint_finds_what_dropped_choices_hide() {
     let c = culprit(&r);
     assert!(["Locker.TakeSmallest", "Locker.Prune"].contains(&c.as_str()), "{c}: {r}");
 }
+
+fn iface_dar() -> PathBuf {
+    root().join("samples/iface/lfaudit-iface-1.0.0.dar")
+}
+fn impl_dar() -> PathBuf {
+    root().join("samples/iface/lfaudit-impl-1.0.0.dar")
+}
+fn actions(rep: &serde_json::Value, key: &str) -> Vec<String> {
+    rep[key]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["action"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Issue #26: an interface's implementer lives in a package that depends on
+/// the interface's package, so the interface's own DAR never contains it.
+/// `--with` brings it in.
+#[test]
+fn with_takes_implementers_from_another_dar() {
+    let (iface, imp) = (iface_dar(), impl_dar());
+    let (iface, imp) = (iface.to_str().unwrap(), imp.to_str().unwrap());
+
+    let alone = report(&["quint", iface, "--report"]);
+    assert_eq!(actions(&alone, "translated"), ["create Wallet", "Wallet.Archive"]);
+    let dropped: Vec<(String, String)> = alone["dropped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| (a["action"].as_str().unwrap().into(), a["reason"].as_str().unwrap().into()))
+        .collect();
+    assert_eq!(
+        dropped,
+        [
+            ("Wallet.Send".into(), "no modelled template implements Token".into()),
+            ("Badge.ShowHolder".into(), "no template in the model implements this interface".into()),
+            ("Badge.Archive".into(), "no template in the model implements this interface".into()),
+            ("Token.Archive".into(), "no template in the model implements this interface".into()),
+            ("Token.Transfer".into(), "no template in the model implements this interface".into()),
+        ]
+    );
+    assert_eq!(alone["with"], serde_json::json!([]));
+
+    let with = report(&["quint", iface, "--with", imp, "--report"]);
+    assert_eq!(
+        actions(&with, "translated"),
+        [
+            "create Wallet",
+            "create Coin",
+            "create Pass",
+            "Wallet.Archive",
+            "Wallet.Send",
+            "Coin.Archive",
+            "Pass.Archive",
+            "Coin.Token.Archive",
+            "Coin.Token.Transfer",
+            "Pass.Badge.ShowHolder",
+            "Pass.Badge.Archive",
+        ]
+    );
+    assert!(actions(&with, "dropped").is_empty());
+    // Pass implements only Badge, which nothing uses: only the search for
+    // implementers of the main package's own interfaces brings it in.
+    assert_eq!(with["imported_templates"], serde_json::json!(["Coin", "Pass"]));
+    assert_eq!(with["with"], serde_json::json!(["lfaudit-impl-1.0.0.dar"]));
+
+    // The committed model is what the generator writes, header line included.
+    let (code, qnt) = run(&["quint", iface, "--with", imp]);
+    assert_eq!(code, 0);
+    assert!(qnt.contains("// - Templates from lfaudit-impl-1.0.0.dar take part only as implementers"));
+    let saved = std::fs::read_to_string(root().join("samples/iface/iface.qnt")).unwrap();
+    assert_eq!(qnt, saved, "samples/iface/iface.qnt is stale");
+    // Send fetches and exercises the coin through the interface: one path,
+    // guarded by Coin's map, with Coin's Transfer inlined.
+    let send = action_block(&qnt, "Wallet_Send");
+    assert!(send.contains("Coin_acs"), "{send}");
+}
+
+
+
+/// A package that is already loaded is not loaded twice, and a DAR that adds
+/// nothing changes no action.
+#[test]
+fn with_the_same_dar_changes_no_action() {
+    let iface = iface_dar();
+    let iface = iface.to_str().unwrap();
+    let alone = report(&["quint", iface, "--report"]);
+    let twice = report(&["quint", iface, "--with", iface, "--report"]);
+    for k in ["translated", "dropped", "imported_templates"] {
+        assert_eq!(alone[k], twice[k], "{k}");
+    }
+}
+
+#[test]
+fn with_a_missing_dar_is_an_error() {
+    let iface = iface_dar();
+    let (code, out) = run(&["quint", iface.to_str().unwrap(), "--with", "no/such.dar"]);
+    assert_ne!(code, 0);
+    assert!(out.is_empty());
+}
+
+/// The point of --with: Quint sees the moves that go through the interface.
+/// Runs only when QUINT is set.
+#[test]
+fn quint_follows_choices_through_an_implementer_from_another_dar() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let run_inv = |inv: &str| {
+        let out = Command::new(quint[0])
+            .args(&quint[1..])
+            .current_dir(root().join("samples/iface"))
+            .args(["run", "props.qnt", "--main=props"])
+            .arg(format!("--invariant={inv}"))
+            .args([
+                "--max-steps=4",
+                "--max-samples=4000",
+                "--backend=typescript",
+                "--seed=7",
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let last = |r: &str| {
+        r.lines()
+            .filter_map(|l| l.trim().strip_prefix("lastAction: "))
+            .last()
+            .map(|a| a.trim_end_matches(',').trim_matches('"').to_string())
+            .unwrap_or_default()
+    };
+    let r = run_inv("onlyIssuerRemovesCoin");
+    assert!(r.contains("❌ onlyIssuerRemovesCoin"), "{r}");
+    let c = last(&r);
+    assert!(["Coin.Token.Transfer", "Wallet.Send"].contains(&c.as_str()), "{c}: {r}");
+    let r = run_inv("sendNeverFires");
+    assert!(r.contains("❌ sendNeverFires"), "{r}");
+    assert_eq!(last(&r), "Wallet.Send", "{r}");
+}

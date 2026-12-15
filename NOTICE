@@ -22,3 +22,9 @@ Apache License, Version 2.0:
   Our own Daml (daml/approx), built with Daml SDK 3.7.1. Like every DAR it
   contains compiled copies of the Daml standard library and its source.
   Copyright (c) Digital Asset (Switzerland) GmbH and/or its affiliates.
+
+- samples/iface/lfaudit-iface-1.0.0.dar and samples/iface/lfaudit-impl-1.0.0.dar
+  Our own Daml (daml/iface and daml/impl), built with Daml SDK 3.7.1. Like
+  every DAR they contain compiled copies of the Daml standard library and its
+  source.
+  Copyright (c) Digital Asset (Switzerland) GmbH and/or its affiliates.

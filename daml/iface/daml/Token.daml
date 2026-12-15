@@ -1,0 +1,50 @@
+-- An interface for tokens and a wallet that moves them, and an interface that
+-- nothing in this package uses. The implementer of both is in another package
+-- (daml/impl), as in Splice's token standard.
+module Token where
+
+data TokenView = TokenView with
+    owner : Party
+    amount : Decimal
+  deriving (Eq, Show)
+
+interface Token where
+  viewtype TokenView
+  getOwner : Party
+  transferImpl : Party -> Update (ContractId Token)
+
+  choice Transfer : ContractId Token
+    with
+      newOwner : Party
+    controller getOwner this
+    do transferImpl this newOwner
+
+-- Used by no template or choice of this package: only `lfaudit quint`'s
+-- search for implementers of the main package's interfaces brings Pass in for it.
+data BadgeView = BadgeView with
+    holder : Party
+  deriving (Eq, Show)
+
+interface Badge where
+  viewtype BadgeView
+  badgeHolder : Party
+
+  nonconsuming choice ShowHolder : Party
+    controller badgeHolder this
+    do pure (badgeHolder this)
+
+template Wallet
+  with
+    holder : Party
+  where
+    signatory holder
+
+    nonconsuming choice Send : ContractId Token
+      with
+        tok : ContractId Token
+        to : Party
+      controller holder
+      do
+        t <- fetch tok
+        assert (getOwner t == holder)
+        exercise tok Transfer with newOwner = to

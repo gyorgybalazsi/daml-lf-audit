@@ -3027,6 +3027,8 @@ pub struct Options {
     pub multi_party: bool,
     /// Replace values the evaluator cannot compute by nondeterministic ones.
     pub any_value: bool,
+    /// File names of the further DARs given for implementers (`--with`).
+    pub with: Vec<String>,
 }
 
 pub struct Output {
@@ -3781,6 +3783,9 @@ fn generate_with<'a>(
                 main.dname(i.tycon_interned_dname),
             );
             if !g.tmpls.iter().any(|t| g.ev.implements(&t.key, &ikey)) {
+                // Implementers elsewhere in the DAR, or in a `--with` DAR, join
+                // the model on the next round of `generate`.
+                g.missing.borrow_mut().extend(g.ev.w.implementers_of(&ikey));
                 for c in &i.choices {
                     skipped.push((
                         format!(
@@ -3833,6 +3838,14 @@ fn generate_with<'a>(
             "// - --multi-party: each transaction has a second submitter, `coActor` (possibly the\n\
              //   same party). Both authorize, at least one must see the exercised contract, and\n\
              //   `lastActors` records both.\n",
+        );
+    }
+    if !opts.with.is_empty() {
+        let _ = writeln!(
+            s,
+            "// - Templates from {} take part only as implementers of interfaces the model\n\
+             //   uses, and as templates their choices use.",
+            opts.with.join(", ")
         );
     }
     if opts.any_value {
