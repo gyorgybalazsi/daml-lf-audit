@@ -14,7 +14,8 @@ An example execution:
 [State 1]
 {
   Iou_acs: Map(),
-  SloppyIou_acs: Map(0 -> { amount: 100, issuer: "bob", owner: "alice" }),
+  SloppyIou_acs:
+    Map(0 -> { amount: 100000000000, issuer: "bob", owner: "bank" }),
   lastAction: "create SloppyIou",
   lastActor: "bob",
   nextCid: 1,
@@ -27,32 +28,83 @@ An example execution:
   Iou_acs: Map(),
   SloppyIou_acs:
     Map(
-      0 -> { amount: 100, issuer: "bob", owner: "alice" },
-      1 -> { amount: 0, issuer: "bob", owner: "bank" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      1 -> { amount: 100000000000, issuer: "bob", owner: "bank" }
     ),
-  lastAction: "create SloppyIou",
-  lastActor: "bob",
+  lastAction: "SloppyIou.Duplicate",
+  lastActor: "bank",
   nextCid: 2,
   prev_Iou_acs: Map(),
-  prev_SloppyIou_acs: Map(0 -> { amount: 100, issuer: "bob", owner: "alice" })
+  prev_SloppyIou_acs:
+    Map(0 -> { amount: 100000000000, issuer: "bob", owner: "bank" })
 }
 
 [State 3]
 {
   Iou_acs: Map(),
-  SloppyIou_acs: Map(2 -> { amount: 100, issuer: "bob", owner: "bank" }),
-  lastAction: "SloppyIou.Merge",
+  SloppyIou_acs:
+    Map(
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      1 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" }
+    ),
+  lastAction: "create SloppyIou",
   lastActor: "bank",
   nextCid: 3,
   prev_Iou_acs: Map(),
   prev_SloppyIou_acs:
     Map(
-      0 -> { amount: 100, issuer: "bob", owner: "alice" },
-      1 -> { amount: 0, issuer: "bob", owner: "bank" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      1 -> { amount: 100000000000, issuer: "bob", owner: "bank" }
     )
 }
 
-[violation] Found an issue (1860ms at 474 traces/second).
-  ❌ noTheftSloppyIou
-Use --verbosity=3 to show executions.
-error: Invariant violated
+[State 4]
+{
+  Iou_acs: Map(),
+  SloppyIou_acs:
+    Map(
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      1 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" },
+      3 -> { amount: 100000000000, issuer: "bob", owner: "bob" }
+    ),
+  lastAction: "create SloppyIou",
+  lastActor: "bob",
+  nextCid: 4,
+  prev_Iou_acs: Map(),
+  prev_SloppyIou_acs:
+    Map(
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      1 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" }
+    )
+}
+
+[State 5]
+{
+  Iou_acs: Map(),
+  SloppyIou_acs:
+    Map(
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" },
+      3 -> { amount: 100000000000, issuer: "bob", owner: "bob" }
+    ),
+  lastAction: "SloppyIou.Archive",
+  lastActor: "bob",
+  nextCid: 4,
+  prev_Iou_acs: Map(),
+  prev_SloppyIou_acs:
+    Map(
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      1 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" },
+      3 -> { amount: 100000000000, issuer: "bob", owner: "bob" }
+    )
+}
+
+[ok] No violation found (39607ms at 505 traces/second).
+Checked invariants: noTheftSloppyIou
+Trace length statistics: max=6, min=6, average=6.00
+You may increase --max-samples and --max-steps.
+Use --verbosity to produce more (or less) output.

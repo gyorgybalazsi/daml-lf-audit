@@ -361,7 +361,8 @@ except interfaces:
 | Daml | Quint |
 |---|---|
 | `Party`, `Text` | `str` |
-| `Int`, `Numeric n` | `int` (whole numbers only; division truncates) |
+| `Int` | `int` |
+| `Numeric n` (`Decimal` is `Numeric 10`) | `int` in fixed point: `n` stands for `n / SCALE`, `SCALE` = 10^10. `*`, `/` and rounding round half to even, like Daml. Nondeterministic values range over `NUMS` (`AMOUNTS` times `SCALE`). A type or literal with more than 10 decimals is not translated |
 | `Time`, `Date` | `int`; `getTime` is a nondeterministic `now` from `TIMES` |
 | records (also nested, generic, tuples) | Quint records |
 | `Optional a` | `Set[a]` with at most one element |
@@ -376,7 +377,7 @@ of up to 2 elements and maps of up to 1 entry.
 
 Anything the evaluator can't model is listed at the top of the module as "not
 translated". That covers contract keys, caught exceptions, text building,
-fractional literals and listing a map's keys
+numerics with more than 10 decimals and listing a map's keys
 ([#4](https://github.com/gyorgybalazsi/daml-lf-audit/issues/4)).
 **The whole choice is then left out of the model.** Quint can't take a
 dropped choice, so it can miss a violation that goes through one. A clean
@@ -410,6 +411,7 @@ action SloppyIou_Merge = {
         all { SloppyIou_23.keys().contains(a_other),                       // fetch other
         { val f24 = SloppyIou_23.get(a_other)
           all { <a stakeholder of f24 among {x22.issuer, x22.owner}>,
+                (DISCLOSED or <actor is a stakeholder of f24>),             // actor sees other
           ...                                                              // archive other
           { val c27 = { ...x22, amount: (x22.amount + f24.amount) }        // create merged
             ... SloppyIou_acs' = SloppyIou_26.put(nextCid, c27) ...
@@ -432,14 +434,22 @@ traces, Quint 0.35, TypeScript backend) is in `samples/quint/out/`:
 |---|---|---|
 | `noMintSloppyIou` | ❌ violated | bob issues 10 to bank → bank runs **Duplicate** → bob's supply is 20 |
 | `noMintSloppyIouBesidesDuplicate` | ❌ violated | alice holds 10 from herself; bob issues alice an IOU for 0 → alice **Merges** her own IOU into bob's → bob's supply is 10 |
-| `noTheftSloppyIou` | ❌ violated | bob issues 100 to alice and 0 to bank → bank **Merges** alice's IOU into its own (bank must have been shown alice's IOU, see the disclosure limit below) |
+| `noTheftSloppyIou` | ✅ none found | 20,000 random runs of 5 steps |
+| `noTheftSloppyIou` with `DISCLOSED = true` | ❌ violated | alice issues 100 to bank → bank **Reassigns** it to alice → bank, no longer a stakeholder but shown the contract, **Redeems** alice's IOU |
 | `safeIou` (noMint + noTheft for `Iou`) | ✅ none found | 10,000 random runs of 8 steps |
 
-The two Merge attacks are why `caller-supplied-contract-id` is flagged. The
-model shows their real cost: the fetched `other` only needs *a* stakeholder
-among this contract's issuer and owner, and archiving it only needs its
-issuer's authority. So an owner can merge in an IOU from another issuer, and
-an IOU owned by someone else can be merged away.
+The Merge attack is why `caller-supplied-contract-id` is flagged. The model
+shows its real cost: the fetched `other` only needs *a* stakeholder among this
+contract's issuer and owner, and archiving it only needs its issuer's
+authority. So an owner can merge in an IOU from another issuer.
+
+`noTheftSloppyIou` shows what visibility changes. On a default ledger a party
+can only use contracts it is a stakeholder of, and then no theft turns up: the
+parties who could take alice's IOU are its issuer and alice herself. Once
+contracts are shared by explicit disclosure (`DISCLOSED = true`, which `just
+quint` runs on a copy of the model), anyone who is shown alice's IOU can burn
+it with `Redeem`, whose controller is a choice argument
+(`flexible-controller`).
 
 Limits:
 
@@ -452,16 +462,22 @@ Limits:
   left out. Such actions are listed as "Bounded" at the top of the module.
 * The simulator samples random runs, so "none found" is evidence, not proof.
   Symbolic checking with Apalache needs bounded integers ([#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3)).
-* Contract ids in choice arguments range over all active contracts, as if
-  they had been disclosed. Set `DISCLOSED = true` to also let non-stakeholders
-  exercise choices. A visibility guard for argument contract ids is
-  [#13](https://github.com/gyorgybalazsi/daml-lf-audit/issues/13).
-* A translated choice can still be narrower than the Daml code:
-  * Each transaction has one submitter, so a choice with several controllers
-    only fires when they are the same party. `--multi-party` adds a second
-    submitter (used by the vault benchmark).
-  * `Numeric` values are whole numbers, so division truncates and rounding
-    attacks are out of reach ([#12](https://github.com/gyorgybalazsi/daml-lf-audit/issues/12)).
+* Visibility follows the ledger: a submitter must be a stakeholder of every
+  contract the transaction uses (the exercised one and any it fetches or
+  exercises), except contracts created earlier in the same transaction.
+  Contract ids in choice arguments range over all active contracts, but using
+  one still needs that visibility. Set `DISCLOSED = true` to model explicit
+  disclosure, where any party may use any contract
+  ([#13](https://github.com/gyorgybalazsi/daml-lf-audit/issues/13)).
+* A translated choice can still be narrower than the Daml code: each
+  transaction has one submitter, so a choice with several controllers only
+  fires when they are the same party. `--multi-party` adds a second submitter
+  (used by the vault benchmark).
+* `Numeric` arithmetic is exact fixed point with Daml's half-even rounding
+  ([#12](https://github.com/gyorgybalazsi/daml-lf-audit/issues/12)), but
+  nondeterministic amounts come only from `AMOUNTS` (whole numbers), so small
+  fractional inputs are only reached through arithmetic. Daml's overflow
+  errors are not modelled: Quint ints are unbounded.
 * Evaluation is lazy: a value that would throw but is never used does not
   reject the transaction. The model then allows a little more than the
   ledger, which can only add false alarms.

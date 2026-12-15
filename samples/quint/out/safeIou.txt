@@ -14,7 +14,8 @@ An example execution:
 [State 1]
 {
   Iou_acs: Map(),
-  SloppyIou_acs: Map(0 -> { amount: 10, issuer: "bob", owner: "bank" }),
+  SloppyIou_acs:
+    Map(0 -> { amount: 100000000000, issuer: "bob", owner: "bank" }),
   lastAction: "create SloppyIou",
   lastActor: "bob",
   nextCid: 1,
@@ -27,14 +28,15 @@ An example execution:
   Iou_acs: Map(),
   SloppyIou_acs:
     Map(
-      0 -> { amount: 10, issuer: "bob", owner: "bank" },
-      1 -> { amount: 10, issuer: "bob", owner: "bank" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      1 -> { amount: 100000000000, issuer: "bob", owner: "bank" }
     ),
   lastAction: "SloppyIou.Duplicate",
   lastActor: "bank",
   nextCid: 2,
   prev_Iou_acs: Map(),
-  prev_SloppyIou_acs: Map(0 -> { amount: 10, issuer: "bob", owner: "bank" })
+  prev_SloppyIou_acs:
+    Map(0 -> { amount: 100000000000, issuer: "bob", owner: "bank" })
 }
 
 [State 3]
@@ -42,9 +44,9 @@ An example execution:
   Iou_acs: Map(),
   SloppyIou_acs:
     Map(
-      0 -> { amount: 10, issuer: "bob", owner: "bank" },
-      1 -> { amount: 10, issuer: "bob", owner: "bank" },
-      2 -> { amount: 10, issuer: "bank", owner: "alice" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      1 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" }
     ),
   lastAction: "create SloppyIou",
   lastActor: "bank",
@@ -52,8 +54,8 @@ An example execution:
   prev_Iou_acs: Map(),
   prev_SloppyIou_acs:
     Map(
-      0 -> { amount: 10, issuer: "bob", owner: "bank" },
-      1 -> { amount: 10, issuer: "bob", owner: "bank" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      1 -> { amount: 100000000000, issuer: "bob", owner: "bank" }
     )
 }
 
@@ -62,10 +64,10 @@ An example execution:
   Iou_acs: Map(),
   SloppyIou_acs:
     Map(
-      0 -> { amount: 10, issuer: "bob", owner: "bank" },
-      1 -> { amount: 10, issuer: "bob", owner: "bank" },
-      2 -> { amount: 10, issuer: "bank", owner: "alice" },
-      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      1 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" },
+      3 -> { amount: 100000000000, issuer: "bob", owner: "bob" }
     ),
   lastAction: "create SloppyIou",
   lastActor: "bob",
@@ -73,9 +75,9 @@ An example execution:
   prev_Iou_acs: Map(),
   prev_SloppyIou_acs:
     Map(
-      0 -> { amount: 10, issuer: "bob", owner: "bank" },
-      1 -> { amount: 10, issuer: "bob", owner: "bank" },
-      2 -> { amount: 10, issuer: "bank", owner: "alice" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      1 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" }
     )
 }
 
@@ -84,9 +86,9 @@ An example execution:
   Iou_acs: Map(),
   SloppyIou_acs:
     Map(
-      0 -> { amount: 10, issuer: "bob", owner: "bank" },
-      2 -> { amount: 10, issuer: "bank", owner: "alice" },
-      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" },
+      3 -> { amount: 100000000000, issuer: "bob", owner: "bob" }
     ),
   lastAction: "SloppyIou.Archive",
   lastActor: "bob",
@@ -94,22 +96,25 @@ An example execution:
   prev_Iou_acs: Map(),
   prev_SloppyIou_acs:
     Map(
-      0 -> { amount: 10, issuer: "bob", owner: "bank" },
-      1 -> { amount: 10, issuer: "bob", owner: "bank" },
-      2 -> { amount: 10, issuer: "bank", owner: "alice" },
-      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      1 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" },
+      3 -> { amount: 100000000000, issuer: "bob", owner: "bob" }
     )
 }
 
 [State 6]
 {
   Iou_acs:
-    Map(4 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bob" }),
+    Map(
+      4 ->
+        { amount: 100000000000, currency: "bank", issuer: "bank", owner: "bob" }
+    ),
   SloppyIou_acs:
     Map(
-      0 -> { amount: 10, issuer: "bob", owner: "bank" },
-      2 -> { amount: 10, issuer: "bank", owner: "alice" },
-      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" },
+      3 -> { amount: 100000000000, issuer: "bob", owner: "bob" }
     ),
   lastAction: "create Iou",
   lastActor: "bank",
@@ -117,9 +122,9 @@ An example execution:
   prev_Iou_acs: Map(),
   prev_SloppyIou_acs:
     Map(
-      0 -> { amount: 10, issuer: "bob", owner: "bank" },
-      2 -> { amount: 10, issuer: "bank", owner: "alice" },
-      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" },
+      3 -> { amount: 100000000000, issuer: "bob", owner: "bob" }
     )
 }
 
@@ -127,25 +132,40 @@ An example execution:
 {
   Iou_acs:
     Map(
-      4 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bob" },
-      5 -> { amount: 10, currency: "alice", issuer: "alice", owner: "alice" }
+      4 ->
+        {
+          amount: 100000000000,
+          currency: "bank",
+          issuer: "bank",
+          owner: "bob"
+        },
+      5 ->
+        {
+          amount: 100000000000,
+          currency: "alice",
+          issuer: "alice",
+          owner: "alice"
+        }
     ),
   SloppyIou_acs:
     Map(
-      0 -> { amount: 10, issuer: "bob", owner: "bank" },
-      2 -> { amount: 10, issuer: "bank", owner: "alice" },
-      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" },
+      3 -> { amount: 100000000000, issuer: "bob", owner: "bob" }
     ),
   lastAction: "create Iou",
   lastActor: "alice",
   nextCid: 6,
   prev_Iou_acs:
-    Map(4 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bob" }),
+    Map(
+      4 ->
+        { amount: 100000000000, currency: "bank", issuer: "bank", owner: "bob" }
+    ),
   prev_SloppyIou_acs:
     Map(
-      0 -> { amount: 10, issuer: "bob", owner: "bank" },
-      2 -> { amount: 10, issuer: "bank", owner: "alice" },
-      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" },
+      3 -> { amount: 100000000000, issuer: "bob", owner: "bob" }
     )
 }
 
@@ -153,32 +173,51 @@ An example execution:
 {
   Iou_acs:
     Map(
-      5 -> { amount: 10, currency: "alice", issuer: "alice", owner: "alice" },
-      6 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bob" }
+      5 ->
+        {
+          amount: 100000000000,
+          currency: "alice",
+          issuer: "alice",
+          owner: "alice"
+        },
+      6 ->
+        { amount: 100000000000, currency: "bank", issuer: "bank", owner: "bob" }
     ),
   SloppyIou_acs:
     Map(
-      0 -> { amount: 10, issuer: "bob", owner: "bank" },
-      2 -> { amount: 10, issuer: "bank", owner: "alice" },
-      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" },
+      3 -> { amount: 100000000000, issuer: "bob", owner: "bob" }
     ),
   lastAction: "Iou.Asset.GiveAway",
   lastActor: "bob",
   nextCid: 7,
   prev_Iou_acs:
     Map(
-      4 -> { amount: 10, currency: "bank", issuer: "bank", owner: "bob" },
-      5 -> { amount: 10, currency: "alice", issuer: "alice", owner: "alice" }
+      4 ->
+        {
+          amount: 100000000000,
+          currency: "bank",
+          issuer: "bank",
+          owner: "bob"
+        },
+      5 ->
+        {
+          amount: 100000000000,
+          currency: "alice",
+          issuer: "alice",
+          owner: "alice"
+        }
     ),
   prev_SloppyIou_acs:
     Map(
-      0 -> { amount: 10, issuer: "bob", owner: "bank" },
-      2 -> { amount: 10, issuer: "bank", owner: "alice" },
-      3 -> { amount: 10, issuer: "bob", owner: "bob" }
+      0 -> { amount: 100000000000, issuer: "bob", owner: "bank" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "alice" },
+      3 -> { amount: 100000000000, issuer: "bob", owner: "bob" }
     )
 }
 
-[ok] No violation found (55022ms at 182 traces/second).
+[ok] No violation found (35056ms at 285 traces/second).
 Checked invariants: safeIou
 Trace length statistics: max=9, min=9, average=9.00
 You may increase --max-samples and --max-steps.

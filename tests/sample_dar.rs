@@ -290,6 +290,11 @@ fn quint_model_is_derived_from_the_compiled_choices() {
     let merge = action_block(&qnt, "SloppyIou_Merge");
     assert!(merge.contains(".keys().contains(a_other)"));
     assert!(merge.contains(".keys().exclude(Set(a_other))"));
+    // The merged-in contract comes from the argument, so the submitter must
+    // see it unless DISCLOSED (#13).
+    assert!(merge.contains(
+        "(DISCLOSED or a_other >= nextCid or Set(f24.issuer).union(Set(f24.owner)).exists(p => Set(actor).contains(p)))"
+    ));
     // Interface choices become actions of each implementing template, with
     // the controller taken from the interface instance.
     let give = action_block(&qnt, "Iou_Asset_GiveAway");
@@ -359,6 +364,12 @@ fn vault_model_is_derived_from_the_compiled_choices() {
     // division only fails in the else branch, so its zero check is
     // conditioned on that branch and the first deposit is possible.
     assert!(dep.contains("((x11.shares == 0) or not((x11.deposited == 0)))"));
+    // `amount * shares / deposited` on Decimals: fixed point, rounded half to
+    // even at scale 10 like Daml (#12).
+    assert!(dep.contains(
+        "roundHalfEven(roundHalfEven(f12.amount * x11.shares, 10000000000) * 10000000000, x11.deposited)"
+    ));
+    assert!(qnt.contains("pure val SCALE: int = 10000000000"));
     // AlwaysSplit has one Withdraw path (always split), Correct has two.
     let (_, rep) = run(&[
         "quint",
