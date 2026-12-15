@@ -22,6 +22,8 @@
 // - Time and Date are ints. `now` (getTime) is any value in TIMES, chosen per transaction.
 // - Records are Quint records, Optional is a set of at most one element, variants and
 //   enums are sum types. Nondeterministic lists have at most 2 elements, maps at most 1.
+// - Mode default: a choice that needs a value the evaluator cannot compute is left out
+//   of the model ("Not translated"); `--any-value` keeps it with an unknown value.
 module dar_audit_sample {
   pure val PARTIES: Set[str] = Set("alice", "bob", "bank")
   pure val AMOUNTS: Set[int] = Set(0, 10, 100)

@@ -389,16 +389,24 @@ hash, text processing, a field of a recursive type such as `AnyValue`) no
 longer drops the choice. It becomes a nondeterministic value of the right type
 (`nondet any12 = PARTIES.oneOf()`), an unknown condition becomes a
 nondeterministic boolean, and a `case` on an unknown value that decides which
-update runs may take any of its alternatives. The model can then do
+update runs may take any of its alternatives. Within the model's finite
+domains (`PARTIES`, `AMOUNTS`, `NUMS`, `TIMES`, contract ids up to `nextCid`,
+lists of at most 2 elements and maps of at most 1 entry) the model can then do
 everything the ledger can, and possibly more, so Quint may report false
 alarms there but no longer misses a violation that goes through such a value.
-The affected actions are listed as "Approximated" at the top of the module and
-in the `--report` output. Sorting or deduplicating a list of unknown length
+A violation that needs a value outside those domains (an amount of 7 when
+`AMOUNTS` is `0, 10, 100`, a Text that is not a party name) is still missed;
+widen the domains with `--parties` and `--amounts`. The header states the mode,
+the affected actions are listed as "Approximated" at the top of the module,
+and `--report` has `"any_value"` and `"approximated"`. Sorting or deduplicating a list of unknown length
 (`DA.List.sort`, `dedup`, `unique` and their `By`/`On` forms) is treated the
 same way: unrolling the sort would exhaust the evaluation budget, so its
-result is an unknown value. Limits of the translation itself (the evaluation
-budget, more than 64 paths, an expression too large, a template or interface
-implementation that is not in the DAR) still drop the choice.
+result is an unknown value (a list of known length, up to 100 elements, is
+sorted for real in both modes). Limits of the translation itself still drop
+the choice: the evaluation budget, more than 64 paths, an expression or list
+too large, code or a template that is not in the DAR or not modelled, an
+interface with no modelled implementation, and an unknown value of a generic
+type parameter.
 
 **Interfaces and other packages.** A choice that exercises, fetches or
 creates through an interface is split into one path per modelled template that
@@ -572,8 +580,9 @@ text building, hashing. Three things keep this from undermining the idea:
   dropped, and a walk over a symbolic list is cut after 4 elements, so Quint
   can *miss* a violation there. Both are listed at the top of the module. With
   `--any-value` an untranslatable value is replaced by a nondeterministic one
-  instead. Quint may then report false alarms there, but it can no longer miss
-  a real violation that goes through such a value. Choices that hit a limit
+  instead. Quint may then report false alarms there, but within the model's
+  finite domains it can no longer miss a real violation that goes through such
+  a value. Choices that hit a limit
   of the translation (evaluation budget, too many paths) are still dropped
   ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
 * **Lean covers the rest exactly.** Lean handles recursion and higher-order

@@ -157,7 +157,8 @@ enum V<'a> {
     /// records, ...): computed on concrete values, untranslatable otherwise.
     OrdPrim(BF, Rc<Vec<Th<'a>>>),
     /// A DA.List sort or dedup function (the value, its arity, the
-    /// arguments so far): run on a list of known length, unknown otherwise.
+    /// arguments so far): run on a list of known length (at most 100, the
+    /// list literal limit, with no conditional tail), unknown otherwise.
     /// Unrolling a merge sort over a symbolic list exhausts any budget.
     Sorting(Rc<V<'a>>, usize, Rc<Vec<Th<'a>>>),
     /// An update (not yet run) and the environment it closes over.
@@ -307,6 +308,18 @@ fn rescale(q: String, e: i128) -> String {
     }
 }
 
+/// Whether `q` mentions a type variable.
+fn has_var(q: &QTy) -> bool {
+    match q {
+        QTy::Var(_) => true,
+        QTy::Rec(fs) => fs.iter().any(|(_, t)| has_var(t)),
+        QTy::Opt(a) | QTy::List(a) => has_var(a),
+        QTy::Map(k, v) => has_var(k) || has_var(v),
+        QTy::Named(_, args) => args.iter().any(has_var),
+        _ => false,
+    }
+}
+
 /// DA.List functions that sort or deduplicate (see `V::Sorting`).
 fn is_sorting(key: &Key) -> bool {
     key.1 == "DA.List"
@@ -358,11 +371,22 @@ fn arity_of(p: P, t: &lf::Type) -> usize {
 }
 
 /// Reasons that are limits of the translation itself, not unknown values:
-/// --any-value does not approximate these.
+/// --any-value does not approximate these. Matched on the shape of each
+/// message, not on a word anywhere in it, because some messages carry
+/// identifiers from the DAR.
 fn is_limit(why: &str) -> bool {
-    ["budget", "paths", "too large", "not modelled", "implement"]
-        .iter()
-        .any(|l| why.contains(l))
+    why == "evaluation budget exhausted"
+        || why == "expression too large"
+        || why == "translation too large"
+        || why == "unsupported type (too large)"
+        || why == "list literal longer than 100"
+        || why == "party list longer than 100"
+        || (why.starts_with("more than ") && why.ends_with(" paths"))
+        || why.ends_with(" not in the DAR")
+        || why.ends_with(" is not modelled")
+        || why.starts_with("template not modelled")
+        || why.starts_with("no modelled template implements ")
+        || why.contains(" does not implement ")
 }
 
 fn quote(s: &str) -> String {
@@ -1079,10 +1103,10 @@ impl<'w, 'a> Ev<'w, 'a> {
 
     fn global(&self, p: P<'a>, v: &'a lf::ValueId) -> V<'a> {
         let key = p.value_ref(v).absolute(&p.id);
+        let cached = self.globals.borrow().get(&key).cloned();
         let th = {
-            let mut g = self.globals.borrow_mut();
-            match g.get(&key) {
-                Some(t) => t.clone(),
+            match cached {
+                Some(t) => t,
                 None => match self.w.value(p, v) {
                     Some((vp, def)) => match def.expr.as_ref() {
                         Some(e) if is_sorting(&key) => {
@@ -1091,18 +1115,20 @@ impl<'w, 'a> Ev<'w, 'a> {
                                 .as_ref()
                                 .and_then(|n| n.r#type.as_ref())
                                 .map_or(0, |t| arity_of(vp, t));
+                            // Evaluated with `globals` not borrowed: the
+                            // definition may refer to other globals.
                             let f = self.eval(vp, &None, e);
                             let t = if n == 0 {
                                 Th::done(f)
                             } else {
                                 Th::done(V::Sorting(Rc::new(f), n, Rc::new(vec![])))
                             };
-                            g.insert(key.clone(), t.clone());
+                            self.globals.borrow_mut().insert(key.clone(), t.clone());
                             t
                         }
                         Some(e) => {
                             let t = Th::todo(vp, &None, e);
-                            g.insert(key.clone(), t.clone());
+                            self.globals.borrow_mut().insert(key.clone(), t.clone());
                             t
                         }
                         None => return V::Opaque(format!("{}:{} has no body", key.1, key.2)),
@@ -1428,7 +1454,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                     return V::Sorting(f, n, Rc::new(all));
                 }
                 let rest = all.split_off(n);
-                let r = if self.known_length(self.force(&all[n - 1]), 16) {
+                let r = if self.known_length(self.force(&all[n - 1]), 100) {
                     self.apply((*f).clone(), all)
                 } else {
                     V::Opaque("sorting or deduplicating a list of unknown length".into())
@@ -1926,7 +1952,7 @@ impl<'w, 'a> Ev<'w, 'a> {
             None => V::Opaque("alternative without body".into()),
         };
         match s {
-            V::Opaque(r) if self.any_value && !is_limit(&r) && !alts.is_empty() => {
+            V::Opaque(r) if self.any_value && !is_limit(&r) => {
                 self.any_alt(p, env, r, alts)
             }
             V::Fail(_) | V::Opaque(_) => s,
@@ -1956,7 +1982,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                         V::Ite(q, mk(t), mk(f))
                     }
                     _ => match self.case_sym(p, env, &q, alts) {
-                        V::Opaque(r) if self.any_value && !is_limit(&r) && !alts.is_empty() => {
+                        V::Opaque(r) if self.any_value && !is_limit(&r) => {
                             self.any_alt(p, env, r, alts)
                         }
                         v => v,
@@ -2299,7 +2325,9 @@ impl<'w, 'a> Gen<'w, 'a> {
         match self.to_q(tx, v) {
             Err(why) => {
                 tx.steps.truncate(mark);
-                if !self.any_value || is_limit(&why) {
+                // A type variable has no domain: an unknown value of it
+                // would disable the action, so the choice is dropped.
+                if !self.any_value || is_limit(&why) || has_var(q) {
                     return Err(why);
                 }
                 {
@@ -2315,7 +2343,8 @@ impl<'w, 'a> Gen<'w, 'a> {
     }
 
     /// A nondeterministic value of type `q`, one `nondet` per leaf, so that
-    /// the simulator never enumerates a product of large domains.
+    /// the simulator does not enumerate a product of large domains (a
+    /// variant or enum still takes its whole domain).
     fn any_value_of(&self, tx: &mut Tx, q: &QTy) -> String {
         let pick = |tx: &mut Tx, set: String| {
             let v = self.fresh("any");
@@ -2331,9 +2360,13 @@ impl<'w, 'a> Gen<'w, 'a> {
                 format!("{{ {} }}", parts.join(", "))
             }
             QTy::List(a) => {
-                let empty = pick(tx, "Set(true, false)".into());
+                // At most 2 elements, like every nondeterministic list: the
+                // action is listed as bounded.
+                self.ev.bounded.set(true);
+                let n = pick(tx, "Set(0, 1, 2)".into());
                 let x = self.any_value_of(tx, a);
-                format!("(if ({empty}) [] else [{x}])")
+                let y = self.any_value_of(tx, a);
+                format!("[{x}, {y}].slice(0, {n})")
             }
             QTy::Opt(a) => {
                 let empty = pick(tx, "Set(true, false)".into());
@@ -2341,10 +2374,16 @@ impl<'w, 'a> Gen<'w, 'a> {
                 format!("(if ({empty}) Set() else Set({x}))")
             }
             QTy::Map(k, v) => {
+                // At most 1 entry, like every nondeterministic map.
+                self.ev.bounded.set(true);
                 let empty = pick(tx, "Set(true, false)".into());
                 let (x, y) = (self.any_value_of(tx, k), self.any_value_of(tx, v));
                 format!("(if ({empty}) Map() else Map({x} -> {y}))")
             }
+            // Any contract id the ledger could hold here, including those
+            // created earlier in this transaction and archived ones; the
+            // guards on its use decide whether it is active.
+            QTy::Cid(_) => pick(tx, format!("0.to(nextCid + {})", tx.created)),
             q => pick(tx, domain(self, q)),
         }
     }
@@ -3395,10 +3434,9 @@ fn generate_with<'a>(
     // A Quint expression for a nondeterministic value of type `q`. Small
     // types take one `nondet` over their whole domain. Lists, optionals and
     // maps whose domain would be large are built from nondeterministic
-    // elements instead, so that the simulator never enumerates a product of
+    // elements instead, so that the simulator does not enumerate a product of
     // large domains. Inside such a value (`split`), records are built field
-    // by field too: the simulator rebuilds a record domain on every pick,
-    // which made each step of a model with a list of records take seconds.
+    // by field too, so no record domain is enumerated either.
     fn leaf_expr(g: &Gen, name: &str, q: &QTy, split: bool, out: &mut Vec<(String, String)>) -> String {
         let pick = |out: &mut Vec<(String, String)>, n: String, d: String| {
             out.push((n.clone(), d));
@@ -3414,26 +3452,26 @@ fn generate_with<'a>(
                     .map(|(f, t)| format!(
                         "{}: {}",
                         fname(f),
-                        leaf_expr(g, &format!("{name}_{f}"), t, true, out)
+                        leaf_expr(g, &format!("{name}__{f}"), t, true, out)
                     ))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
             QTy::List(a) => {
-                let n = pick(out, format!("{name}_len"), "Set(0, 1, 2)".into());
-                let x = leaf_expr(g, &format!("{name}_0"), a, true, out);
-                let y = leaf_expr(g, &format!("{name}_1"), a, true, out);
+                let n = pick(out, format!("{name}__len"), "Set(0, 1, 2)".into());
+                let x = leaf_expr(g, &format!("{name}__0"), a, true, out);
+                let y = leaf_expr(g, &format!("{name}__1"), a, true, out);
                 format!("[{x}, {y}].slice(0, {n})")
             }
             QTy::Opt(a) => {
-                let b = pick(out, format!("{name}_none"), "Set(true, false)".into());
-                let x = leaf_expr(g, &format!("{name}_some"), a, true, out);
+                let b = pick(out, format!("{name}__none"), "Set(true, false)".into());
+                let x = leaf_expr(g, &format!("{name}__some"), a, true, out);
                 format!("(if ({b}) Set() else Set({x}))")
             }
             QTy::Map(k, v) => {
-                let b = pick(out, format!("{name}_empty"), "Set(true, false)".into());
-                let x = leaf_expr(g, &format!("{name}_k"), k, true, out);
-                let y = leaf_expr(g, &format!("{name}_v"), v, true, out);
+                let b = pick(out, format!("{name}__empty"), "Set(true, false)".into());
+                let x = leaf_expr(g, &format!("{name}__k"), k, true, out);
+                let y = leaf_expr(g, &format!("{name}__v"), v, true, out);
                 format!("(if ({b}) Map() else Map({x} -> {y}))")
             }
             _ => pick(out, name.to_string(), domain(g, q)),
@@ -3505,10 +3543,10 @@ fn generate_with<'a>(
     for ti in 0..g.tmpls.len() {
         let t = &g.tmpls[ti];
         let label = format!("create {}", t.name);
-        // The submitters are picked after the payload: when the signatories
-        // are not among them the action is disabled, and the simulator then
-        // retries the nondets declared last first, so a payload with many
-        // leaves no longer makes each step search all of its values.
+        // The submitters are picked after the payload. When the signatories
+        // are not among them the action is disabled and the simulator picks
+        // again; with `actor` first, a create with a list of records ran at
+        // 2 traces/s on samples/approx, with `actor` last at about 100.
         let mut nondets = vec![];
         let payload = leaves(&g, "v", &QTy::Rec(t.fields.clone()), &mut nondets);
         nondets.push(("actor".to_string(), "PARTIES".to_string()));
@@ -3521,6 +3559,10 @@ fn generate_with<'a>(
         g.ev.approx.borrow_mut().clear();
         g.ev.any_bools.borrow_mut().clear();
         g.ev.fuel.set(FUEL);
+        // A cached global may hold an `anyb` declared in another action.
+        if g.ev.any_value {
+            g.ev.globals.borrow_mut().clear();
+        }
         g.forks.set(0);
         if trace {
             eprintln!("lfaudit: {label}");
@@ -3653,6 +3695,9 @@ fn generate_with<'a>(
             g.ev.approx.borrow_mut().clear();
             g.ev.any_bools.borrow_mut().clear();
             g.ev.fuel.set(FUEL);
+            if g.ev.any_value {
+                g.ev.globals.borrow_mut().clear();
+            }
             g.forks.set(0);
             if trace {
                 eprintln!("lfaudit: {label}");
@@ -3789,6 +3834,19 @@ fn generate_with<'a>(
              //   `lastActors` records both.\n",
         );
     }
+    if opts.any_value {
+        s.push_str(
+            "// - Mode --any-value: a value or condition the evaluator cannot compute is any value of\n\
+             //   its type from the domains above (PARTIES, AMOUNTS, NUMS, TIMES, contract ids up to\n\
+             //   nextCid), so a violation that needs a value outside them is still missed. Limits of\n\
+             //   the translation (budget, paths, size, code not in the DAR) still drop the choice.\n",
+        );
+    } else {
+        s.push_str(
+            "// - Mode default: a choice that needs a value the evaluator cannot compute is left out\n\
+             //   of the model (\"Not translated\"); `--any-value` keeps it with an unknown value.\n",
+        );
+    }
     if !approximated.is_empty() {
         s.push_str(
             "//\n// Approximated (--any-value: values and conditions the evaluator cannot\n\
@@ -3801,7 +3859,8 @@ fn generate_with<'a>(
     if !bounded.is_empty() {
         let _ = writeln!(
             s,
-            "//\n// Bounded (paths through a symbolic list longer than {MAX_LIST} are left out):"
+            "//\n// Bounded (paths through a symbolic list longer than {MAX_LIST}, and unknown lists\n\
+             // longer than 2 or maps larger than 1 with --any-value, are left out):"
         );
         for b in &bounded {
             let _ = writeln!(s, "// - {b}");

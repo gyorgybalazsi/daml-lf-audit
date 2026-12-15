@@ -25,6 +25,8 @@
 // - --multi-party: each transaction has a second submitter, `coActor` (possibly the
 //   same party). Both authorize, at least one must see the exercised contract, and
 //   `lastActors` records both.
+// - Mode default: a choice that needs a value the evaluator cannot compute is left out
+//   of the model ("Not translated"); `--any-value` keeps it with an unknown value.
 module lfaudit_vault {
   pure val PARTIES: Set[str] = Set("alice", "bob", "bank")
   pure val AMOUNTS: Set[int] = Set(0, 10, 100)

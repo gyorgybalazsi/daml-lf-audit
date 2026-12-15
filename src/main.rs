@@ -346,6 +346,7 @@ fn main() -> Result<()> {
                             "package": main.name(),
                             "version": main.version(),
                             "package_id": main.id,
+                            "any_value": any_value,
                             "imported_templates": o.imported,
                             "bounded": o.bounded,
                             "approximated": o.approximated.iter()
