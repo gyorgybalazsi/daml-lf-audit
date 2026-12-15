@@ -432,7 +432,7 @@ traces, Quint 0.35, TypeScript backend) is in `samples/quint/out/`:
 |---|---|---|
 | `noMintSloppyIou` | ❌ violated | bob issues 10 to bank → bank runs **Duplicate** → bob's supply is 20 |
 | `noMintSloppyIouBesidesDuplicate` | ❌ violated | alice holds 10 from herself; bob issues alice an IOU for 0 → alice **Merges** her own IOU into bob's → bob's supply is 10 |
-| `noTheftSloppyIou` | ❌ violated | bob issues 100 to alice and 0 to bank → bank **Merges** alice's IOU into its own |
+| `noTheftSloppyIou` | ❌ violated | bob issues 100 to alice and 0 to bank → bank **Merges** alice's IOU into its own (bank must have been shown alice's IOU, see the disclosure limit below) |
 | `safeIou` (noMint + noTheft for `Iou`) | ✅ none found | 10,000 random runs of 8 steps |
 
 The two Merge attacks are why `caller-supplied-contract-id` is flagged. The
@@ -454,7 +454,17 @@ Limits:
   Symbolic checking with Apalache needs bounded integers ([#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3)).
 * Contract ids in choice arguments range over all active contracts, as if
   they had been disclosed. Set `DISCLOSED = true` to also let non-stakeholders
-  exercise choices.
+  exercise choices. A visibility guard for argument contract ids is
+  [#13](https://github.com/gyorgybalazsi/daml-lf-audit/issues/13).
+* A translated choice can still be narrower than the Daml code:
+  * Each transaction has one submitter, so a choice with several controllers
+    only fires when they are the same party. `--multi-party` adds a second
+    submitter (used by the vault benchmark).
+  * `Numeric` values are whole numbers, so division truncates and rounding
+    attacks are out of reach ([#12](https://github.com/gyorgybalazsi/daml-lf-audit/issues/12)).
+* Evaluation is lazy: a value that would throw but is never used does not
+  reject the transaction. The model then allows a little more than the
+  ledger, which can only add false alarms.
 * Replaying a counterexample on a real ledger is [#2](https://github.com/gyorgybalazsi/daml-lf-audit/issues/2).
 * Proving properties of the arithmetic in Lean is [#1](https://github.com/gyorgybalazsi/daml-lf-audit/issues/1).
 

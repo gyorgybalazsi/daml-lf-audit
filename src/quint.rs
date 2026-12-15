@@ -13,10 +13,19 @@
 //! the final contract maps. Paths that end in an exception are dropped
 //! (the transaction would be rejected).
 //!
-//! Anything the evaluator cannot follow (interfaces, keys, exceptions
-//! that are caught, text manipulation, ...) makes that action "not
-//! translated"; it is listed as a comment in the generated module, never
-//! silently approximated.
+//! Anything the evaluator cannot follow (contract keys, exceptions that are
+//! caught, text building, recursive types, ...) makes that action "not
+//! translated"; it is listed as a comment in the generated module.
+//!
+//! A translated action can still be narrower or wider than the Daml code,
+//! and the module header says where:
+//! - walks over symbolic lists are unrolled up to `MAX_LIST` elements
+//!   ("Bounded");
+//! - Numeric values are whole numbers, so division truncates;
+//! - one submitter per transaction, unless `--multi-party` adds a second;
+//! - evaluation is lazy, so a `let` whose value throws but is never used
+//!   does not reject the transaction (the model allows a little more than
+//!   the ledger, which can only add false alarms).
 
 use crate::archive::LoadedPackage;
 use crate::audit::World;
@@ -55,6 +64,9 @@ enum V<'a> {
     Some_(Th<'a>),
     Clo(Rc<Clo<'a>>),
     Prim(BF, Rc<Vec<Th<'a>>>),
+    /// `<`, `<=`, `>`, `>=` at a type Quint cannot order (text, parties,
+    /// records, ...): computed on concrete values, untranslatable otherwise.
+    OrdPrim(BF, Rc<Vec<Th<'a>>>),
     /// An update (not yet run) and the environment it closes over.
     Upd(P<'a>, Env<'a>, &'a lf::Update),
     /// `if cond then a else b` on a symbolic condition.
@@ -172,6 +184,24 @@ fn fname(s: &str) -> String {
         format!("{s}_")
     } else {
         s
+    }
+}
+
+/// Whether values of this type are Quint ints that `<` can compare:
+/// Int64, Numeric, Date and Timestamp. A type variable counts as an int
+/// (the comparison is then on whatever the caller passes).
+fn orders_as_int(p: P, t: &lf::Type) -> bool {
+    use lf::r#type::Sum as T;
+    use lf::BuiltinType as B;
+    match p.ty(t).sum.as_ref() {
+        Some(T::Builtin(b)) => matches!(
+            B::try_from(b.builtin),
+            Ok(B::Int64 | B::Numeric | B::Date | B::Timestamp)
+        ),
+        Some(T::Var(_)) => true,
+        // `Numeric n` is the builtin applied to a scale.
+        Some(T::Tapp(a)) => a.lhs.as_deref().is_some_and(|l| orders_as_int(p, l)),
+        _ => false,
     }
 }
 
@@ -838,7 +868,9 @@ impl<'w, 'a> Ev<'w, 'a> {
                     Some(t) => format!("{lit}.concat({t})"),
                 }
             }
-            V::Clo(_) | V::Prim(..) => return Err("a function value in the state".into()),
+            V::Clo(_) | V::Prim(..) | V::OrdPrim(..) => {
+                return Err("a function value in the state".into());
+            }
             V::Iface(..) => return Err("an interface value in the state".into()),
             V::Upd(..) => return Err("an update value in the state".into()),
         }))
@@ -980,7 +1012,29 @@ impl<'w, 'a> Ev<'w, 'a> {
                 let args = a.args.iter().map(|x| Th::todo(p, env, x)).collect();
                 self.apply(f, args)
             }
-            S::TyApp(a) => ev(&a.expr),
+            S::TyApp(a) => {
+                // Quint only orders ints, so an ordering builtin at another
+                // type must not reach the generated module.
+                let ord = a
+                    .expr
+                    .as_deref()
+                    .map(|x| p.expr(x))
+                    .and_then(|x| match &x.sum {
+                        Some(S::Builtin(b)) => match BF::try_from(*b) {
+                            Ok(bf @ (BF::Less | BF::LessEq | BF::Greater | BF::GreaterEq)) => {
+                                Some(bf)
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    });
+                match ord {
+                    Some(bf) if a.types.first().is_some_and(|t| !orders_as_int(p, t)) => {
+                        V::OrdPrim(bf, Rc::new(vec![]))
+                    }
+                    _ => ev(&a.expr),
+                }
+            }
             S::TyAbs(a) => ev(&a.body),
             S::Abs(a) => match a.body.as_deref() {
                 Some(body) => V::Clo(Rc::new(Clo {
@@ -1173,6 +1227,22 @@ impl<'w, 'a> Ev<'w, 'a> {
                         self.apply(r, rest)
                     }
                 }
+            }
+            V::OrdPrim(b, have) => {
+                let mut all = (*have).clone();
+                all.extend(args);
+                if all.len() < 2 {
+                    return V::OrdPrim(b, Rc::new(all));
+                }
+                let rest = all.split_off(2);
+                let r = match self.builtin(b, &all) {
+                    v @ (V::Bool(_) | V::Fail(_) | V::Opaque(_)) => v,
+                    _ => V::Opaque(format!(
+                        "{} on text, parties or structured values",
+                        b.as_str_name()
+                    )),
+                };
+                self.apply(r, rest)
             }
             V::Ite(c, a, b) => V::Ite(
                 c,
@@ -3009,7 +3079,8 @@ fn generate_with<'a>(
          //   contract's signatories plus the controllers. Fetches need a stakeholder among them.\n\
          // - The submitter must be a stakeholder of the exercised contract unless DISCLOSED.\n\
          // - Contract ids passed in choice arguments range over all active contracts.\n\
-         // - `ensure`, `assert` and every other exception reject the transaction.\n\
+         // - `ensure`, `assert` and every other exception reject the transaction. Evaluation\n\
+         //   is lazy: a value that would throw but is never used does not reject it.\n\
          // - Parties and Text are str; Numeric and Int are int (no fractions; division truncates).\n\
          // - Time and Date are ints. `now` (getTime) is any value in TIMES, chosen per transaction.\n\
          // - Records are Quint records, Optional is a set of at most one element, variants and\n\
