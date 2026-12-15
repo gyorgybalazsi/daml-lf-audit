@@ -448,3 +448,175 @@ fn any_value_changes_nothing_that_is_fully_translated() {
     let rep: serde_json::Value = serde_json::from_str(&rep).unwrap();
     assert_eq!(rep["approximated"], serde_json::json!([]));
 }
+
+fn approx_dar() -> PathBuf {
+    root().join("samples/approx/lfaudit-approx-1.0.0.dar")
+}
+
+fn report(args: &[&str]) -> serde_json::Value {
+    let (code, rep) = run(args);
+    assert_eq!(code, 0);
+    serde_json::from_str(&rep).unwrap()
+}
+
+#[test]
+fn any_value_keeps_the_choices_the_default_drops() {
+    let dar = approx_dar();
+    let dar = dar.to_str().unwrap();
+    let pairs = |rep: &serde_json::Value, key: &str, why: &str| -> serde_json::Value {
+        rep[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| {
+                let w = if d[why].is_array() { &d[why][0] } else { &d[why] };
+                serde_json::json!([d["action"], w])
+            })
+            .collect::<Vec<_>>()
+            .into()
+    };
+    let unknown = serde_json::json!([
+        ["Locker.Prune", "recursive data type Shape"],
+        ["Locker.TakeSmallest", "sorting or deduplicating a list of unknown length"],
+        ["Locker.Unlock", "builtin SHA256_TEXT"],
+    ]);
+    let budget = serde_json::json!(["Locker.PayCountdown", "evaluation budget exhausted"]);
+
+    // Default: each Locker choice that needs a value the evaluator cannot
+    // compute is dropped, and so is the one that exhausts the budget.
+    let (code, qnt) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    let saved = std::fs::read_to_string(root().join("samples/approx/approx.qnt")).unwrap();
+    assert_eq!(qnt, saved, "samples/approx/approx.qnt is stale");
+    assert!(!qnt.contains("action Locker_Unlock"));
+    let rep = report(&["quint", "--report", dar]);
+    let mut want = unknown.as_array().unwrap().clone();
+    want.insert(2, budget.clone());
+    assert_eq!(pairs(&rep, "dropped", "reason"), serde_json::Value::from(want));
+    assert_eq!(rep["approximated"], serde_json::json!([]));
+
+    // --any-value: the same choices are kept and listed as approximated. The
+    // budget is a limit of the translation, so PayCountdown is still dropped.
+    let (code, qnt) = run(&["quint", "--any-value", dar]);
+    assert_eq!(code, 0);
+    let saved = std::fs::read_to_string(root().join("samples/approx/approx_any.qnt")).unwrap();
+    assert_eq!(qnt, saved, "samples/approx/approx_any.qnt is stale");
+    assert!(qnt.contains("// Approximated (--any-value"));
+    assert!(!qnt.contains("action Locker_PayCountdown"));
+    let rep = report(&["quint", "--any-value", "--report", dar]);
+    assert_eq!(pairs(&rep, "dropped", "reason"), serde_json::json!([budget]));
+    assert_eq!(pairs(&rep, "approximated", "why"), unknown);
+    // The hash comparison becomes an unknown condition.
+    let unlock = action_block(&qnt, "Locker_Unlock");
+    let b = any_bool(unlock);
+    assert!(unlock.contains(&format!("{b},")));
+    // `case shape of` on a recursive value may take either alternative, so
+    // Prune has two paths: one creates a Payout, one does not.
+    let prune = action_block(&qnt, "Locker_Prune");
+    let b = any_bool(prune);
+    assert!(prune.contains(&format!("{b},")) && prune.contains(&format!("not({b}),")));
+    assert_eq!(prune.matches("Payout_acs.put(").count(), 1);
+    // `case sort amounts of`: the empty-list alternative aborts, the other
+    // pays out an unknown amount.
+    let take = action_block(&qnt, "Locker_TakeSmallest");
+    assert!(take.contains(&format!("not({}),", any_bool(take))));
+    let amount = take.split("amount: ").nth(1).unwrap().split(' ').next().unwrap();
+    assert!(amount.starts_with("any"), "{take}");
+    assert!(take.contains(&format!("nondet {amount} = AMOUNTS.oneOf()")));
+    // Sorting a list of known length runs the real sort, in both modes.
+    let fixed = action_block(&qnt, "Locker_TakeSmallestFixed");
+    assert!(fixed.contains("amount: 1 }") && !fixed.contains("any"));
+    assert!(action_block(&saved_default(), "Locker_TakeSmallestFixed").contains("amount: 1 }"));
+    // A list of records with more than 1000 possible values is built element
+    // by element, and each record field by field, instead of enumerating
+    // every list.
+    let book = action_block(&qnt, "create_Book");
+    assert!(book.contains("nondet v_entries_len = Set(0, 1, 2).oneOf()"));
+    assert!(book.contains("nondet v_entries_1_price = AMOUNTS.oneOf()"));
+    assert!(book.contains(
+        "entries: [{ from_: v_entries_0_from, to: v_entries_0_to, qty: v_entries_0_qty, price: v_entries_0_price }, { from_: v_entries_1_from, to: v_entries_1_to, qty: v_entries_1_qty, price: v_entries_1_price }].slice(0, v_entries_len)"
+    ));
+    assert!(!book.contains("DOM"));
+    let paths = |a: &str| {
+        rep["translated"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["action"] == a)
+            .unwrap()["paths"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(paths("Locker.Prune"), 2);
+    assert_eq!(paths("Locker.TakeSmallest"), 1);
+}
+
+/// The one nondeterministic `anyb_N` boolean an action declares.
+fn any_bool(block: &str) -> &str {
+    let decl: Vec<&str> = block
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("nondet "))
+        .filter_map(|l| l.strip_suffix(" = Set(true, false).oneOf()"))
+        .filter(|n| n.starts_with("anyb_"))
+        .collect();
+    assert_eq!(decl.len(), 1, "{block}");
+    decl[0]
+}
+
+fn saved_default() -> String {
+    std::fs::read_to_string(root().join("samples/approx/approx.qnt")).unwrap()
+}
+
+/// The point of --any-value: a property that holds only because the default
+/// dropped the choices that break it is violated once they are kept. Runs
+/// only when QUINT is set.
+#[test]
+fn quint_finds_what_dropped_choices_hide() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let src = root().join("samples/approx");
+    let check = |model: &str, inv: &str| {
+        // props.qnt imports "./approx", so each model runs in its own copy.
+        let dir = root().join("target/approx-test").join(model);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(src.join("props.qnt"), dir.join("props.qnt")).unwrap();
+        std::fs::copy(src.join(model), dir.join("approx.qnt")).unwrap();
+        let out = Command::new(quint[0])
+            .args(&quint[1..])
+            .current_dir(&dir)
+            .args(["run", "props.qnt", "--main=props"])
+            .arg(format!("--invariant={inv}"))
+            .args([
+                "--max-steps=4",
+                "--max-samples=2000",
+                "--backend=typescript",
+                "--seed=7",
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    for inv in ["onlyGuardianRemovesLocker", "payoutsAreSelfIssued"] {
+        let r = check("approx.qnt", inv);
+        assert!(r.contains("[ok] No violation found"), "{r}");
+    }
+    // The violating step is one of the choices only --any-value keeps.
+    let culprit = |r: &str| {
+        r.lines()
+            .filter_map(|l| l.trim().strip_prefix("lastAction: "))
+            .last()
+            .map(|a| a.trim_end_matches(',').trim_matches('"').to_string())
+            .unwrap_or_default()
+    };
+    let r = check("approx_any.qnt", "onlyGuardianRemovesLocker");
+    assert!(r.contains("❌ onlyGuardianRemovesLocker"), "{r}");
+    let c = culprit(&r);
+    assert!(["Locker.Unlock", "Locker.TakeSmallest", "Locker.Prune"].contains(&c.as_str()), "{c}: {r}");
+    let r = check("approx_any.qnt", "payoutsAreSelfIssued");
+    assert!(r.contains("❌ payoutsAreSelfIssued"), "{r}");
+    let c = culprit(&r);
+    assert!(["Locker.TakeSmallest", "Locker.Prune"].contains(&c.as_str()), "{c}: {r}");
+}

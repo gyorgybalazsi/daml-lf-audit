@@ -1,0 +1,89 @@
+module Approx where
+
+import DA.List (sort)
+import DA.Text (sha256)
+
+-- A recursive type: Quint cannot represent it, so the model sees an opaque value.
+data Shape = Leaf | Node with left : Shape; size : Int; right : Shape
+  deriving (Eq, Show)
+
+-- Each choice below needs a value the evaluator cannot compute. Without
+-- --any-value each one is left out of the model; with it, each is kept and
+-- the unknown value becomes a nondeterministic one.
+template Locker
+  with
+    guardian : Party
+    owner : Party
+    secretHash : Text
+    amounts : [Int]
+    shape : Shape
+  where
+    signatory guardian
+    observer owner
+
+    -- A hash: the owner may unlock (archive) the locker with the right secret.
+    choice Unlock : ()
+      with
+        secret : Text
+      controller owner
+      do
+        assertMsg "wrong secret" (sha256 secret == secretHash)
+
+    -- Sorting a list of unknown length decides what is paid out.
+    choice TakeSmallest : ContractId Payout
+      controller owner
+      do
+        case sort amounts of
+          [] -> abort "nothing to take"
+          x :: _ -> create Payout with guardian; owner; amount = x
+
+    -- Sorting a list of known length runs the real sort: nothing to
+    -- approximate. The guardian pays itself, so the properties in
+    -- samples/approx/props.qnt hold for this choice.
+    choice TakeSmallestFixed : ContractId Payout
+      controller guardian
+      do
+        case sort [3, 1, 2] of
+          [] -> abort "nothing to take"
+          x :: _ -> create Payout with guardian; owner = guardian; amount = x
+
+    -- Exhausting the evaluation budget is a limit of the translation, not an
+    -- unknown value: the choice is left out even with --any-value.
+    choice PayCountdown : ContractId Payout
+      controller owner
+      do
+        create Payout with guardian; owner; amount = countDown 1000000
+
+    -- A case on a recursive value decides which update runs.
+    choice Prune : ()
+      controller owner
+      do
+        case shape of
+          Leaf -> pure ()
+          Node {} -> do
+            _ <- create Payout with guardian; owner; amount = 1
+            pure ()
+
+-- A loop much longer than the evaluator's budget.
+countDown : Int -> Int
+countDown n = if n <= 0 then 0 else countDown (n - 1)
+
+-- A list of these has more than 1000 possible values (with at most 2
+-- elements), so a nondeterministic one is built element by element.
+data Entry = Entry with from : Party; to : Party; qty : Int; price : Int
+  deriving (Eq, Show)
+
+template Book
+  with
+    guardian : Party
+    entries : [Entry]
+  where
+    signatory guardian
+
+template Payout
+  with
+    guardian : Party
+    owner : Party
+    amount : Int
+  where
+    signatory guardian, owner
