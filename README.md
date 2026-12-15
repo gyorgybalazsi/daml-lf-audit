@@ -393,7 +393,10 @@ update runs may take any of its alternatives. The model can then do
 everything the ledger can, and possibly more, so Quint may report false
 alarms there but no longer misses a violation that goes through such a value.
 The affected actions are listed as "Approximated" at the top of the module and
-in the `--report` output. Limits of the translation itself (the evaluation
+in the `--report` output. Sorting or deduplicating a list of unknown length
+(`DA.List.sort`, `dedup`, `unique` and their `By`/`On` forms) is treated the
+same way: unrolling the sort would exhaust the evaluation budget, so its
+result is an unknown value. Limits of the translation itself (the evaluation
 budget, more than 64 paths, an expression too large, a template or interface
 implementation that is not in the DAR) still drop the choice.
 
@@ -561,8 +564,9 @@ text building, hashing. Three things keep this from undermining the idea:
 * **Most of it is evaluated away.** The generator does not translate Daml
   functions one by one. It runs each choice symbolically, so helpers,
   type-class dictionaries, and `map` or `foldl` with a known function over a
-  list of known length simply disappear into plain Quint. This is how Splice
-  went from 0 to 180 of 355 business choices translated
+  list of known length simply disappear into plain Quint. This is how, across
+  Splice's 34 main packages, business choices translated went from 0 to 184
+  of 355, and to 210 with `--any-value`
   ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
 * **What is left can be approximated soundly.** By default such a choice is
   dropped, and a walk over a symbolic list is cut after 4 elements, so Quint
