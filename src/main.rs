@@ -71,6 +71,12 @@ enum Cmd {
         /// with two controllers can be exercised by two different parties.
         #[arg(long)]
         multi_party: bool,
+        /// Replace values the evaluator cannot compute (hashes, text
+        /// processing, recursive types, ...) by nondeterministic values
+        /// instead of leaving the choice out. The model can then do more
+        /// than the ledger, never less.
+        #[arg(long)]
+        any_value: bool,
         /// Write the module here instead of stdout.
         #[arg(short, long)]
         out: Option<PathBuf>,
@@ -305,6 +311,7 @@ fn main() -> Result<()> {
             parties,
             amounts,
             multi_party,
+            any_value,
             out,
             report,
         } => {
@@ -331,6 +338,7 @@ fn main() -> Result<()> {
                             amounts,
                             source,
                             multi_party,
+                            any_value,
                         },
                     )
                     .map(|o| {
@@ -340,6 +348,9 @@ fn main() -> Result<()> {
                             "package_id": main.id,
                             "imported_templates": o.imported,
                             "bounded": o.bounded,
+                            "approximated": o.approximated.iter()
+                                .map(|(a, w)| serde_json::json!({"action": a, "why": w}))
+                                .collect::<Vec<_>>(),
                             "translated": o.translated.iter()
                                 .map(|(a, n)| serde_json::json!({"action": a, "paths": n}))
                                 .collect::<Vec<_>>(),

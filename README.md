@@ -382,9 +382,20 @@ numerics with more than 10 decimals and listing a map's keys
 **The whole choice is then left out of the model.** Quint can't take a
 dropped choice, so it can miss a violation that goes through one. A clean
 result only covers the translated choices; always read the "not translated"
-list ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6) tracks
-replacing dropped parts with "any value", which would make the model safe to
-rely on).
+list.
+
+**`--any-value`.** With this flag, a value the evaluator cannot compute (a
+hash, text processing, a field of a recursive type such as `AnyValue`) no
+longer drops the choice. It becomes a nondeterministic value of the right type
+(`nondet any12 = PARTIES.oneOf()`), an unknown condition becomes a
+nondeterministic boolean, and a `case` on an unknown value that decides which
+update runs may take any of its alternatives. The model can then do
+everything the ledger can, and possibly more, so Quint may report false
+alarms there but no longer misses a violation that goes through such a value.
+The affected actions are listed as "Approximated" at the top of the module and
+in the `--report` output. Limits of the translation itself (the evaluation
+budget, more than 64 paths, an expression too large, a template or interface
+implementation that is not in the DAR) still drop the choice.
 
 **Interfaces and other packages.** A choice that exercises, fetches or
 creates through an interface is split into one path per modelled template that
@@ -454,8 +465,9 @@ it with `Redeem`, whose controller is a choice argument
 
 Limits:
 
-* Choices the evaluator can't translate are dropped, not approximated, so
-  Quint may miss violations that go through them. In the sample nothing is
+* Choices the evaluator can't translate are dropped, so Quint may miss
+  violations that go through them. `--any-value` approximates unknown values
+  instead, but not choices that hit the evaluation budget or path limit. In the sample nothing is
   dropped; on Splice, see the coverage numbers in
   [#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6).
 * Where a choice walks a symbolic list (a recursive function or a fold whose
@@ -552,12 +564,13 @@ text building, hashing. Three things keep this from undermining the idea:
   list of known length simply disappear into plain Quint. This is how Splice
   went from 0 to 180 of 355 business choices translated
   ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
-* **What is left can be approximated soundly.** Today such a choice is
+* **What is left can be approximated soundly.** By default such a choice is
   dropped, and a walk over a symbolic list is cut after 4 elements, so Quint
-  can *miss* a violation there. Both are listed at the top of the module. The
-  planned "any value" mode replaces the untranslatable part with a
-  nondeterministic result instead. Quint may then report false alarms, but it
-  can no longer miss a real violation
+  can *miss* a violation there. Both are listed at the top of the module. With
+  `--any-value` an untranslatable value is replaced by a nondeterministic one
+  instead. Quint may then report false alarms there, but it can no longer miss
+  a real violation that goes through such a value. Choices that hit a limit
+  of the translation (evaluation budget, too many paths) are still dropped
   ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
 * **Lean covers the rest exactly.** Lean handles recursion and higher-order
   functions natively, so a choice that Quint can only approximate, or a false
@@ -597,7 +610,7 @@ lfaudit manifest <dar|dalf>                      zip entries, manifest, packages
 lfaudit inspect  <dar|dalf> [--package NAME|ID] [--detail -2..1] [--width N]
 lfaudit raw      <dar|dalf> [--package NAME|ID] [--envelope]
 lfaudit check    <dar|dalf> [--all] [--json] [--fail-on SEVERITY]
-lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--report] [-o FILE]
+lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--report] [-o FILE]
 ```
 
 The protos are compiled at build time by [`protox`](https://crates.io/crates/protox)

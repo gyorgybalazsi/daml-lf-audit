@@ -430,3 +430,21 @@ fn quint_tells_the_vault_variants_apart() {
         "{r}"
     );
 }
+
+#[test]
+fn any_value_changes_nothing_that_is_fully_translated() {
+    // The sample and the vault have nothing to approximate, so --any-value
+    // must give the same models, and the report lists no approximated action.
+    let (code, qnt) = run(&["quint", "--any-value", sample_dar().to_str().unwrap()]);
+    assert_eq!(code, 0);
+    let saved = std::fs::read_to_string(root().join("samples/quint/dar_audit_sample.qnt")).unwrap();
+    assert_eq!(qnt, saved);
+    let (_, rep) = run(&[
+        "quint",
+        "--any-value",
+        "--report",
+        sample_dar().to_str().unwrap(),
+    ]);
+    let rep: serde_json::Value = serde_json::from_str(&rep).unwrap();
+    assert_eq!(rep["approximated"], serde_json::json!([]));
+}
