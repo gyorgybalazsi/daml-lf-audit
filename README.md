@@ -30,34 +30,43 @@ This is a research prototype, started in November 2026. What it shows so far:
 
 * **The decoder agrees with the compiler.** `lfaudit inspect` reproduces
   `damlc inspect` token for token on the sample package, an LF 2.dev build and
-  all of `daml-stdlib` (section 3).
+  all of `daml-stdlib` (section 3). Only Daml-LF 2 (Daml SDK 3.x) is decoded.
 * **The static checks find the planted bugs.** On the sample, all five planted
   bugs are reported at the right source lines, with no finding on the safe
-  `Iou` (section 4).
-* **Generated Quint models find real attacks without a hand-written model.**
-  Only the properties are written by hand. On the sample, Quint turns the
-  planted bugs into concrete attacks: a `Duplicate` that mints, a `Merge` that
-  mints for another issuer, and a `Redeem` by a party that only saw the
-  contract. On our own vault benchmark, it tells both buggy variants apart
-  from the correct one: one leaves a duplicate vault, the other can never be
-  emptied (section 5).
-* **On real code it covers a growing share.** Across the 34 main packages of
-  Canton Network's [Splice](https://github.com/canton-network/splice),
-  `lfaudit quint` models 184 of 355 business choices, and 210 with
-  `--any-value`, up from 0 at the start
-  ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
+  `Iou` (section 4). On real code they map the attack surface rather than
+  decide what is a bug: most of what they flag in Splice is by design.
+* **Generated Quint models turn bugs into concrete attack traces.** The
+  choices are never modelled by hand. The properties are, and for the vault
+  benchmark so are its start state and step. On the sample, Quint finds a
+  `Duplicate` that mints, and a `Merge` that mints for another issuer. When
+  contracts are shared by explicit disclosure, it also finds a `Redeem` by a
+  party that only saw the contract. On our own vault benchmark, it tells both
+  buggy variants apart from the correct one. One leaves a duplicate vault. The
+  other was never emptied in 2,000 random runs, while the correct one was
+  (section 5).
+* **On real code, a growing share of the choices is translated.** Across the
+  34 main packages of Canton Network's
+  [Splice](https://github.com/canton-network/splice), `lfaudit quint`
+  translates 184 of 355 business choices into the model, up from 0 at the
+  start. With `--any-value`, which approximates values it cannot compute, the
+  number is 210 ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
+  No properties have been checked on Splice yet.
 
 Still open:
 
 * **Whether it scales to a whole real application is unproven.** 145 Splice
   business choices are still left out of the model, and a choice left out can
   hide a violation. The plan to close that gap is at the end of section 5.
-  Models the size of Splice are also slow for Quint to load.
+  The models are also large: one Splice package gives 7.8 MB of Quint, which
+  Quint's typechecker did not finish in 50 minutes
+  ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
 * **A clean Quint result is evidence, not proof.** The simulator samples
   random runs. Proofs for every input are planned through Lean
   ([#1](https://github.com/gyorgybalazsi/daml-lf-audit/issues/1)).
-* **Some of Daml's main bug classes are not modelled yet:** whose authority
-  each nested action uses, and divulgence
+* **Authorization is enforced, but not yet recorded.** Every action in the
+  model is guarded by Daml's authorization rules. The model does not yet
+  record whose authority each nested action used, or who learns which
+  contract through divulgence, so properties about those cannot be written yet
   ([#9](https://github.com/gyorgybalazsi/daml-lf-audit/issues/9)).
 
 The open work is tracked in the
