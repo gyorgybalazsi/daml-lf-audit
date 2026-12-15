@@ -576,15 +576,26 @@ text building, hashing. Three things keep this from undermining the idea:
   Splice's 34 main packages, business choices translated went from 0 to 184
   of 355, and to 210 with `--any-value`
   ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
-* **What is left can be approximated soundly.** By default such a choice is
-  dropped, and a walk over a symbolic list is cut after 4 elements, so Quint
-  can *miss* a violation there. Both are listed at the top of the module. With
-  `--any-value` an untranslatable value is replaced by a nondeterministic one
-  instead. Quint may then report false alarms there, but within the model's
-  finite domains it can no longer miss a real violation that goes through such
-  a value. Choices that hit a limit
-  of the translation (evaluation budget, too many paths) are still dropped
-  ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
+* **What is left can be approximated soundly.** The two modes fail in
+  opposite directions. By default a choice the evaluator cannot fully compute
+  (a hash, a sort of a list of unknown length) is dropped, and a walk over a
+  symbolic list is cut after 4 elements. Everything Quint then reports is
+  something the real code can do, so there are no false alarms, but the model
+  does strictly less than the ledger: a property can hold only because the
+  choice that would break it was dropped. Both are listed at the top of the
+  module. With `--any-value` the value the evaluator cannot compute is
+  replaced by any value of its type instead. Within the model's finite
+  domains the model can then do at least everything the ledger can, so Quint
+  cannot miss a violation that goes through such a value. In exchange it may
+  report violations the real code cannot produce, because the real hash or
+  sort would never give that value. So the default suits confirming a
+  finding, and `--any-value` suits asking whether a contract is safe.
+  Choices that hit a limit of the translation (evaluation budget, too many
+  paths) are still dropped in both modes, and so, for now, are values of a
+  recursive data type
+  ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) and an
+  `if` whose branch fails inside an expression
+  ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)).
 * **Lean covers the rest exactly.** Lean handles recursion and higher-order
   functions natively, so a choice that Quint can only approximate, or a false
   alarm, can be settled with a proof
