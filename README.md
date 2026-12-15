@@ -390,7 +390,7 @@ longer drops the choice. It becomes a nondeterministic value of the right type
 (`nondet any12 = PARTIES.oneOf()`), an unknown condition becomes a
 nondeterministic boolean, and a `case` on an unknown value that decides which
 update runs may take any of its alternatives. Within the model's finite
-domains (`PARTIES`, `AMOUNTS`, `NUMS`, `TIMES`, contract ids up to `nextCid`,
+domains (`PARTIES`, `AMOUNTS`, `NUMS`, `TIMES`, any contract id so far,
 lists of at most 2 elements and maps of at most 1 entry) the model can then do
 everything the ledger can, and possibly more, so Quint may report false
 alarms there but no longer misses a violation that goes through such a value.

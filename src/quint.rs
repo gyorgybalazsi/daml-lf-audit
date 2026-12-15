@@ -383,6 +383,7 @@ fn is_limit(why: &str) -> bool {
         || why == "party list longer than 100"
         || (why.starts_with("more than ") && why.ends_with(" paths"))
         || why.ends_with(" not in the DAR")
+        || (why.starts_with("unsupported type (") && why.ends_with(" not in the DAR)"))
         || why.ends_with(" is not modelled")
         || why.starts_with("template not modelled")
         || why.starts_with("no modelled template implements ")
@@ -3837,8 +3838,8 @@ fn generate_with<'a>(
     if opts.any_value {
         s.push_str(
             "// - Mode --any-value: a value or condition the evaluator cannot compute is any value of\n\
-             //   its type from the domains above (PARTIES, AMOUNTS, NUMS, TIMES, contract ids up to\n\
-             //   nextCid), so a violation that needs a value outside them is still missed. Limits of\n\
+             //   its type from the domains above (PARTIES, AMOUNTS, NUMS, TIMES, any contract id\n\
+             //   so far), so a violation that needs a value outside them is still missed. Limits of\n\
              //   the translation (budget, paths, size, code not in the DAR) still drop the choice.\n",
         );
     } else {

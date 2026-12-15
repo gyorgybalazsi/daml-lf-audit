@@ -23,8 +23,8 @@
 // - Records are Quint records, Optional is a set of at most one element, variants and
 //   enums are sum types. Nondeterministic lists have at most 2 elements, maps at most 1.
 // - Mode --any-value: a value or condition the evaluator cannot compute is any value of
-//   its type from the domains above (PARTIES, AMOUNTS, NUMS, TIMES, contract ids up to
-//   nextCid), so a violation that needs a value outside them is still missed. Limits of
+//   its type from the domains above (PARTIES, AMOUNTS, NUMS, TIMES, any contract id
+//   so far), so a violation that needs a value outside them is still missed. Limits of
 //   the translation (budget, paths, size, code not in the DAR) still drop the choice.
 //
 // Approximated (--any-value: values and conditions the evaluator cannot
