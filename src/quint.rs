@@ -311,8 +311,17 @@ fn rescale(q: String, e: i128) -> String {
 fn is_sorting(key: &Key) -> bool {
     key.1 == "DA.List"
         && [
-            "sort", "sortBy", "sortOn", "dedup", "dedupBy", "dedupOn", "dedupSort",
-            "dedupSortBy", "unique", "uniqueBy", "uniqueOn",
+            "sort",
+            "sortBy",
+            "sortOn",
+            "dedup",
+            "dedupBy",
+            "dedupOn",
+            "dedupSort",
+            "dedupSortBy",
+            "unique",
+            "uniqueBy",
+            "uniqueOn",
         ]
         .contains(&key.2.as_str())
 }
@@ -329,12 +338,16 @@ fn arity_of(p: P, t: &lf::Type) -> usize {
             // ((->) x) y
             match (a.lhs.as_deref().map(|l| p.ty(l)), a.rhs.as_deref()) {
                 (Some(l), Some(r)) => match l.sum.as_ref() {
-                    Some(T::Tapp(inner)) => match inner.lhs.as_deref().map(|x| p.ty(x).sum.as_ref()) {
-                        Some(Some(T::Builtin(b))) if b.builtin == lf::BuiltinType::Arrow as i32 => {
-                            1 + arity_of(p, r)
+                    Some(T::Tapp(inner)) => {
+                        match inner.lhs.as_deref().map(|x| p.ty(x).sum.as_ref()) {
+                            Some(Some(T::Builtin(b)))
+                                if b.builtin == lf::BuiltinType::Arrow as i32 =>
+                            {
+                                1 + arity_of(p, r)
+                            }
+                            _ => 0,
                         }
-                        _ => 0,
-                    },
+                    }
                     _ => 0,
                 },
                 _ => 0,
@@ -1846,6 +1859,50 @@ impl<'w, 'a> Ev<'w, 'a> {
         }
     }
 
+    /// --any-value: a `case` on a value that is unknown (or that Quint
+    /// cannot inspect) takes any of its alternatives.
+    fn any_alt(&self, p: P<'a>, env: &Env<'a>, r: String, alts: &'a [lf::CaseAlt]) -> V<'a> {
+        use lf::case_alt::Sum as A;
+        let body = |a: &'a lf::CaseAlt, env: &Env<'a>| match a.body.as_ref() {
+            Some(b) => self.eval(p, env, b),
+            None => V::Opaque("alternative without body".into()),
+        };
+        // Any alternative; what its pattern binds is unknown too.
+        let unknown = || Th::done(V::Opaque(r.clone()));
+        let bind = |a: &'a lf::CaseAlt| -> Env<'a> {
+            match a.sum.as_ref() {
+                Some(A::Variant(x)) => extend(env, p.id(x.binder_interned_str), unknown()),
+                Some(A::Cons(x)) => {
+                    let e = extend(env, p.id(x.var_head_interned_str), unknown());
+                    extend(&e, p.id(x.var_tail_interned_str), unknown())
+                }
+                Some(A::OptionalSome(x)) => extend(env, p.id(x.var_body_interned_str), unknown()),
+                _ => env.clone(),
+            }
+        };
+        let results: Vec<V<'a>> = alts.iter().map(|a| body(a, &bind(a))).collect();
+        // A plain value stays unknown: it becomes a nondeterministic
+        // value where the model uses it. Only a choice between
+        // updates needs a nondeterministic branch here.
+        if !results.iter().any(|v| matches!(v, V::Upd(..))) {
+            return V::Opaque(r);
+        }
+        {
+            let mut a = self.approx.borrow_mut();
+            if !a.contains(&r) {
+                a.push(r.clone());
+            }
+        }
+        let mut it = results.into_iter().rev();
+        let mut v = it.next().unwrap();
+        for alt in it {
+            let b = self.fresh("anyb");
+            self.any_bools.borrow_mut().push(b.clone());
+            v = V::Ite(b, Th::done(alt), Th::done(v));
+        }
+        v
+    }
+
     /// Whether `v` is a list whose length is known (at most `max`).
     fn known_length(&self, v: V<'a>, max: usize) -> bool {
         let mut cur = v;
@@ -1870,42 +1927,7 @@ impl<'w, 'a> Ev<'w, 'a> {
         };
         match s {
             V::Opaque(r) if self.any_value && !is_limit(&r) && !alts.is_empty() => {
-                // Any alternative; what its pattern binds is unknown too.
-                let unknown = || Th::done(V::Opaque(r.clone()));
-                let bind = |a: &'a lf::CaseAlt| -> Env<'a> {
-                    match a.sum.as_ref() {
-                        Some(A::Variant(x)) => extend(env, p.id(x.binder_interned_str), unknown()),
-                        Some(A::Cons(x)) => {
-                            let e = extend(env, p.id(x.var_head_interned_str), unknown());
-                            extend(&e, p.id(x.var_tail_interned_str), unknown())
-                        }
-                        Some(A::OptionalSome(x)) => {
-                            extend(env, p.id(x.var_body_interned_str), unknown())
-                        }
-                        _ => env.clone(),
-                    }
-                };
-                let results: Vec<V<'a>> = alts.iter().map(|a| body(a, &bind(a))).collect();
-                // A plain value stays unknown: it becomes a nondeterministic
-                // value where the model uses it. Only a choice between
-                // updates needs a nondeterministic branch here.
-                if !results.iter().any(|v| matches!(v, V::Upd(..))) {
-                    return V::Opaque(r);
-                }
-                {
-                    let mut a = self.approx.borrow_mut();
-                    if !a.contains(&r) {
-                        a.push(r.clone());
-                    }
-                }
-                let mut it = results.into_iter().rev();
-                let mut v = it.next().unwrap();
-                for alt in it {
-                    let b = self.fresh("anyb");
-                    self.any_bools.borrow_mut().push(b.clone());
-                    v = V::Ite(b, Th::done(alt), Th::done(v));
-                }
-                v
+                self.any_alt(p, env, r, alts)
             }
             V::Fail(_) | V::Opaque(_) => s,
             V::Ite(c, a, b) => V::Ite(
@@ -1933,7 +1955,12 @@ impl<'w, 'a> Ev<'w, 'a> {
                         };
                         V::Ite(q, mk(t), mk(f))
                     }
-                    _ => self.case_sym(p, env, &q, alts),
+                    _ => match self.case_sym(p, env, &q, alts) {
+                        V::Opaque(r) if self.any_value && !is_limit(&r) && !alts.is_empty() => {
+                            self.any_alt(p, env, r, alts)
+                        }
+                        v => v,
+                    },
                 }
             }
             s => {
@@ -2227,6 +2254,9 @@ struct Gen<'w, 'a> {
     /// --any-value: replace values the evaluator cannot compute by a
     /// nondeterministic value instead of leaving the action out.
     any_value: bool,
+    /// Sizes of PARTIES and AMOUNTS, to estimate domain sizes.
+    n_parties: u64,
+    n_amounts: u64,
     /// What the current action approximated (--any-value).
     approx: RefCell<Vec<String>>,
 }
@@ -2269,12 +2299,53 @@ impl<'w, 'a> Gen<'w, 'a> {
         match self.to_q(tx, v) {
             Err(why) => {
                 tx.steps.truncate(mark);
-                match self.any_of(tx, domain(self, q), &why) {
-                    Some(x) => Ok(Some(x)),
-                    None => Err(why),
+                if !self.any_value || is_limit(&why) {
+                    return Err(why);
                 }
+                {
+                    let mut a = self.approx.borrow_mut();
+                    if !a.contains(&why) {
+                        a.push(why.clone());
+                    }
+                }
+                Ok(Some(self.any_value_of(tx, q)))
             }
             r => r,
+        }
+    }
+
+    /// A nondeterministic value of type `q`, one `nondet` per leaf, so that
+    /// the simulator never enumerates a product of large domains.
+    fn any_value_of(&self, tx: &mut Tx, q: &QTy) -> String {
+        let pick = |tx: &mut Tx, set: String| {
+            let v = self.fresh("any");
+            tx.steps.push(Step::Nondet(v.clone(), set));
+            v
+        };
+        match q {
+            QTy::Rec(fs) => {
+                let parts: Vec<String> = fs
+                    .iter()
+                    .map(|(n, fq)| format!("{}: {}", fname(n), self.any_value_of(tx, fq)))
+                    .collect();
+                format!("{{ {} }}", parts.join(", "))
+            }
+            QTy::List(a) => {
+                let empty = pick(tx, "Set(true, false)".into());
+                let x = self.any_value_of(tx, a);
+                format!("(if ({empty}) [] else [{x}])")
+            }
+            QTy::Opt(a) => {
+                let empty = pick(tx, "Set(true, false)".into());
+                let x = self.any_value_of(tx, a);
+                format!("(if ({empty}) Set() else Set({x}))")
+            }
+            QTy::Map(k, v) => {
+                let empty = pick(tx, "Set(true, false)".into());
+                let (x, y) = (self.any_value_of(tx, k), self.any_value_of(tx, v));
+                format!("(if ({empty}) Map() else Map({x} -> {y}))")
+            }
+            q => pick(tx, domain(self, q)),
         }
     }
 
@@ -3078,6 +3149,45 @@ fn domain_raw(g: &Gen, q: &QTy) -> String {
     }
 }
 
+/// Domains up to this many values are enumerated as a whole.
+const LARGE_DOMAIN: u64 = 1000;
+
+/// An estimate of how many values `domain(q)` has (saturating).
+fn card(g: &Gen, q: &QTy) -> u64 {
+    let ty = g.ev.types.borrow();
+    fn go(ty: &Types, g: &Gen, q: &QTy, depth: u32) -> u64 {
+        if depth > 8 {
+            return u64::MAX;
+        }
+        let c = |q: &QTy| go(ty, g, q, depth + 1);
+        match q {
+            QTy::Str => g.n_parties,
+            QTy::Int | QTy::Num => g.n_amounts,
+            QTy::Time => 3,
+            QTy::Bool => 2,
+            QTy::Unit | QTy::Abstract(_) => 1,
+            QTy::Cid(_) => 8,
+            QTy::Var(_) => 0,
+            QTy::Rec(fs) => fs.iter().fold(1u64, |acc, (_, t)| acc.saturating_mul(c(t))),
+            QTy::Opt(a) => c(a).saturating_add(1),
+            QTy::List(a) => {
+                let x = c(a);
+                x.saturating_mul(x).saturating_add(x).saturating_add(1)
+            }
+            QTy::Map(k, v) => c(k).saturating_mul(c(v)).saturating_add(1),
+            QTy::Named(i, args) => {
+                let d = ty.decl(*i);
+                let sub: HashMap<String, QTy> =
+                    d.params.iter().cloned().zip(args.iter().cloned()).collect();
+                d.ctors.iter().fold(0u64, |acc, (_, t)| {
+                    acc.saturating_add(c(&subst(t, &sub)).max(1))
+                })
+            }
+        }
+    }
+    go(&ty, g, q, 0)
+}
+
 fn render(steps: &[Step], assigns: &[String], ind: usize) -> String {
     let pad = " ".repeat(ind);
     let pad2 = " ".repeat(ind + 2);
@@ -3261,6 +3371,8 @@ fn generate_with<'a>(
         },
         any_value: opts.any_value,
         approx: RefCell::new(Vec::new()),
+        n_parties: opts.parties.len() as u64,
+        n_amounts: opts.amounts.len() as u64,
     };
 
     // Nondeterministic values for a record: one `nondet` per leaf field.
@@ -3276,10 +3388,53 @@ fn generate_with<'a>(
                     })
                     .collect(),
             )),
-            _ => {
-                out.push((name.to_string(), domain(g, q)));
-                V::Q(name.to_string())
+            _ => V::Q(leaf_expr(g, name, q, out)),
+        }
+    }
+
+    // A Quint expression for a nondeterministic value of type `q`. Small
+    // types take one `nondet` over their whole domain. Lists, optionals and
+    // maps whose domain would be large are built from nondeterministic
+    // elements instead, so that the simulator never enumerates a product of
+    // large domains.
+    fn leaf_expr(g: &Gen, name: &str, q: &QTy, out: &mut Vec<(String, String)>) -> String {
+        let pick = |out: &mut Vec<(String, String)>, n: String, d: String| {
+            out.push((n.clone(), d));
+            n
+        };
+        if card(g, q) <= LARGE_DOMAIN {
+            return pick(out, name.to_string(), domain(g, q));
+        }
+        match q {
+            QTy::Rec(fs) => format!(
+                "{{ {} }}",
+                fs.iter()
+                    .map(|(f, t)| format!(
+                        "{}: {}",
+                        fname(f),
+                        leaf_expr(g, &format!("{name}_{f}"), t, out)
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            QTy::List(a) => {
+                let n = pick(out, format!("{name}_len"), "Set(0, 1, 2)".into());
+                let x = leaf_expr(g, &format!("{name}_0"), a, out);
+                let y = leaf_expr(g, &format!("{name}_1"), a, out);
+                format!("[{x}, {y}].slice(0, {n})")
             }
+            QTy::Opt(a) => {
+                let b = pick(out, format!("{name}_none"), "Set(true, false)".into());
+                let x = leaf_expr(g, &format!("{name}_some"), a, out);
+                format!("(if ({b}) Set() else Set({x}))")
+            }
+            QTy::Map(k, v) => {
+                let b = pick(out, format!("{name}_empty"), "Set(true, false)".into());
+                let x = leaf_expr(g, &format!("{name}_k"), k, out);
+                let y = leaf_expr(g, &format!("{name}_v"), v, out);
+                format!("(if ({b}) Map() else Map({x} -> {y}))")
+            }
+            _ => pick(out, name.to_string(), domain(g, q)),
         }
     }
 
