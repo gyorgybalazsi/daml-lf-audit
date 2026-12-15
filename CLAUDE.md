@@ -13,7 +13,7 @@ checker. `README.md` holds the findings; this file holds the rules for working h
 ## How we work
 
 These are György's rules, adopted from the alt-canton repository on 2026-12-15, without its
-shift cadence.
+shift cadence. The Bun, Nushell, own-Daml and NOTICE rules below are this project's own.
 
 **Backlog**
 - GitHub issues in this repo are the only backlog. A new idea from György, or work that is
@@ -27,10 +27,11 @@ shift cadence.
   acceptance criteria and a link to the design. No implementation starts until György has merged
   the design.
 - Grooming is always allowed: refine, split and prioritize issues, and add acceptance criteria.
-  Claude may suggest a priority, but György sets it. A scope proposal follows his priorities,
-  together with the dependencies.
-- An agreed scope is closed. Nothing is added to it, and only György can break it. Urgency judged
-  by Claude does not open it.
+  Claude may suggest a priority, but György sets it. A proposal of what to work on next follows
+  his priorities, together with the dependencies.
+- An issue's acceptance criteria are its scope, and once work starts the scope is closed. Nothing
+  is added to it, and only György can widen it. Urgency judged by Claude does not open it: a new
+  finding becomes an issue of its own.
 
 **Running the work**
 - One thread per issue is the default, because György asks a thread about its work; small related
@@ -46,7 +47,8 @@ shift cadence.
 - A session that hits a problem with its environment or its task, such as a missing tool, a
   credential that fails, a host the network refuses, a quota that runs out, or a tool that fails
   without an error, appends one line to the problem log, `problem-log.md` in the project's memory,
-  outside the repo. The log shows which parts of the setup keep failing.
+  outside the repo. The log shows which parts of the setup keep failing, and a thread's final
+  reply names the lines it added.
 - An issue that gets stuck or grows much bigger than expected goes back to the backlog with a note
   saying why. Scope can shrink, never grow.
 
@@ -79,7 +81,14 @@ shift cadence.
   quint` cannot model and leaves out of the model)"). Jargon is fine, but explain it in brackets
   at first use.
 - Watch each PR's CI, where the repository has CI, until it passes, and fix failures. Where it has
-  none, the body pastes the local test run's result line.
+  none, the body pastes the result lines of a local `just test` run.
+- `README.md` describes the tool as it behaves, including expected results such as the number of
+  `check` findings and the Quint property table. Change it in the PR that changes the behaviour.
+- A public interface is not gated here: nothing outside this repo consumes the code. Change a
+  signature and fix every in-repo caller. Ask György about scope, not about interfaces.
+- `cargo fmt --all --check` is not a gate. Never reformat an existing line, and write a new line in
+  the style of the file it joins.
+- This repository keeps no `CHANGELOG.md`; the history of a piece of work lives in its PR body.
 
 **Independent review**
 - Every PR gets an independent review by a fresh reviewer that did not write the code, and its
@@ -132,17 +141,26 @@ shift cadence.
 - **A round-trip test proves nothing about a field whose fixture value equals what a
   dropped-field bug would produce.** A boolean fixed at one value, a `None`, an empty list, a
   zero, an enum arm no fixture reaches, and a message the fixture never builds all hide a dropped
-  field. **Ask what a fixture's every value is, not only which types it names.**
+  field. **Ask what a fixture's every value is, not only which types it names.** In the protobuf
+  decoder, a dropped `repeated` field decodes to an empty list without error, so only a non-empty
+  fixture catches it.
+- **Sum test counts with a whole-line pattern**, `rg -o '^test result: ok\. [0-9]+ passed'`. A
+  quietly low count looks exactly like tests that were lost.
+- **An unchanged output has two causes**: the build or run reproduced, or it never ran. Check that
+  it ran (a `Compiling` line, a test's own output) before trusting a matching hash or golden file.
 
 ## Commands
 
-`just` lists the recipes. Each runs a Nushell script in `scripts/`; a new runnable demo or
-workflow is a `justfile` recipe calling a `.nu` script, never a bash script or a list of commands
-to paste. JavaScript tooling such as Quint runs on Bun first, npm only when Bun is missing.
+Verified, not aspirational. `just` lists the recipes, and each runs a Nushell script in
+`scripts/`. A new runnable demo or workflow is a `justfile` recipe calling a `.nu` script, never a
+bash script or a list of commands to paste. JavaScript tooling such as Quint runs on Bun first,
+npm only when Bun is missing.
 
-- Build: `cargo build --release`, or `just build`
-- Tests: `cargo test`, or `just test`
-- Everything: `just demo`
+- Build: `cargo build --release`, or `just build`.
+- Tests: **`just test` is the gate.** It sets `QUINT`, so the Quint tests run. A plain
+  `cargo test` prints `QUINT not set; skipping` and passes those tests without running them.
+- Demo: `just demo` runs setup, build, `check` and `quint`. It runs neither the tests nor
+  `just vault`.
 
 ## Licensing and reference
 
@@ -150,7 +168,7 @@ to paste. JavaScript tooling such as Quint runs on Bun first, npm only when Bun 
   Asset (the Daml-LF protos, the sample DARs and the captured `damlc` output) is listed there with
   its source and commit; a new copy joins that list in the same PR. Logic derived from Daml or
   Canton is reimplemented, never ported, and names the source file, the symbol and the date it
-  was read.
+  was read. A decision whose reason is absent from Daml's or Canton's code is not adopted here.
 - A benchmark or example is our own Daml, never code copied from a blog post or another project.
 - For Daml-LF and Canton semantics, the authoritative sources are the Daml/Canton documentation
   and the code. **Read the documentation at https://docs.canton.network**, which the project's
