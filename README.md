@@ -378,6 +378,12 @@ Anything the evaluator can't model is listed at the top of the module as "not
 translated". That covers contract keys, caught exceptions, text building,
 fractional literals and listing a map's keys
 ([#4](https://github.com/gyorgybalazsi/daml-lf-audit/issues/4)).
+**The whole choice is then left out of the model.** Quint can't take a
+dropped choice, so it can miss a violation that goes through one. A clean
+result only covers the translated choices; always read the "not translated"
+list ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6) tracks
+replacing dropped parts with "any value", which would make the model safe to
+rely on).
 
 **Interfaces and other packages.** A choice that exercises, fetches or
 creates through an interface is split into one path per modelled template that
@@ -386,12 +392,7 @@ template's instance. Every interface choice a template implements also becomes
 an action, `T.I.C` (in the sample, `Iou.Asset.GiveAway`). Templates from other
 packages of the DAR are added to the model when a choice of the main package
 uses them.
-**The whole choice is then left out of the model.** Quint can't take a
-dropped choice, so it can miss a violation that goes through one. A clean
-result only covers the translated choices; always read the "not translated"
-list ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6) tracks
-replacing dropped parts with "any value", which would make the model safe to
-rely on).
+
 The modelling assumptions are written out in the module's header comment.
 
 The SloppyIou Merge choice comes out like this (lightly trimmed):
@@ -456,6 +457,34 @@ Limits:
   exercise choices.
 * Replaying a counterexample on a real ledger is [#2](https://github.com/gyorgybalazsi/daml-lf-audit/issues/2).
 * Proving properties of the arithmetic in Lean is [#1](https://github.com/gyorgybalazsi/daml-lf-audit/issues/1).
+
+### What can't be translated, and why the approach still holds
+
+Daml is a full functional language and Quint is not, so some code has no
+direct Quint form: unbounded recursion, functions passed around as values,
+text building, hashing. Three things keep this from undermining the idea:
+
+* **Most of it is evaluated away.** The generator does not translate Daml
+  functions one by one. It runs each choice symbolically, so helpers,
+  type-class dictionaries, and `map` or `foldl` with a known function over a
+  list of known length simply disappear into plain Quint. This is how Splice
+  went from 0 to 180 of 355 business choices translated
+  ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
+* **What is left can be approximated soundly.** Today such a choice is
+  dropped, and a walk over a symbolic list is cut after 4 elements, so Quint
+  can *miss* a violation there. Both are listed at the top of the module. The
+  planned "any value" mode replaces the untranslatable part with a
+  nondeterministic result instead. Quint may then report false alarms, but it
+  can no longer miss a real violation
+  ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
+* **Lean covers the rest exactly.** Lean handles recursion and higher-order
+  functions natively, so a choice that Quint can only approximate, or a false
+  alarm, can be settled with a proof
+  ([#1](https://github.com/gyorgybalazsi/daml-lf-audit/issues/1)).
+
+The real risk is practical rather than fundamental: in code that works
+heavily on lists, the approximation could produce too many false alarms to be
+useful. The Splice measurements will show how often that happens.
 
 ## 6. Reproducing the sample
 
