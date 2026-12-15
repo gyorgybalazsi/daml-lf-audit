@@ -605,6 +605,25 @@ The real risk is practical rather than fundamental: in code that works
 heavily on lists, the approximation could produce too many false alarms to be
 useful. The Splice measurements will show how often that happens.
 
+### The plan from 210 to all 355 Splice choices
+
+With `--any-value`, 145 of Splice's 355 business choices are still dropped.
+Each reason has an issue:
+
+| Business choices | Why they are dropped | Plan |
+|---|---|---|
+| 64 | They use an interface whose implementing templates are in other packages, which one DAR does not contain | Read implementers from further DARs ([#26](https://github.com/gyorgybalazsi/daml-lf-audit/issues/26)) |
+| 40 | More than 64 paths: each `if` or `case` that changes the updates forks a path, so sequential branches multiply | Merge paths with the same updates, or split the choice ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27)) |
+| 24 | The evaluator's step budget runs out, mostly in `splice-amulet` | Profile, then summarise the expensive functions ([#28](https://github.com/gyorgybalazsi/daml-lf-audit/issues/28)) |
+| 3 | A value of the recursive type `AnyValue` | Approximate it with a placeholder ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) |
+| 2 | `if c then x else error ...` inside an expression | Translate exactly, as a guard on `c` ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)) |
+| 12 | Smaller gaps: templates whose payload is not a record, expressions too large, comparing text, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
+
+The first three rows are 128 of the 145, so they decide how far coverage gets.
+They are limits of the translator itself, so fixing them helps both modes. Interface choices (44 of 101
+translated) and archives have the same reasons, with `AnyValue` the largest
+group among interface choices (23).
+
 ## 6. Reproducing the sample
 
 On a machine with `dpm` (SDK 3.7.1):
