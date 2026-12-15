@@ -10,12 +10,12 @@
 //   contract's signatories plus the controllers. Fetches need a stakeholder among them.
 // - The submitter must be a stakeholder of the exercised contract unless DISCLOSED.
 // - Contract ids passed in choice arguments range over all active contracts.
-// - `ensure`, `assert` and every other exception reject the transaction.
-// - Parties and Text are str; Numeric and Int are int (no fractions).
-//
-// Not translated:
-// - Asset.Archive: interface choices are not translated yet
-// - Asset.GiveAway: interface choices are not translated yet
+// - `ensure`, `assert` and every other exception reject the transaction. Evaluation
+//   is lazy: a value that would throw but is never used does not reject it.
+// - Parties and Text are str; Numeric and Int are int (no fractions; division truncates).
+// - Time and Date are ints. `now` (getTime) is any value in TIMES, chosen per transaction.
+// - Records are Quint records, Optional is a set of at most one element, variants and
+//   enums are sum types. Nondeterministic lists have at most 2 elements, maps at most 1.
 module dar_audit_sample {
   pure val PARTIES: Set[str] = Set("alice", "bob", "bank")
   pure val AMOUNTS: Set[int] = Set(0, 10, 100)
@@ -396,6 +396,71 @@ module dar_audit_sample {
     }
   }
 
+  // choice Iou.Asset.Archive (consuming, 1 path(s))
+  action Iou_Asset_Archive = {
+    nondet self = Iou_acs.keys().oneOf()
+    nondet actor = PARTIES.oneOf()
+    all {
+      (DISCLOSED or Set(Iou_acs.get(self).issuer).union(Set(Iou_acs.get(self).owner)).contains(actor)),
+      Iou_acs.keys().contains(self),
+      {
+        val x35 = Iou_acs.get(self)
+        all {
+          Set(x35.issuer).subseteq(Set(actor)),
+          {
+            val Iou_36 = Iou_acs.keys().exclude(Set(self)).mapBy(k => Iou_acs.get(k))
+            all {
+              Iou_acs' = Iou_36,
+              SloppyIou_acs' = SloppyIou_acs,
+              prev_Iou_acs' = Iou_acs,
+              prev_SloppyIou_acs' = SloppyIou_acs,
+              nextCid' = nextCid + 0,
+              lastActor' = actor,
+              lastAction' = "Iou.Asset.Archive",
+            }
+          },
+        }
+      },
+    }
+  }
+
+  // choice Iou.Asset.GiveAway (consuming, 1 path(s))
+  action Iou_Asset_GiveAway = {
+    nondet self = Iou_acs.keys().oneOf()
+    nondet actor = PARTIES.oneOf()
+    nondet a_newHolder = PARTIES.oneOf()
+    all {
+      (DISCLOSED or Set(Iou_acs.get(self).issuer).union(Set(Iou_acs.get(self).owner)).contains(actor)),
+      Iou_acs.keys().contains(self),
+      {
+        val x37 = Iou_acs.get(self)
+        all {
+          Set(x37.owner).subseteq(Set(actor)),
+          {
+            val Iou_38 = Iou_acs.keys().exclude(Set(self)).mapBy(k => Iou_acs.get(k))
+            val c39 = { ...x37, owner: a_newHolder }
+            all {
+              (c39.amount > 0),
+              Set(c39.issuer).subseteq(Set(x37.issuer).union(Set(x37.owner))),
+              {
+                val Iou_40 = Iou_38.put((nextCid + 0), c39)
+                all {
+                  Iou_acs' = Iou_40,
+                  SloppyIou_acs' = SloppyIou_acs,
+                  prev_Iou_acs' = Iou_acs,
+                  prev_SloppyIou_acs' = SloppyIou_acs,
+                  nextCid' = nextCid + 1,
+                  lastActor' = actor,
+                  lastAction' = "Iou.Asset.GiveAway",
+                }
+              },
+            }
+          },
+        }
+      },
+    }
+  }
+
   action step = any {
     create_Iou,
     create_SloppyIou,
@@ -407,5 +472,7 @@ module dar_audit_sample {
     SloppyIou_Merge,
     SloppyIou_Archive,
     SloppyIou_Reassign,
+    Iou_Asset_Archive,
+    Iou_Asset_GiveAway,
   }
 }

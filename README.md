@@ -292,7 +292,7 @@ dependencies, and `--fail-on high` sets the exit code for CI.
 ### Run on real code: Splice
 
 The same tool on `splice-amulet-0.1.19.dar` (Canton Network's Amulet, from
-[hyperledger-labs/splice](https://github.com/hyperledger-labs/splice/tree/main/daml/dars),
+[canton-network/splice](https://github.com/canton-network/splice/tree/main/daml/dars),
 SDK 3.4.11, LF 2.1) runs in about 0.1 s and reports 18 flexible controllers,
 23 non-consuming choices that create, 14 templates without `ensure`, 19
 choices taking caller-supplied contract ids, `TRACE` reachable from
@@ -355,15 +355,44 @@ The generated module has:
 * `prev_…` copies of the maps and `lastActor` / `lastAction`, so a state
   invariant can talk about a single transaction.
 
+**Types.** Payloads and choice arguments can use any serializable Daml type
+except interfaces:
+
+| Daml | Quint |
+|---|---|
+| `Party`, `Text` | `str` |
+| `Int`, `Numeric n` | `int` (whole numbers only; division truncates) |
+| `Time`, `Date` | `int`; `getTime` is a nondeterministic `now` from `TIMES` |
+| records (also nested, generic, tuples) | Quint records |
+| `Optional a` | `Set[a]` with at most one element |
+| `[a]`, `Map k v`, `TextMap v` | `List[a]`, `k -> v` |
+| variants, enums | Quint sum types, declared at the top of the module |
+| recursive types (such as `AnyValue`) | an opaque `str`: a choice that inspects one is not translated |
+
+Pattern matches on symbolic values become `if` chains over Quint operators
+(`size()`, `length()`, `match`), and `foldl`/`foldr` on a symbolic list become
+Quint `foldl`. Nondeterministic arguments are drawn from small domains: lists
+of up to 2 elements and maps of up to 1 entry.
+
 Anything the evaluator can't model is listed at the top of the module as "not
-translated". That covers interfaces, keys, time, caught exceptions and text
-building ([#4](https://github.com/gyorgybalazsi/daml-lf-audit/issues/4)).
+translated". That covers contract keys, caught exceptions, text building,
+fractional literals and listing a map's keys
+([#4](https://github.com/gyorgybalazsi/daml-lf-audit/issues/4)).
 **The whole choice is then left out of the model.** Quint can't take a
 dropped choice, so it can miss a violation that goes through one. A clean
 result only covers the translated choices; always read the "not translated"
 list ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6) tracks
 replacing dropped parts with "any value", which would make the model safe to
 rely on).
+
+**Interfaces and other packages.** A choice that exercises, fetches or
+creates through an interface is split into one path per modelled template that
+implements it, and interface methods and views are evaluated in that
+template's instance. Every interface choice a template implements also becomes
+an action, `T.I.C` (in the sample, `Iou.Asset.GiveAway`). Templates from other
+packages of the DAR are added to the model when a choice of the main package
+uses them.
+
 The modelling assumptions are written out in the module's header comment.
 
 The SloppyIou Merge choice comes out like this (lightly trimmed):
@@ -401,29 +430,116 @@ traces, Quint 0.35, TypeScript backend) is in `samples/quint/out/`:
 
 | Property | Result | Shortest trace found |
 |---|---|---|
-| `noMintSloppyIou` | ❌ violated | alice issues 100 to bob → bob runs **Duplicate** → alice's supply is 200 |
-| `noMintSloppyIouBesidesDuplicate` | ❌ violated | bob holds 100 from alice; bob issues 10 to bank → bob **Merges** bank's IOU into his → alice's supply is 110 |
-| `noTheftSloppyIou` | ❌ violated | bank holds 100 from bank, bob holds 10 → bob **Merges** bank's IOU into his own |
+| `noMintSloppyIou` | ❌ violated | bob issues 10 to bank → bank runs **Duplicate** → bob's supply is 20 |
+| `noMintSloppyIouBesidesDuplicate` | ❌ violated | alice holds 10 from herself; bob issues alice an IOU for 0 → alice **Merges** her own IOU into bob's → bob's supply is 10 |
+| `noTheftSloppyIou` | ❌ violated | bob issues 100 to alice and 0 to bank → bank **Merges** alice's IOU into its own (bank must have been shown alice's IOU, see the disclosure limit below) |
 | `safeIou` (noMint + noTheft for `Iou`) | ✅ none found | 10,000 random runs of 8 steps |
 
 The two Merge attacks are why `caller-supplied-contract-id` is flagged. The
 model shows their real cost: the fetched `other` only needs *a* stakeholder
 among this contract's issuer and owner, and archiving it only needs its
-issuer's authority. So bob can merge in an IOU he issued himself, or one
-owned by someone else.
+issuer's authority. So an owner can merge in an IOU from another issuer, and
+an IOU owned by someone else can be merged away.
 
 Limits:
 
 * Choices the evaluator can't translate are dropped, not approximated, so
-  Quint may miss violations that go through them. In the sample, only the two
-  interface choices of `Asset` are dropped ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
+  Quint may miss violations that go through them. In the sample nothing is
+  dropped; on Splice, see the coverage numbers in
+  [#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6).
+* Where a choice walks a symbolic list (a recursive function or a fold whose
+  step is an update), lists are unrolled up to 4 elements and longer ones are
+  left out. Such actions are listed as "Bounded" at the top of the module.
 * The simulator samples random runs, so "none found" is evidence, not proof.
   Symbolic checking with Apalache needs bounded integers ([#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3)).
 * Contract ids in choice arguments range over all active contracts, as if
   they had been disclosed. Set `DISCLOSED = true` to also let non-stakeholders
-  exercise choices.
+  exercise choices. A visibility guard for argument contract ids is
+  [#13](https://github.com/gyorgybalazsi/daml-lf-audit/issues/13).
+* A translated choice can still be narrower than the Daml code:
+  * Each transaction has one submitter, so a choice with several controllers
+    only fires when they are the same party. `--multi-party` adds a second
+    submitter (used by the vault benchmark).
+  * `Numeric` values are whole numbers, so division truncates and rounding
+    attacks are out of reach ([#12](https://github.com/gyorgybalazsi/daml-lf-audit/issues/12)).
+* Evaluation is lazy: a value that would throw but is never used does not
+  reject the transaction. The model then allows a little more than the
+  ledger, which can only add false alarms.
 * Replaying a counterexample on a real ledger is [#2](https://github.com/gyorgybalazsi/daml-lf-audit/issues/2).
 * Proving properties of the arithmetic in Lean is [#1](https://github.com/gyorgybalazsi/daml-lf-audit/issues/1).
+
+### Benchmark: a token vault with two planted bugs
+
+Issue [#10](https://github.com/gyorgybalazsi/daml-lf-audit/issues/10) asks
+whether the approach finds bugs that are not about minting or theft. The
+benchmark is our own small vault, in [`daml/vault`](daml/vault): users deposit
+tokens and get shares, and burn shares to get tokens back. It comes in three
+variants:
+
+| Variant | What it does |
+|---|---|
+| `Vault` (Correct) | Deposit and Withdraw archive the vault and recreate it with the new totals. Withdraw pays out a whole pool token when the payout equals it, and splits one otherwise. |
+| `VaultNoArchive` | Deposit forgets `archive self`, so the old vault stays active next to the new one. |
+| `VaultAlwaysSplit` | Withdraw always splits the pool token. Splitting needs `part < amount`, so paying out a whole token fails, and the last withdrawal can never succeed. |
+
+The DAR was built with `dpm build` (SDK 3.7.1) and is checked in as
+`samples/vault/lfaudit-vault-1.0.0.dar`. Deposit and Withdraw have two
+controllers, the user and the operator, so the model is generated with
+`--multi-party`, which gives every transaction a second submitter, `coActor`.
+Without it the user and the operator would have to be the same party. The
+user's own tokens would then be pool tokens too, the last withdrawal could be
+split off a bigger token, and the AlwaysSplit bug would be hidden.
+
+[`samples/vault/props.qnt`](samples/vault/props.qnt) gives each variant its own
+start state (an empty vault run by bank; alice holds 100 USD, bob 10 USD) and
+its own step (the vault's Deposit and Withdraw, plus splitting and merging
+tokens). It has two properties:
+
+* `singleVault`: there is never more than one vault.
+* `neverEmptied`: no withdrawal ever empties the vault. This one is written to
+  *fail*: a violation is a trace in which the depositors get everything back.
+
+`just vault` ([`scripts/vault.nu`](scripts/vault.nu)) regenerates the model and
+checks these results (2,000 random runs of up to 6 steps each):
+
+| Variant | `singleVault` | `neverEmptied` |
+|---|---|---|
+| Correct | ✅ holds | ❌ violated: alice deposits 100 and withdraws 100, so the vault can be emptied |
+| NoArchive | ❌ violated: after alice's first deposit there are two vaults | |
+| AlwaysSplit | ✅ holds | ✅ holds: **the vault can never be emptied** |
+
+Both bugs show up as a difference from the correct variant. NoArchive breaks a
+safety property in one step. AlwaysSplit breaks no safety property at all. It
+shows up as a *missing* behaviour: the full withdrawal that Correct can do is
+never reachable.
+
+### What can't be translated, and why the approach still holds
+
+Daml is a full functional language and Quint is not, so some code has no
+direct Quint form: unbounded recursion, functions passed around as values,
+text building, hashing. Three things keep this from undermining the idea:
+
+* **Most of it is evaluated away.** The generator does not translate Daml
+  functions one by one. It runs each choice symbolically, so helpers,
+  type-class dictionaries, and `map` or `foldl` with a known function over a
+  list of known length simply disappear into plain Quint. This is how Splice
+  went from 0 to 180 of 355 business choices translated
+  ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
+* **What is left can be approximated soundly.** Today such a choice is
+  dropped, and a walk over a symbolic list is cut after 4 elements, so Quint
+  can *miss* a violation there. Both are listed at the top of the module. The
+  planned "any value" mode replaces the untranslatable part with a
+  nondeterministic result instead. Quint may then report false alarms, but it
+  can no longer miss a real violation
+  ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
+* **Lean covers the rest exactly.** Lean handles recursion and higher-order
+  functions natively, so a choice that Quint can only approximate, or a false
+  alarm, can be settled with a proof
+  ([#1](https://github.com/gyorgybalazsi/daml-lf-audit/issues/1)).
+
+The real risk is practical rather than fundamental: in code that works
+heavily on lists, the approximation could produce too many false alarms to be
+useful. The Splice measurements will show how often that happens.
 
 ## 6. Reproducing the sample
 
@@ -454,7 +570,7 @@ lfaudit manifest <dar|dalf>                      zip entries, manifest, packages
 lfaudit inspect  <dar|dalf> [--package NAME|ID] [--detail -2..1] [--width N]
 lfaudit raw      <dar|dalf> [--package NAME|ID] [--envelope]
 lfaudit check    <dar|dalf> [--all] [--json] [--fail-on SEVERITY]
-lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [-o FILE]
+lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--report] [-o FILE]
 ```
 
 The protos are compiled at build time by [`protox`](https://crates.io/crates/protox)

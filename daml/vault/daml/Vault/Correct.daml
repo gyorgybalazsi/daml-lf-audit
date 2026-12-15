@@ -1,0 +1,63 @@
+module Vault.Correct where
+
+import Vault.Share
+import Vault.Token
+
+-- The reference vault.
+template Vault
+  with
+    operator : Party
+    issuer : Party
+    symbol : Text
+    deposited : Decimal
+    shares : Decimal
+  where
+    signatory operator
+    ensure deposited >= 0.0 && shares >= 0.0
+
+    -- Takes the depositor's token into the pool and mints shares at the
+    -- current price. Nonconsuming so the body can read the old totals; it
+    -- replaces the vault itself.
+    nonconsuming choice Vault_Deposit : (ContractId Vault, ContractId Share)
+      with
+        depositor : Party
+        tokenCid : ContractId Token
+      controller depositor, operator
+      do
+        tok <- fetch tokenCid
+        assertMsg "the vault does not take this token"
+          (tok.symbol == symbol && tok.issuer == issuer && tok.owner == depositor)
+        let minted = if shares == 0.0 then tok.amount else tok.amount * shares / deposited
+        exercise tokenCid Token_Transfer with recipient = operator
+        archive self
+        newVault <- create this with
+          deposited = deposited + tok.amount
+          shares = shares + minted
+        share <- create Share with operator; holder = depositor; units = minted
+        pure (newVault, share)
+
+    -- Burns a share and pays its value out of one of the operator's pool tokens.
+    nonconsuming choice Vault_Withdraw : (ContractId Vault, ContractId Token)
+      with
+        withdrawer : Party
+        shareCid : ContractId Share
+        poolCid : ContractId Token
+      controller withdrawer, operator
+      do
+        share <- fetch shareCid
+        assertMsg "not this holder's share" (share.operator == operator && share.holder == withdrawer)
+        let payout = share.units * deposited / shares
+        pool <- fetch poolCid
+        assertMsg "the pool token cannot cover the payout"
+          (pool.owner == operator && pool.symbol == symbol && pool.issuer == issuer && pool.amount >= payout)
+        archive shareCid
+        paid <- if payout == pool.amount
+          then exercise poolCid Token_Transfer with recipient = withdrawer
+          else do
+            (part, _) <- exercise poolCid Token_Split with part = payout
+            exercise part Token_Transfer with recipient = withdrawer
+        archive self
+        newVault <- create this with
+          deposited = deposited - payout
+          shares = shares - share.units
+        pure (newVault, paid)

@@ -66,6 +66,10 @@ enum Cmd {
             default_value = "0,10,100"
         )]
         amounts: Vec<i64>,
+        /// Let a transaction have a second submitter (`coActor`), so choices
+        /// with two controllers can be exercised by two different parties.
+        #[arg(long)]
+        multi_party: bool,
         /// Write the module here instead of stdout.
         #[arg(short, long)]
         out: Option<PathBuf>,
@@ -299,6 +303,7 @@ fn main() -> Result<()> {
             file,
             parties,
             amounts,
+            multi_party,
             out,
             report,
         } => {
@@ -324,6 +329,7 @@ fn main() -> Result<()> {
                             parties,
                             amounts,
                             source,
+                            multi_party,
                         },
                     )
                     .map(|o| {
@@ -331,6 +337,8 @@ fn main() -> Result<()> {
                             "package": main.name(),
                             "version": main.version(),
                             "package_id": main.id,
+                            "imported_templates": o.imported,
+                            "bounded": o.bounded,
                             "translated": o.translated.iter()
                                 .map(|(a, n)| serde_json::json!({"action": a, "paths": n}))
                                 .collect::<Vec<_>>(),

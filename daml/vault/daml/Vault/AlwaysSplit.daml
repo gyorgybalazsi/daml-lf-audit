@@ -1,0 +1,62 @@
+module Vault.AlwaysSplit where
+
+import Vault.Share
+import Vault.Token
+
+-- Planted bug: Withdraw always splits the pool token.
+template VaultAlwaysSplit
+  with
+    operator : Party
+    issuer : Party
+    symbol : Text
+    deposited : Decimal
+    shares : Decimal
+  where
+    signatory operator
+    ensure deposited >= 0.0 && shares >= 0.0
+
+    -- Takes the depositor's token into the pool and mints shares at the
+    -- current price. Nonconsuming so the body can read the old totals; it
+    -- replaces the vault itself.
+    nonconsuming choice VaultAlwaysSplit_Deposit : (ContractId VaultAlwaysSplit, ContractId Share)
+      with
+        depositor : Party
+        tokenCid : ContractId Token
+      controller depositor, operator
+      do
+        tok <- fetch tokenCid
+        assertMsg "the vault does not take this token"
+          (tok.symbol == symbol && tok.issuer == issuer && tok.owner == depositor)
+        let minted = if shares == 0.0 then tok.amount else tok.amount * shares / deposited
+        exercise tokenCid Token_Transfer with recipient = operator
+        archive self
+        newVault <- create this with
+          deposited = deposited + tok.amount
+          shares = shares + minted
+        share <- create Share with operator; holder = depositor; units = minted
+        pure (newVault, share)
+
+    -- Burns a share and pays its value out of one of the operator's pool tokens.
+    nonconsuming choice VaultAlwaysSplit_Withdraw : (ContractId VaultAlwaysSplit, ContractId Token)
+      with
+        withdrawer : Party
+        shareCid : ContractId Share
+        poolCid : ContractId Token
+      controller withdrawer, operator
+      do
+        share <- fetch shareCid
+        assertMsg "not this holder's share" (share.operator == operator && share.holder == withdrawer)
+        let payout = share.units * deposited / shares
+        pool <- fetch poolCid
+        assertMsg "the pool token cannot cover the payout"
+          (pool.owner == operator && pool.symbol == symbol && pool.issuer == issuer && pool.amount >= payout)
+        archive shareCid
+        -- BUG: always splits. Token_Split needs part < amount, so paying out a
+        -- whole pool token (the last withdrawal) always fails.
+        (part, _) <- exercise poolCid Token_Split with part = payout
+        paid <- exercise part Token_Transfer with recipient = withdrawer
+        archive self
+        newVault <- create this with
+          deposited = deposited - payout
+          shares = shares - share.units
+        pure (newVault, paid)

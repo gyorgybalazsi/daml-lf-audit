@@ -13,10 +13,19 @@
 //! the final contract maps. Paths that end in an exception are dropped
 //! (the transaction would be rejected).
 //!
-//! Anything the evaluator cannot follow (interfaces, keys, time, exceptions
-//! that are caught, text manipulation, ...) makes that action "not
-//! translated"; it is listed as a comment in the generated module, never
-//! silently approximated.
+//! Anything the evaluator cannot follow (contract keys, exceptions that are
+//! caught, text building, recursive types, ...) makes that action "not
+//! translated"; it is listed as a comment in the generated module.
+//!
+//! A translated action can still be narrower or wider than the Daml code,
+//! and the module header says where:
+//! - walks over symbolic lists are unrolled up to `MAX_LIST` elements
+//!   ("Bounded");
+//! - Numeric values are whole numbers, so division truncates;
+//! - one submitter per transaction, unless `--multi-party` adds a second;
+//! - evaluation is lazy, so a `let` whose value throws but is never used
+//!   does not reject the transaction (the model allows a little more than
+//!   the ledger, which can only add false alarms).
 
 use crate::archive::LoadedPackage;
 use crate::audit::World;
@@ -27,6 +36,12 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 
 type P<'a> = &'a LoadedPackage;
+
+/// Limits that keep the translation of one action small.
+const MAX_EXPR: usize = 20_000;
+const MAX_PATHS: usize = 64;
+/// Symbolic lists are unrolled this many elements deep.
+const MAX_LIST: usize = 4;
 type Key = (String, String, String);
 
 // ---------------------------------------------------------------- values
@@ -40,18 +55,25 @@ enum V<'a> {
     Bool(bool),
     Unit,
     Rec(Rc<Vec<(String, Th<'a>)>>),
-    Variant(String, Th<'a>),
-    Enum(String),
+    /// A variant value: the data type (if known), constructor, argument.
+    Variant(Option<Key>, String, Th<'a>),
+    Enum(Option<Key>, String),
     Nil,
     Cons(Th<'a>, Th<'a>),
     None_,
     Some_(Th<'a>),
     Clo(Rc<Clo<'a>>),
     Prim(BF, Rc<Vec<Th<'a>>>),
+    /// `<`, `<=`, `>`, `>=` at a type Quint cannot order (text, parties,
+    /// records, ...): computed on concrete values, untranslatable otherwise.
+    OrdPrim(BF, Rc<Vec<Th<'a>>>),
     /// An update (not yet run) and the environment it closes over.
     Upd(P<'a>, Env<'a>, &'a lf::Update),
     /// `if cond then a else b` on a symbolic condition.
     Ite(String, Th<'a>, Th<'a>),
+    /// A contract payload viewed through an interface: the template and
+    /// the payload.
+    Iface(Key, Th<'a>),
     /// Evaluation raised an exception: the transaction is rejected.
     #[allow(dead_code)]
     Fail(String),
@@ -109,24 +131,101 @@ fn lookup<'a>(mut env: &Env<'a>, name: &str) -> Option<Th<'a>> {
     None
 }
 
+/// Quint keywords cannot be record field names.
+const KEYWORDS: &[&str] = &[
+    "module",
+    "import",
+    "export",
+    "from",
+    "as",
+    "const",
+    "var",
+    "def",
+    "val",
+    "pure",
+    "nondet",
+    "action",
+    "temporal",
+    "assume",
+    "type",
+    "if",
+    "else",
+    "match",
+    "all",
+    "any",
+    "and",
+    "or",
+    "iff",
+    "implies",
+    "not",
+    "true",
+    "false",
+    "run",
+    "invariant",
+    "observation",
+    "Set",
+    "List",
+    "Bool",
+    "Int",
+    "Nat",
+    "str",
+    "int",
+    "bool",
+];
+
+/// A Daml field name as a Quint record field name.
+fn fname(s: &str) -> String {
+    let s = ident(s);
+    // `x._1` is tuple projection in Quint, so Daml's tuple fields `_1`, `_2`
+    // cannot be record field names there.
+    let tuple_like =
+        s.len() > 1 && s.starts_with('_') && s[1..].chars().all(|c| c.is_ascii_digit());
+    if KEYWORDS.contains(&s.as_str()) || tuple_like {
+        format!("{s}_")
+    } else {
+        s
+    }
+}
+
+/// Whether values of this type are Quint ints that `<` can compare:
+/// Int64, Numeric, Date and Timestamp. A type variable counts as an int
+/// (the comparison is then on whatever the caller passes).
+fn orders_as_int(p: P, t: &lf::Type) -> bool {
+    use lf::r#type::Sum as T;
+    use lf::BuiltinType as B;
+    match p.ty(t).sum.as_ref() {
+        Some(T::Builtin(b)) => matches!(
+            B::try_from(b.builtin),
+            Ok(B::Int64 | B::Numeric | B::Date | B::Timestamp)
+        ),
+        Some(T::Var(_)) => true,
+        // `Numeric n` is the builtin applied to a scale.
+        Some(T::Tapp(a)) => a.lhs.as_deref().is_some_and(|l| orders_as_int(p, l)),
+        _ => false,
+    }
+}
+
 fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// A plain (non-record) value as a Quint expression.
-fn atom(v: &V) -> Option<String> {
-    Some(match v {
-        V::Q(s) => s.clone(),
-        V::Int(n) => n.to_string(),
-        V::Text(s) => quote(s),
-        V::Bool(b) => b.to_string(),
-        _ => return None,
-    })
-}
-
 fn arity(b: BF) -> Option<usize> {
     Some(match b {
-        BF::Error | BF::TextToParty => 1,
+        BF::GenmapEmpty | BF::TextmapEmpty => 0,
+        BF::Error
+        | BF::CoerceContractId
+        | BF::GenmapKeys
+        | BF::GenmapValues
+        | BF::TextmapToList
+        | BF::TextToParty
+        | BF::PartyToText
+        | BF::NumericToInt64
+        | BF::TimestampToUnixMicroseconds
+        | BF::UnixMicrosecondsToTimestamp
+        | BF::DateToUnixDays
+        | BF::UnixDaysToDate
+        | BF::GenmapSize
+        | BF::TextmapSize => 1,
         BF::Trace
         | BF::Equal
         | BF::Less
@@ -136,11 +235,441 @@ fn arity(b: BF) -> Option<usize> {
         | BF::AddInt64
         | BF::SubInt64
         | BF::MulInt64
+        | BF::DivInt64
+        | BF::ModInt64
         | BF::AddNumeric
         | BF::SubNumeric
-        | BF::AppendText => 2,
+        | BF::CastNumeric
+        | BF::Int64ToNumeric
+        | BF::RoundNumeric
+        | BF::AppendText
+        | BF::GenmapLookup
+        | BF::GenmapDelete
+        | BF::TextmapLookup
+        | BF::TextmapDelete => 2,
+        // MUL/DIV_NUMERIC take the result scale as a first argument.
+        BF::FailWithStatus => 4,
+        BF::MulNumeric
+        | BF::DivNumeric
+        | BF::Foldl
+        | BF::Foldr
+        | BF::EqualList
+        | BF::GenmapInsert
+        | BF::TextmapInsert => 3,
         _ => return None,
     })
+}
+
+// ---------------------------------------------------------------- types
+
+/// A Daml-LF type as the model represents it.
+#[derive(Clone, PartialEq, Debug)]
+enum QTy {
+    /// Party and Text.
+    Str,
+    /// Int64 and Numeric (no fractions).
+    Int,
+    /// Timestamp and Date, as an int (microseconds or days).
+    Time,
+    Bool,
+    Unit,
+    /// Contract id of the template with this key, if known.
+    Cid(Option<Key>),
+    /// A record (Daml records are translated structurally).
+    Rec(Vec<(String, QTy)>),
+    /// `Optional a`, as a set with at most one element.
+    Opt(Box<QTy>),
+    List(Box<QTy>),
+    /// `GenMap k v` and `TextMap v`.
+    Map(Box<QTy>, Box<QTy>),
+    /// A variant or enum: index into `Types::decls`, with type arguments.
+    Named(usize, Vec<QTy>),
+    /// A type parameter of a generic variant.
+    Var(String),
+    /// A recursive data type: an uninterpreted value. Choices that inspect
+    /// or build one are not translated.
+    Abstract(String),
+}
+
+/// A Daml variant or enum, as a Quint sum type.
+struct Decl {
+    name: String,
+    params: Vec<String>,
+    /// Daml constructor name and argument type (`Unit` for none).
+    ctors: Vec<(String, QTy)>,
+}
+
+#[derive(Default)]
+struct Types {
+    /// `None` while the declaration is being translated (recursion check).
+    decls: Vec<Option<Decl>>,
+    by_key: HashMap<Key, Result<usize, String>>,
+    /// Names Quint types may not take (template record types).
+    reserved: Vec<String>,
+    uses_time: bool,
+    recursive: HashMap<Key, bool>,
+}
+
+impl Types {
+    fn decl(&self, i: usize) -> &Decl {
+        self.decls[i].as_ref().expect("declaration in progress")
+    }
+
+    fn ctor(&self, i: usize, con: &str) -> String {
+        format!("{}_{}", self.decl(i).name, ident(con))
+    }
+
+    fn render(&self, q: &QTy) -> String {
+        match q {
+            QTy::Str | QTy::Abstract(_) => "str".into(),
+            QTy::Int | QTy::Time | QTy::Cid(_) => "int".into(),
+            QTy::Bool => "bool".into(),
+            QTy::Unit => "()".into(),
+            QTy::Rec(fs) => format!(
+                "{{ {} }}",
+                fs.iter()
+                    .map(|(n, t)| format!("{}: {}", fname(n), self.render(t)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            QTy::Opt(a) => format!("Set[{}]", self.render(a)),
+            QTy::List(a) => format!("List[{}]", self.render(a)),
+            QTy::Map(k, v) => format!("({} -> {})", self.render(k), self.render(v)),
+            QTy::Named(i, args) if args.is_empty() => self.decl(*i).name.clone(),
+            QTy::Named(i, args) => format!(
+                "{}[{}]",
+                self.decl(*i).name,
+                args.iter()
+                    .map(|a| self.render(a))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            QTy::Var(v) => v.clone(),
+        }
+    }
+
+    fn declarations(&self) -> String {
+        let mut s = String::new();
+        for d in self.decls.iter().flatten() {
+            let params = if d.params.is_empty() {
+                String::new()
+            } else {
+                format!("[{}]", d.params.join(", "))
+            };
+            let ctors: Vec<String> = d
+                .ctors
+                .iter()
+                .map(|(c, t)| {
+                    let n = format!("{}_{}", d.name, ident(c));
+                    if *t == QTy::Unit {
+                        n
+                    } else {
+                        format!("{n}({})", self.render(t))
+                    }
+                })
+                .collect();
+            let _ = writeln!(s, "  type {}{params} = | {}", d.name, ctors.join(" | "));
+        }
+        s
+    }
+}
+
+/// Largest translated type, in nodes.
+const MAX_TYPE: usize = 400;
+
+fn qty_size(q: &QTy) -> usize {
+    1 + match q {
+        QTy::Rec(fs) => fs.iter().map(|(_, t)| qty_size(t)).sum(),
+        QTy::Opt(a) | QTy::List(a) => qty_size(a),
+        QTy::Map(k, v) => qty_size(k) + qty_size(v),
+        QTy::Named(_, args) => args.iter().map(qty_size).sum(),
+        _ => 0,
+    }
+}
+
+fn subst(q: &QTy, sub: &HashMap<String, QTy>) -> QTy {
+    match q {
+        QTy::Var(v) => sub.get(v).cloned().unwrap_or_else(|| q.clone()),
+        QTy::Rec(fs) => QTy::Rec(fs.iter().map(|(n, t)| (n.clone(), subst(t, sub))).collect()),
+        QTy::Opt(a) => QTy::Opt(Box::new(subst(a, sub))),
+        QTy::List(a) => QTy::List(Box::new(subst(a, sub))),
+        QTy::Map(k, v) => QTy::Map(Box::new(subst(k, sub)), Box::new(subst(v, sub))),
+        QTy::Named(i, args) => QTy::Named(*i, args.iter().map(|a| subst(a, sub)).collect()),
+        _ => q.clone(),
+    }
+}
+
+/// Quint type variables must be lower-case identifiers.
+fn tyvar(s: &str) -> String {
+    format!("t_{}", ident(s))
+}
+
+impl<'w, 'a> Ev<'w, 'a> {
+    /// Translate a Daml-LF type. `sub` maps the type parameters in scope.
+    fn qty(
+        &self,
+        p: P<'a>,
+        t: &'a lf::Type,
+        sub: &HashMap<String, QTy>,
+        depth: u32,
+    ) -> Result<QTy, String> {
+        use lf::r#type::Sum as T;
+        if depth > 12 {
+            return Err("unsupported type (nested too deeply)".into());
+        }
+        // Flatten the application spine.
+        let mut args: Vec<&'a lf::Type> = Vec::new();
+        let mut head = p.ty(t);
+        while let Some(T::Tapp(a)) = head.sum.as_ref() {
+            if let Some(r) = a.rhs.as_deref() {
+                args.push(r);
+            }
+            match a.lhs.as_deref() {
+                Some(l) => head = p.ty(l),
+                None => return Err("unsupported type (empty application)".into()),
+            }
+        }
+        args.reverse();
+        let arg = |i: usize, all: &[&'a lf::Type]| -> Result<QTy, String> {
+            match all.get(i) {
+                Some(a) => self.qty(p, a, sub, depth + 1),
+                None => Err("unsupported type (missing argument)".into()),
+            }
+        };
+        match head.sum.as_ref() {
+            Some(T::Builtin(b)) => {
+                let all: Vec<&'a lf::Type> = b.args.iter().chain(args.iter().copied()).collect();
+                let bt = lf::BuiltinType::try_from(b.builtin)
+                    .map_err(|_| "unsupported type (unknown builtin)".to_string())?;
+                use lf::BuiltinType as B;
+                Ok(match bt {
+                    B::Unit => QTy::Unit,
+                    B::Bool => QTy::Bool,
+                    B::Int64 | B::Numeric => QTy::Int,
+                    B::Date | B::Timestamp => {
+                        self.types.borrow_mut().uses_time = true;
+                        QTy::Time
+                    }
+                    B::Party | B::Text => QTy::Str,
+                    B::ContractId => {
+                        QTy::Cid(all.first().and_then(|a| match p.ty(a).sum.as_ref() {
+                            Some(T::Con(c)) => Some(p.tycon(c.tycon.as_ref()).absolute(&p.id)),
+                            _ => None,
+                        }))
+                    }
+                    B::Optional => QTy::Opt(Box::new(arg(0, &all)?)),
+                    B::List => QTy::List(Box::new(arg(0, &all)?)),
+                    B::Textmap => QTy::Map(Box::new(QTy::Str), Box::new(arg(0, &all)?)),
+                    B::Genmap => QTy::Map(Box::new(arg(0, &all)?), Box::new(arg(1, &all)?)),
+                    other => return Err(format!("unsupported type ({})", other.as_str_name())),
+                })
+            }
+            Some(T::Var(v)) if v.args.is_empty() && args.is_empty() => {
+                let n = p.id(v.var_interned_str);
+                Ok(sub.get(&n).cloned().unwrap_or_else(|| QTy::Var(tyvar(&n))))
+            }
+            Some(T::Con(c)) => {
+                let key = p.tycon(c.tycon.as_ref()).absolute(&p.id);
+                let all: Vec<&'a lf::Type> = c.args.iter().chain(args.iter().copied()).collect();
+                let qargs = all
+                    .iter()
+                    .map(|a| self.qty(p, a, sub, depth + 1))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.qty_con(&key, qargs, depth)
+            }
+            Some(T::Struct(_)) => Err("unsupported type (struct)".into()),
+            Some(T::Forall(_)) => Err("unsupported type (forall)".into()),
+            Some(T::Syn(_)) => Err("unsupported type (synonym)".into()),
+            _ => Err("unsupported type".into()),
+        }
+    }
+
+    /// Whether the data type can contain a value of itself.
+    fn is_recursive(&self, key: &Key) -> bool {
+        if let Some(r) = self.types.borrow().recursive.get(key) {
+            return *r;
+        }
+        fn refs<'a>(p: P<'a>, t: &'a lf::Type, out: &mut Vec<Key>) {
+            use lf::r#type::Sum as T;
+            match p.ty(t).sum.as_ref() {
+                Some(T::Con(c)) => {
+                    out.push(p.tycon(c.tycon.as_ref()).absolute(&p.id));
+                    c.args.iter().for_each(|a| refs(p, a, out));
+                }
+                Some(T::Builtin(b)) => b.args.iter().for_each(|a| refs(p, a, out)),
+                Some(T::Tapp(a)) => {
+                    a.lhs.iter().for_each(|x| refs(p, x, out));
+                    a.rhs.iter().for_each(|x| refs(p, x, out));
+                }
+                Some(T::Struct(s)) => s
+                    .fields
+                    .iter()
+                    .flat_map(|f| f.r#type.iter())
+                    .for_each(|x| refs(p, x, out)),
+                _ => {}
+            }
+        }
+        let mut seen: Vec<Key> = Vec::new();
+        let mut todo = vec![key.clone()];
+        let mut rec = false;
+        while let Some(k) = todo.pop() {
+            let Some((owner, dt)) = self.w.data_type_by_key(&k) else {
+                continue;
+            };
+            let mut out = Vec::new();
+            use lf::def_data_type::DataCons as D;
+            match dt.data_cons.as_ref() {
+                Some(D::Record(f)) | Some(D::Variant(f)) => f
+                    .fields
+                    .iter()
+                    .flat_map(|x| x.r#type.iter())
+                    .for_each(|t| refs(owner, t, &mut out)),
+                _ => {}
+            }
+            for r in out {
+                if r == *key {
+                    rec = true;
+                }
+                if !seen.contains(&r) {
+                    seen.push(r.clone());
+                    todo.push(r);
+                }
+            }
+            if rec {
+                break;
+            }
+        }
+        self.types.borrow_mut().recursive.insert(key.clone(), rec);
+        rec
+    }
+
+    fn qty_con(&self, key: &Key, args: Vec<QTy>, depth: u32) -> Result<QTy, String> {
+        use lf::def_data_type::DataCons as D;
+        if self.is_recursive(key) {
+            return Ok(QTy::Abstract(ident(&key.2)));
+        }
+        let (owner, dt) = self
+            .w
+            .data_type_by_key(key)
+            .ok_or_else(|| format!("unsupported type ({}:{} not in the DAR)", key.1, key.2))?;
+        match dt.data_cons.as_ref() {
+            Some(D::Record(r)) => {
+                let params: Vec<String> = dt
+                    .params
+                    .iter()
+                    .map(|v| owner.id(v.var_interned_str))
+                    .collect();
+                if params.len() != args.len() {
+                    return Err("unsupported type (partially applied)".into());
+                }
+                let sub: HashMap<String, QTy> = params.into_iter().zip(args).collect();
+                let mut fs = Vec::new();
+                for f in &r.fields {
+                    let ft = f.r#type.as_ref().ok_or("field without type")?;
+                    fs.push((
+                        owner.id(f.field_interned_str),
+                        self.qty(owner, ft, &sub, depth + 1)?,
+                    ));
+                }
+                let r = if fs.is_empty() {
+                    QTy::Unit
+                } else {
+                    QTy::Rec(fs)
+                };
+                if qty_size(&r) > MAX_TYPE {
+                    return Err("unsupported type (too large)".into());
+                }
+                Ok(r)
+            }
+            Some(D::Variant(_)) | Some(D::Enum(_)) => {
+                let i = self.named(key)?;
+                Ok(QTy::Named(i, args))
+            }
+            Some(D::Interface(_)) => Err("unsupported type (interface)".into()),
+            None => Err("unsupported type (no constructors)".into()),
+        }
+    }
+
+    /// The Quint sum type for a Daml variant or enum, declared on first use.
+    fn named(&self, key: &Key) -> Result<usize, String> {
+        use lf::def_data_type::DataCons as D;
+        if self.is_recursive(key) {
+            return Err(format!("recursive data type {}", key.2));
+        }
+        if let Some(r) = self.types.borrow().by_key.get(key) {
+            return match r {
+                Ok(i) if self.types.borrow().decls[*i].is_none() => {
+                    Err("unsupported type (recursive variant)".into())
+                }
+                r => r.clone(),
+            };
+        }
+        let (owner, dt) = self
+            .w
+            .data_type_by_key(key)
+            .ok_or_else(|| format!("unsupported type ({}:{} not in the DAR)", key.1, key.2))?;
+        let i = {
+            let mut ty = self.types.borrow_mut();
+            ty.decls.push(None);
+            let i = ty.decls.len() - 1;
+            ty.by_key.insert(key.clone(), Ok(i));
+            i
+        };
+        let params: Vec<String> = dt
+            .params
+            .iter()
+            .map(|v| owner.id(v.var_interned_str))
+            .collect();
+        let sub: HashMap<String, QTy> = params
+            .iter()
+            .map(|n| (n.clone(), QTy::Var(tyvar(n))))
+            .collect();
+        let ctors: Result<Vec<(String, QTy)>, String> = match dt.data_cons.as_ref() {
+            Some(D::Variant(v)) => v
+                .fields
+                .iter()
+                .map(|f| {
+                    let ft = f.r#type.as_ref().ok_or("constructor without type")?;
+                    Ok((
+                        owner.id(f.field_interned_str),
+                        self.qty(owner, ft, &sub, 1)?,
+                    ))
+                })
+                .collect(),
+            Some(D::Enum(e)) => Ok(e
+                .constructors_interned_str
+                .iter()
+                .map(|c| (owner.id(*c), QTy::Unit))
+                .collect()),
+            _ => Err("not a variant".into()),
+        };
+        let mut ty = self.types.borrow_mut();
+        match ctors {
+            Ok(ctors) => {
+                let base = ident(key.2.rsplit('.').next().unwrap_or(&key.2));
+                let mut name = base.clone();
+                let mut k = 1;
+                while ty.reserved.contains(&name)
+                    || ty.decls.iter().flatten().any(|d| d.name == name)
+                {
+                    k += 1;
+                    name = format!("{base}{k}");
+                }
+                ty.decls[i] = Some(Decl {
+                    name,
+                    params: params.iter().map(|n| tyvar(n)).collect(),
+                    ctors,
+                });
+                Ok(i)
+            }
+            Err(e) => {
+                // Leave the slot empty but never render it.
+                ty.by_key.insert(key.clone(), Err(e.clone()));
+                ty.decls[i] = None;
+                Err(e)
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------ evaluator
@@ -149,9 +678,212 @@ struct Ev<'w, 'a> {
     w: &'w World<'a>,
     fuel: Cell<u64>,
     globals: RefCell<HashMap<Key, Th<'a>>>,
+    types: RefCell<Types>,
+    /// Set when the current action reads the ledger time.
+    uses_now: Cell<bool>,
+    /// Set when the current action left out paths with lists longer than
+    /// `MAX_LIST` (a bounded, under-approximating translation).
+    bounded: Cell<bool>,
+    fresh: Cell<u32>,
 }
 
 impl<'w, 'a> Ev<'w, 'a> {
+    /// Whether the template implements the interface (directly).
+    fn implements(&self, t: &Key, i: &Key) -> bool {
+        self.w.template_by_key(t).is_some_and(|(owner, def)| {
+            def.implements
+                .iter()
+                .any(|x| owner.tycon(x.interface.as_ref()).absolute(&owner.id) == *i)
+        })
+    }
+
+    /// A method (or, with `None`, the view) of the interface instance of the
+    /// template behind an interface value.
+    fn instance(&self, v: V<'a>, i: &Key, method: Option<&str>) -> V<'a> {
+        let V::Iface(k, payload) = v else {
+            return V::Opaque("interface call on a symbolic value".into());
+        };
+        let Some((owner, def)) = self.w.template_by_key(&k) else {
+            return V::Opaque(format!("template {} not in the DAR", k.2));
+        };
+        let Some(body) = def
+            .implements
+            .iter()
+            .find(|x| owner.tycon(x.interface.as_ref()).absolute(&owner.id) == *i)
+            .and_then(|x| x.body.as_ref())
+        else {
+            return V::Opaque(format!("{} does not implement {}", k.2, i.2));
+        };
+        let e = match method {
+            None => body.view.as_ref(),
+            Some(m) => body
+                .methods
+                .iter()
+                .find(|x| owner.id(x.method_interned_name) == m)
+                .and_then(|x| x.value.as_ref()),
+        };
+        let Some(e) = e else {
+            return V::Opaque(format!("interface method {method:?} not found"));
+        };
+        let env = extend(&None, owner.id(def.param_interned_str), payload);
+        self.eval(owner, &env, e)
+    }
+
+    /// The signatories (or observers) of the template behind an interface value.
+    fn template_part(&self, v: V<'a>, sigs: bool) -> V<'a> {
+        let V::Iface(k, payload) = v else {
+            return V::Opaque("interface value expected".into());
+        };
+        let Some((owner, def)) = self.w.template_by_key(&k) else {
+            return V::Opaque(format!("template {} not in the DAR", k.2));
+        };
+        let env = extend(&None, owner.id(def.param_interned_str), payload);
+        match if sigs {
+            def.signatories.as_ref()
+        } else {
+            def.observers.as_ref()
+        } {
+            Some(e) => self.eval(owner, &env, e),
+            None => V::Nil,
+        }
+    }
+
+    /// Whether `q` is already `MAX_LIST` tails into a symbolic list.
+    fn depth_bounded(&self, q: &str) -> bool {
+        q.matches(".tail()").count() >= MAX_LIST || q.contains(&format!(".nth({MAX_LIST})"))
+    }
+
+    fn tick(&self) -> bool {
+        let f = self.fuel.get();
+        if f == 0 {
+            return false;
+        }
+        self.fuel.set(f - 1);
+        true
+    }
+
+    /// Names for Quint lambda parameters; `_` keeps them apart from the
+    /// generator's own `val` names.
+    fn fresh(&self, base: &str) -> String {
+        let n = self.fresh.get() + 1;
+        self.fresh.set(n);
+        format!("{base}_{n}")
+    }
+
+    /// A Quint constructor application for a variant or enum value.
+    fn ctor_q(&self, key: &Option<Key>, con: &str, arg: Option<String>) -> Result<String, String> {
+        let key = key.as_ref().ok_or("variant of an unknown type")?;
+        let i = self.named(key)?;
+        let ty = self.types.borrow();
+        let unit = ty
+            .decl(i)
+            .ctors
+            .iter()
+            .any(|(c, t)| c == con && *t == QTy::Unit);
+        let c = ty.ctor(i, con);
+        Ok(match arg {
+            Some(a) if !unit => format!("{c}({a})"),
+            _ => c,
+        })
+    }
+
+    /// A value as a Quint expression, with no path conditions: `Ok(None)`
+    /// means the value is an exception.
+    fn qv(&self, v: V<'a>) -> Result<Option<String>, String> {
+        match self.qv_raw(v)? {
+            Some(q) if q.len() > MAX_EXPR => Err("expression too large".into()),
+            r => Ok(r),
+        }
+    }
+
+    fn qv_raw(&self, v: V<'a>) -> Result<Option<String>, String> {
+        if !self.tick() {
+            return Err("evaluation budget exhausted".into());
+        }
+        Ok(Some(match v {
+            V::Fail(_) => return Ok(None),
+            V::Opaque(r) => return Err(r),
+            V::Q(s) => s,
+            V::Int(n) => n.to_string(),
+            V::Text(s) => quote(&s),
+            V::Bool(b) => b.to_string(),
+            V::Unit => "()".into(),
+            V::Ite(c, a, b) => {
+                let (Some(x), Some(y)) = (self.qv(self.force(&a))?, self.qv(self.force(&b))?)
+                else {
+                    return Err("a conditional exception inside an expression".into());
+                };
+                format!("(if ({c}) {x} else {y})")
+            }
+            V::Rec(fs) => {
+                let mut parts = Vec::new();
+                for (n, t) in fs.iter() {
+                    let Some(q) = self.qv(self.force(t))? else {
+                        return Ok(None);
+                    };
+                    parts.push(format!("{}: {q}", fname(n)));
+                }
+                format!("{{ {} }}", parts.join(", "))
+            }
+            V::Variant(k, c, t) => {
+                let Some(a) = self.qv(self.force(&t))? else {
+                    return Ok(None);
+                };
+                self.ctor_q(&k, &c, Some(a))?
+            }
+            V::Enum(k, c) => self.ctor_q(&k, &c, None)?,
+            V::None_ => "Set()".into(),
+            V::Some_(t) => {
+                let Some(a) = self.qv(self.force(&t))? else {
+                    return Ok(None);
+                };
+                format!("Set({a})")
+            }
+            V::Nil | V::Cons(..) => {
+                let mut items = Vec::new();
+                let mut cur = v;
+                let tail = loop {
+                    match cur {
+                        V::Nil => break None,
+                        V::Cons(h, t) => {
+                            let Some(q) = self.qv(self.force(&h))? else {
+                                return Ok(None);
+                            };
+                            items.push(q);
+                            if items.len() > 100 {
+                                return Err("list literal longer than 100".into());
+                            }
+                            cur = self.force(&t);
+                        }
+                        other => match self.qv(other)? {
+                            Some(q) => break Some(q),
+                            None => return Ok(None),
+                        },
+                    }
+                };
+                let lit = format!("[{}]", items.join(", "));
+                match tail {
+                    None => lit,
+                    Some(t) if items.is_empty() => t,
+                    Some(t) => format!("{lit}.concat({t})"),
+                }
+            }
+            V::Clo(_) | V::Prim(..) | V::OrdPrim(..) => {
+                return Err("a function value in the state".into());
+            }
+            V::Iface(..) => return Err("an interface value in the state".into()),
+            V::Upd(..) => return Err("an update value in the state".into()),
+        }))
+    }
+
+    /// `qv` for operands of builtins: exceptions are not expected here.
+    fn qx(&self, v: V<'a>) -> Result<String, String> {
+        match self.qv(v)? {
+            Some(q) => Ok(q),
+            None => Err("an exception inside an expression".into()),
+        }
+    }
+
     fn force(&self, t: &Th<'a>) -> V<'a> {
         let st = std::mem::replace(&mut *t.0.borrow_mut(), TS::Busy);
         match st {
@@ -219,6 +951,7 @@ impl<'w, 'a> Ev<'w, 'a> {
             }
             S::Val(v) => self.global(p, v),
             S::Builtin(b) => match BF::try_from(*b) {
+                Ok(bf) if arity(bf) == Some(0) => self.builtin(bf, &[]),
                 Ok(bf) => V::Prim(bf, Rc::new(vec![])),
                 Err(_) => V::Opaque("unknown builtin".into()),
             },
@@ -263,14 +996,45 @@ impl<'w, 'a> Ev<'w, 'a> {
             S::StructUpd(s) => {
                 self.set_field(ev(&s.r#struct), &p.id(s.field_interned_str), th(&s.update))
             }
-            S::VariantCon(v) => V::Variant(p.id(v.variant_con_interned_str), th(&v.variant_arg)),
-            S::EnumCon(x) => V::Enum(p.id(x.enum_con_interned_str)),
+            S::VariantCon(v) => V::Variant(
+                v.tycon
+                    .as_ref()
+                    .map(|c| p.tycon(c.tycon.as_ref()).absolute(&p.id)),
+                p.id(v.variant_con_interned_str),
+                th(&v.variant_arg),
+            ),
+            S::EnumCon(x) => V::Enum(
+                x.tycon.as_ref().map(|c| p.tycon(Some(c)).absolute(&p.id)),
+                p.id(x.enum_con_interned_str),
+            ),
             S::App(a) => {
                 let f = ev(&a.fun);
                 let args = a.args.iter().map(|x| Th::todo(p, env, x)).collect();
                 self.apply(f, args)
             }
-            S::TyApp(a) => ev(&a.expr),
+            S::TyApp(a) => {
+                // Quint only orders ints, so an ordering builtin at another
+                // type must not reach the generated module.
+                let ord = a
+                    .expr
+                    .as_deref()
+                    .map(|x| p.expr(x))
+                    .and_then(|x| match &x.sum {
+                        Some(S::Builtin(b)) => match BF::try_from(*b) {
+                            Ok(bf @ (BF::Less | BF::LessEq | BF::Greater | BF::GreaterEq)) => {
+                                Some(bf)
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    });
+                match ord {
+                    Some(bf) if a.types.first().is_some_and(|t| !orders_as_int(p, t)) => {
+                        V::OrdPrim(bf, Rc::new(vec![]))
+                    }
+                    _ => ev(&a.expr),
+                }
+            }
             S::TyAbs(a) => ev(&a.body),
             S::Abs(a) => match a.body.as_deref() {
                 Some(body) => V::Clo(Rc::new(Clo {
@@ -316,6 +1080,56 @@ impl<'w, 'a> Ev<'w, 'a> {
             S::OptionalSome(x) => V::Some_(th(&x.value)),
             S::Update(u) => V::Upd(p, env.clone(), u),
             S::Throw(_) => V::Fail("exception thrown".into()),
+            S::ToInterface(x) => {
+                let k = p.tycon(x.template_type.as_ref()).absolute(&p.id);
+                V::Iface(k, th(&x.template_expr))
+            }
+            S::ToRequiredInterface(x) => ev(&x.expr),
+            S::FromRequiredInterface(x) => {
+                let want = p.tycon(x.requiring_interface.as_ref()).absolute(&p.id);
+                self.lift(ev(&x.expr), &|v| match v {
+                    V::Iface(k, t) if self.implements(&k, &want) => {
+                        V::Some_(Th::done(V::Iface(k, t)))
+                    }
+                    V::Iface(..) => V::None_,
+                    _ => V::Opaque("interface conversion of a symbolic value".into()),
+                })
+            }
+            S::UnsafeFromRequiredInterface(x) => {
+                let want = p.tycon(x.requiring_interface.as_ref()).absolute(&p.id);
+                self.lift(ev(&x.interface_expr), &|v| match v {
+                    V::Iface(k, t) if self.implements(&k, &want) => V::Iface(k, t),
+                    V::Iface(..) => V::Fail("wrong interface".into()),
+                    _ => V::Opaque("interface conversion of a symbolic value".into()),
+                })
+            }
+            S::FromInterface(x) => {
+                let want = p.tycon(x.template_type.as_ref()).absolute(&p.id);
+                self.lift(ev(&x.interface_expr), &|v| match v {
+                    V::Iface(k, t) if k == want => V::Some_(t),
+                    V::Iface(..) => V::None_,
+                    _ => V::Opaque("interface conversion of a symbolic value".into()),
+                })
+            }
+            S::UnsafeFromInterface(x) => {
+                let want = p.tycon(x.template_type.as_ref()).absolute(&p.id);
+                self.lift(ev(&x.interface_expr), &|v| match v {
+                    V::Iface(k, t) if k == want => self.force(&t),
+                    V::Iface(..) => V::Fail("wrong template".into()),
+                    _ => V::Opaque("interface conversion of a symbolic value".into()),
+                })
+            }
+            S::CallInterface(x) => {
+                let i = p.tycon(x.interface_type.as_ref()).absolute(&p.id);
+                let m = p.id(x.method_interned_name);
+                self.lift(ev(&x.interface_expr), &|v| self.instance(v, &i, Some(&m)))
+            }
+            S::ViewInterface(x) => {
+                let i = p.tycon(x.interface.as_ref()).absolute(&p.id);
+                self.lift(ev(&x.expr), &|v| self.instance(v, &i, None))
+            }
+            S::SignatoryInterface(x) => self.lift(ev(&x.expr), &|v| self.template_part(v, true)),
+            S::ObserverInterface(x) => self.lift(ev(&x.expr), &|v| self.template_part(v, false)),
             _ => V::Opaque(format!("{} expressions", expr_kind(sum))),
         }
     }
@@ -330,6 +1144,9 @@ impl<'w, 'a> Ev<'w, 'a> {
     /// Push an operation through `if`: `f(if c then a else b)` becomes
     /// `if c then f(a) else f(b)`.
     fn lift(&self, v: V<'a>, f: &dyn Fn(V<'a>) -> V<'a>) -> V<'a> {
+        if !self.tick() {
+            return V::Opaque("evaluation budget exhausted".into());
+        }
         match v {
             V::Ite(c, a, b) => V::Ite(
                 c,
@@ -347,7 +1164,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                 Some((_, t)) => self.force(t),
                 None => V::Opaque(format!("no field {field}")),
             },
-            V::Q(s) => V::Q(format!("{s}.{field}")),
+            V::Q(s) => V::Q(format!("{s}.{}", fname(field))),
             _ => V::Opaque(format!("projection .{field} of a non-record")),
         })
     }
@@ -363,9 +1180,10 @@ impl<'w, 'a> Ev<'w, 'a> {
                 }
                 V::Rec(Rc::new(fs))
             }
-            V::Q(s) => self.lift(self.force(&val), &|v| match atom(&v) {
-                Some(q) => V::Q(format!("{{ ...{s}, {field}: {q} }}")),
-                None => V::Opaque("record update with a structured value".into()),
+            V::Q(s) => self.lift(self.force(&val), &|v| match self.qv(v) {
+                Ok(Some(q)) => V::Q(format!("{{ ...{s}, {}: {q} }}", fname(field))),
+                Ok(None) => V::Fail("exception".into()),
+                Err(e) => V::Opaque(e),
             }),
             _ => V::Opaque("record update of a non-record".into()),
         })
@@ -374,6 +1192,9 @@ impl<'w, 'a> Ev<'w, 'a> {
     fn apply(&self, f: V<'a>, args: Vec<Th<'a>>) -> V<'a> {
         if args.is_empty() {
             return f;
+        }
+        if !self.tick() {
+            return V::Opaque("evaluation budget exhausted".into());
         }
         match f {
             V::Clo(c) => {
@@ -407,6 +1228,22 @@ impl<'w, 'a> Ev<'w, 'a> {
                     }
                 }
             }
+            V::OrdPrim(b, have) => {
+                let mut all = (*have).clone();
+                all.extend(args);
+                if all.len() < 2 {
+                    return V::OrdPrim(b, Rc::new(all));
+                }
+                let rest = all.split_off(2);
+                let r = match self.builtin(b, &all) {
+                    v @ (V::Bool(_) | V::Fail(_) | V::Opaque(_)) => v,
+                    _ => V::Opaque(format!(
+                        "{} on text, parties or structured values",
+                        b.as_str_name()
+                    )),
+                };
+                self.apply(r, rest)
+            }
             V::Ite(c, a, b) => V::Ite(
                 c,
                 Th::done(self.apply(self.force(&a), args.clone())),
@@ -418,8 +1255,18 @@ impl<'w, 'a> Ev<'w, 'a> {
     }
 
     fn builtin(&self, b: BF, args: &[Th<'a>]) -> V<'a> {
+        match self.builtin_raw(b, args) {
+            V::Q(q) if q.len() > MAX_EXPR => V::Opaque("expression too large".into()),
+            v => v,
+        }
+    }
+
+    fn builtin_raw(&self, b: BF, args: &[Th<'a>]) -> V<'a> {
+        if !self.tick() {
+            return V::Opaque("evaluation budget exhausted".into());
+        }
         match b {
-            BF::Error => return V::Fail("error".into()),
+            BF::Error | BF::FailWithStatus => return V::Fail("error".into()),
             BF::Trace => return self.force(&args[1]),
             _ => {}
         }
@@ -438,9 +1285,25 @@ impl<'w, 'a> Ev<'w, 'a> {
             };
             return V::Ite(c.clone(), with(x), with(y));
         }
-        let bin = |op: &str| match (atom(&vs[0]), atom(&vs[1])) {
-            (Some(x), Some(y)) => V::Q(format!("({x} {op} {y})")),
-            _ => V::Opaque(format!("{} on structured values", b.as_str_name())),
+        let q = |i: usize| self.qx(vs[i].clone());
+        let bin2 = |x: usize, y: usize, op: &str| match (q(x), q(y)) {
+            (Ok(x), Ok(y)) => V::Q(format!("({x} {op} {y})")),
+            (Err(e), _) | (_, Err(e)) => V::Opaque(e),
+        };
+        let bin = |op: &str| bin2(0, 1, op);
+        // Integer division: Daml raises on a zero divisor.
+        let div = |x: usize, y: usize, op: &str| match (&vs[x], &vs[y]) {
+            (_, Int(0)) => V::Fail("division by zero".into()),
+            (Int(a), Int(b)) => Int(if op == "/" { a / b } else { a % b }),
+            (_, Int(_)) => bin2(x, y, op),
+            _ => match q(y) {
+                Ok(d) => V::Ite(
+                    format!("({d} == 0)"),
+                    Th::done(V::Fail("division by zero".into())),
+                    Th::done(bin2(x, y, op)),
+                ),
+                Err(e) => V::Opaque(e),
+            },
         };
         use V::{Int, Text};
         match b {
@@ -456,6 +1319,37 @@ impl<'w, 'a> Ev<'w, 'a> {
                 (Int(x), Int(y)) => Int(x * y),
                 _ => bin("*"),
             },
+            BF::MulNumeric => match (&vs[1], &vs[2]) {
+                (Int(x), Int(y)) => Int(x * y),
+                _ => bin2(1, 2, "*"),
+            },
+            BF::DivInt64 => div(0, 1, "/"),
+            BF::ModInt64 => div(0, 1, "%"),
+            BF::DivNumeric => div(1, 2, "/"),
+            // Scale changes and conversions: amounts are whole numbers.
+            BF::CastNumeric | BF::Int64ToNumeric | BF::RoundNumeric => vs[1].clone(),
+            BF::NumericToInt64
+            | BF::TimestampToUnixMicroseconds
+            | BF::UnixMicrosecondsToTimestamp
+            | BF::DateToUnixDays
+            | BF::UnixDaysToDate
+            | BF::PartyToText
+            | BF::CoerceContractId => vs[0].clone(),
+            // Daml lists keys in key order; the model uses Quint's set order.
+            BF::GenmapKeys | BF::GenmapValues | BF::TextmapToList => match q(0) {
+                Ok(m) => {
+                    let (l, k) = (self.fresh("ks"), self.fresh("k"));
+                    let elem = match b {
+                        BF::GenmapKeys => k.clone(),
+                        BF::GenmapValues => format!("{m}.get({k})"),
+                        _ => format!("{{ key: {k}, value: {m}.get({k}) }}"),
+                    };
+                    V::Q(format!(
+                        "{m}.keys().fold([], ({l}, {k}) => {l}.append({elem}))"
+                    ))
+                }
+                Err(e) => V::Opaque(e),
+            },
             BF::Less | BF::LessEq | BF::Greater | BF::GreaterEq | BF::Equal => {
                 let op = match b {
                     BF::Less => "<",
@@ -468,6 +1362,9 @@ impl<'w, 'a> Ev<'w, 'a> {
                     (Int(x), Int(y)) => Some(x.cmp(y)),
                     (Text(x), Text(y)) => Some(x.cmp(y)),
                     (V::Bool(x), V::Bool(y)) => Some(x.cmp(y)),
+                    (V::Unit, V::Unit) | (V::Nil, V::Nil) | (V::None_, V::None_) => {
+                        Some(std::cmp::Ordering::Equal)
+                    }
                     _ => None,
                 };
                 match ord {
@@ -478,20 +1375,165 @@ impl<'w, 'a> Ev<'w, 'a> {
                         ">=" => o.is_ge(),
                         _ => o.is_eq(),
                     }),
-                    None => bin(op),
+                    None if op == "==" => bin(op),
+                    // Ordering is only modelled on ints, text and booleans.
+                    None => match (q(0), q(1)) {
+                        (Ok(x), Ok(y)) if !x.starts_with('{') && !x.starts_with('[') => {
+                            let _ = y;
+                            bin(op)
+                        }
+                        _ => V::Opaque(format!("{op} on structured values")),
+                    },
                 }
             }
+            BF::EqualList => match (q(1), q(2)) {
+                (Ok(x), Ok(y)) => V::Q(format!("({x} == {y})")),
+                (Err(e), _) | (_, Err(e)) => V::Opaque(e),
+            },
             BF::AppendText => match (&vs[0], &vs[1]) {
                 (Text(x), Text(y)) => Text(format!("{x}{y}")),
                 _ => V::Opaque("text concatenation of symbolic text".into()),
             },
             // Parties are modelled as their text: partyFromText always succeeds.
             BF::TextToParty => V::Some_(Th::done(vs[0].clone())),
+            BF::Foldl | BF::Foldr => {
+                self.fold(b == BF::Foldl, &vs[0], args[1].clone(), vs[2].clone())
+            }
+            BF::GenmapEmpty | BF::TextmapEmpty => V::Q("Map()".into()),
+            BF::GenmapInsert | BF::TextmapInsert => match (q(0), q(1), q(2)) {
+                (Ok(k), Ok(v), Ok(m)) => V::Q(format!("{m}.put({k}, {v})")),
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => V::Opaque(e),
+            },
+            BF::GenmapLookup | BF::TextmapLookup => match (q(0), q(1)) {
+                (Ok(k), Ok(m)) => V::Q(format!(
+                    "(if ({m}.keys().contains({k})) Set({m}.get({k})) else Set())"
+                )),
+                (Err(e), _) | (_, Err(e)) => V::Opaque(e),
+            },
+            BF::GenmapDelete | BF::TextmapDelete => match (q(0), q(1)) {
+                (Ok(k), Ok(m)) => {
+                    let x = self.fresh("k");
+                    V::Q(format!(
+                        "{m}.keys().exclude(Set({k})).mapBy({x} => {m}.get({x}))"
+                    ))
+                }
+                (Err(e), _) | (_, Err(e)) => V::Opaque(e),
+            },
+            BF::GenmapSize | BF::TextmapSize => match q(0) {
+                Ok(m) => V::Q(format!("{m}.keys().size()")),
+                Err(e) => V::Opaque(e),
+            },
             _ => V::Opaque(format!("builtin {}", b.as_str_name())),
         }
     }
 
+    /// `foldl f z xs` / `foldr f z xs`. A concrete list prefix is unrolled;
+    /// a symbolic list becomes a Quint `foldl` whose step function is `f`
+    /// evaluated on symbolic arguments.
+    fn fold(&self, left: bool, f: &V<'a>, z: Th<'a>, list: V<'a>) -> V<'a> {
+        let mut items = Vec::new();
+        let mut cur = list;
+        let tail = loop {
+            match cur {
+                V::Nil => break None,
+                V::Cons(h, t) => {
+                    items.push(h);
+                    cur = self.force(&t);
+                }
+                V::Q(s) => break Some(s),
+                V::Fail(_) | V::Opaque(_) => return cur,
+                V::Ite(c, a, b) => {
+                    // fold f z (prefix ++ (if c then a else b))
+                    let branch = |t: &Th<'a>| {
+                        let mut l = Th::done(self.force(t));
+                        for h in items.iter().rev() {
+                            l = Th::done(V::Cons(h.clone(), l));
+                        }
+                        Th::done(self.fold(left, f, z.clone(), self.force(&l)))
+                    };
+                    return V::Ite(c.clone(), branch(&a), branch(&b));
+                }
+                _ => return V::Opaque("fold over a non-list".into()),
+            }
+        };
+        let step = |acc: Th<'a>, x: Th<'a>| -> Th<'a> {
+            let args = if left { vec![acc, x] } else { vec![x, acc] };
+            Th::done(self.apply(f.clone(), args))
+        };
+        let sym = |acc: Th<'a>, l: &str| -> V<'a> {
+            let (a, i) = (self.fresh("acc"), self.fresh("i"));
+            let accq = match self.qv(self.force(&acc)) {
+                Ok(Some(q)) => q,
+                Ok(None) => return V::Fail("exception".into()),
+                Err(e) => return V::Opaque(e),
+            };
+            // foldl visits elements in order; foldr walks the indices backwards.
+            let (x, over) = if left {
+                (i.clone(), l.to_string())
+            } else {
+                (
+                    format!("{l}.nth({l}.length() - 1 - {i})"),
+                    format!("range(0, {l}.length())"),
+                )
+            };
+            let body = self.force(&step(Th::done(V::Q(a.clone())), Th::done(V::Q(x))));
+            let body = match self.qv(body) {
+                Ok(Some(q)) => q,
+                Ok(None) => return V::Opaque("a fold step that can fail".into()),
+                Err(e) => return V::Opaque(e),
+            };
+            V::Q(format!("{over}.foldl({accq}, ({a}, {i}) => {body})"))
+        };
+        // A symbolic tail whose step is not a pure Quint expression (an
+        // update, say): unroll it for each length up to MAX_LIST.
+        if let Some(l) = &tail {
+            let probe = sym(z.clone(), l);
+            if matches!(probe, V::Opaque(_)) && !self.depth_bounded(l) {
+                let mut acc = V::Fail("bound".into());
+                for n in (0..=MAX_LIST).rev() {
+                    let mut lst = Th::done(V::Nil);
+                    for i in (0..n).rev() {
+                        lst = Th::done(V::Cons(Th::done(V::Q(format!("{l}.nth({i})"))), lst));
+                    }
+                    for h in items.iter().rev() {
+                        lst = Th::done(V::Cons(h.clone(), lst));
+                    }
+                    let r = self.fold(left, f, z.clone(), self.force(&lst));
+                    acc = if n == MAX_LIST {
+                        self.bounded.set(true);
+                        V::Ite(format!("({l}.length() <= {n})"), Th::done(r), Th::done(acc))
+                    } else {
+                        V::Ite(format!("({l}.length() == {n})"), Th::done(r), Th::done(acc))
+                    };
+                }
+                return acc;
+            }
+        }
+        if left {
+            let mut acc = z;
+            for x in items {
+                acc = step(acc, x);
+            }
+            match tail {
+                None => self.force(&acc),
+                Some(l) => sym(acc, &l),
+            }
+        } else {
+            let mut acc = match tail {
+                None => z,
+                Some(l) => Th::done(sym(z, &l)),
+            };
+            for x in items.into_iter().rev() {
+                acc = step(acc, x);
+            }
+            self.force(&acc)
+        }
+    }
+
     fn case(&self, p: P<'a>, env: &Env<'a>, s: V<'a>, alts: &'a [lf::CaseAlt]) -> V<'a> {
+        if !self.tick() {
+            return V::Opaque("evaluation budget exhausted".into());
+        }
         use lf::case_alt::Sum as A;
         let body = |a: &'a lf::CaseAlt, env: &Env<'a>| match a.body.as_ref() {
             Some(b) => self.eval(p, env, b),
@@ -512,9 +1554,10 @@ impl<'w, 'a> Ev<'w, 'a> {
                         _ => false,
                     })
                 };
+                let has_bool = alts.iter().any(|a| matches!(a.sum.as_ref(), Some(A::BuiltinCon(c)) if matches!(lf::BuiltinCon::try_from(*c), Ok(lf::BuiltinCon::ConTrue | lf::BuiltinCon::ConFalse))));
                 match (
-                    find(lf::BuiltinCon::ConTrue),
-                    find(lf::BuiltinCon::ConFalse),
+                    find(lf::BuiltinCon::ConTrue).filter(|_| has_bool),
+                    find(lf::BuiltinCon::ConFalse).filter(|_| has_bool),
                 ) {
                     (Some(t), Some(f)) => {
                         let mk = |a: &'a lf::CaseAlt| match a.body.as_ref() {
@@ -523,7 +1566,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                         };
                         V::Ite(q, mk(t), mk(f))
                     }
-                    _ => V::Opaque("pattern match on a symbolic non-boolean value".into()),
+                    _ => self.case_sym(p, env, &q, alts),
                 }
             }
             s => {
@@ -531,18 +1574,19 @@ impl<'w, 'a> Ev<'w, 'a> {
                     let hit: Option<Env<'a>> = match (a.sum.as_ref(), &s) {
                         (Some(A::Default(_)), _) => Some(env.clone()),
                         (Some(A::BuiltinCon(c)), v) => {
-                            let ok = match (lf::BuiltinCon::try_from(*c), v) {
-                                (Ok(lf::BuiltinCon::ConTrue), V::Bool(true)) => true,
-                                (Ok(lf::BuiltinCon::ConFalse), V::Bool(false)) => true,
-                                (Ok(lf::BuiltinCon::ConUnit), V::Unit) => true,
-                                _ => false,
-                            };
+                            let ok = matches!(
+                                (lf::BuiltinCon::try_from(*c), v),
+                                (Ok(lf::BuiltinCon::ConTrue), V::Bool(true))
+                                    | (Ok(lf::BuiltinCon::ConFalse), V::Bool(false))
+                                    | (Ok(lf::BuiltinCon::ConUnit), V::Unit)
+                            );
                             ok.then(|| env.clone())
                         }
-                        (Some(A::Variant(x)), V::Variant(n, t)) => (p.id(x.variant_interned_str)
-                            == *n)
-                            .then(|| extend(env, p.id(x.binder_interned_str), t.clone())),
-                        (Some(A::Enum(x)), V::Enum(n)) => {
+                        (Some(A::Variant(x)), V::Variant(_, n, t)) => {
+                            (p.id(x.variant_interned_str) == *n)
+                                .then(|| extend(env, p.id(x.binder_interned_str), t.clone()))
+                        }
+                        (Some(A::Enum(x)), V::Enum(_, n)) => {
                             (p.id(x.constructor_interned_str) == *n).then(|| env.clone())
                         }
                         (Some(A::Nil(_)), V::Nil) => Some(env.clone()),
@@ -563,6 +1607,170 @@ impl<'w, 'a> Ev<'w, 'a> {
                 V::Fail("no matching case alternative".into())
             }
         }
+    }
+}
+
+impl<'w, 'a> Ev<'w, 'a> {
+    /// A pattern match on a symbolic value: a chain of `Ite`s, one per
+    /// alternative, whose binders read the matched parts with Quint
+    /// operators. Lists are unrolled at most `MAX_LIST` deep.
+    fn case_sym(&self, p: P<'a>, env: &Env<'a>, q: &str, alts: &'a [lf::CaseAlt]) -> V<'a> {
+        use lf::case_alt::Sum as A;
+        // (condition, environment) per alternative, up to the first default.
+        let mut arms: Vec<(Option<String>, Env<'a>, &'a lf::CaseAlt)> = Vec::new();
+        let mut exhaustive = false;
+        let mut seen_ctors: Vec<String> = Vec::new();
+        let mut ctor_total = usize::MAX;
+        let mut kinds = (false, false); // (empty-like, nonempty-like) seen
+                                        // Index of a cons alternative cut off at the unrolling bound.
+        let mut cut: Option<usize> = None;
+        for a in alts {
+            let Some(sum) = a.sum.as_ref() else {
+                return V::Opaque("alternative without pattern".into());
+            };
+            let arm: (Option<String>, Env<'a>) = match sum {
+                A::Default(_) => {
+                    exhaustive = true;
+                    (None, env.clone())
+                }
+                A::BuiltinCon(c) => match lf::BuiltinCon::try_from(*c) {
+                    Ok(lf::BuiltinCon::ConTrue) => (Some(q.to_string()), env.clone()),
+                    Ok(lf::BuiltinCon::ConFalse) => (Some(format!("not({q})")), env.clone()),
+                    _ => (None, env.clone()),
+                },
+                A::Variant(x) => {
+                    let key = p.tycon(x.con.as_ref()).absolute(&p.id);
+                    let con = p.id(x.variant_interned_str);
+                    let i = match self.named(&key) {
+                        Ok(i) => i,
+                        Err(e) => return V::Opaque(e),
+                    };
+                    let (c, unit, total) = {
+                        let ty = self.types.borrow();
+                        let d = ty.decl(i);
+                        (
+                            ty.ctor(i, &con),
+                            d.ctors.iter().any(|(n, t)| *n == con && *t == QTy::Unit),
+                            d.ctors.len(),
+                        )
+                    };
+                    ctor_total = total;
+                    if !seen_ctors.contains(&con) {
+                        seen_ctors.push(con);
+                    }
+                    let (pat, get) = if unit {
+                        (c.clone(), V::Unit)
+                    } else {
+                        let v = self.fresh("m");
+                        (
+                            format!("{c}(_)"),
+                            V::Q(format!(
+                                "(match {q} {{ | {c}({v}) => Set({v}) | _ => Set() }}).getOnlyElement()"
+                            )),
+                        )
+                    };
+                    (
+                        Some(format!("(match {q} {{ | {pat} => true | _ => false }})")),
+                        extend(env, p.id(x.binder_interned_str), Th::done(get)),
+                    )
+                }
+                A::Enum(x) => {
+                    let key = p.tycon(x.con.as_ref()).absolute(&p.id);
+                    let con = p.id(x.constructor_interned_str);
+                    let c = match self.ctor_q(&Some(key.clone()), &con, None) {
+                        Ok(c) => c,
+                        Err(e) => return V::Opaque(e),
+                    };
+                    if let Ok(i) = self.named(&key) {
+                        ctor_total = self.types.borrow().decl(i).ctors.len();
+                    }
+                    if !seen_ctors.contains(&con) {
+                        seen_ctors.push(con);
+                    }
+                    (Some(format!("({q} == {c})")), env.clone())
+                }
+                A::Nil(_) => {
+                    kinds.0 = true;
+                    (Some(format!("({q}.length() == 0)")), env.clone())
+                }
+                A::Cons(x) => {
+                    kinds.1 = true;
+                    if self.depth_bounded(q) {
+                        // Longer lists are left out of the model (see `bounded`).
+                        self.bounded.set(true);
+                        cut = Some(arms.len());
+                    }
+                    let e = extend(
+                        env,
+                        p.id(x.var_head_interned_str),
+                        Th::done(V::Q(format!("{q}.head()"))),
+                    );
+                    (
+                        Some(format!("({q}.length() > 0)")),
+                        extend(
+                            &e,
+                            p.id(x.var_tail_interned_str),
+                            Th::done(V::Q(format!("{q}.tail()"))),
+                        ),
+                    )
+                }
+                A::OptionalNone(_) => {
+                    kinds.0 = true;
+                    (Some(format!("({q}.size() == 0)")), env.clone())
+                }
+                A::OptionalSome(x) => {
+                    kinds.1 = true;
+                    (
+                        Some(format!("({q}.size() > 0)")),
+                        extend(
+                            env,
+                            p.id(x.var_body_interned_str),
+                            Th::done(V::Q(format!("{q}.getOnlyElement()"))),
+                        ),
+                    )
+                }
+            };
+            let stop = arm.0.is_none();
+            arms.push((arm.0, arm.1, a));
+            if stop {
+                break;
+            }
+        }
+        if kinds.0 && kinds.1 || seen_ctors.len() == ctor_total {
+            exhaustive = true;
+        }
+        let mk = |e: &Env<'a>, a: &'a lf::CaseAlt| match a.body.as_ref() {
+            Some(b) => Th::todo(p, e, b),
+            None => Th::done(V::Opaque("alternative without body".into())),
+        };
+        let mk = |i: usize, e: &Env<'a>, a: &'a lf::CaseAlt| {
+            if cut == Some(i) {
+                Th::done(V::Fail("list longer than the unrolling bound".into()))
+            } else {
+                mk(e, a)
+            }
+        };
+        let mut arms = arms.into_iter().enumerate().rev();
+        let mut acc = match (exhaustive, arms.next()) {
+            (_, None) => return V::Fail("no matching case alternative".into()),
+            // The last alternative of an exhaustive match needs no test.
+            (true, Some((i, (_, e, a)))) => mk(i, &e, a),
+            (false, Some((i, (c, e, a)))) => match c {
+                Some(c) => Th::done(V::Ite(
+                    c,
+                    mk(i, &e, a),
+                    Th::done(V::Fail("no matching case alternative".into())),
+                )),
+                None => mk(i, &e, a),
+            },
+        };
+        for (i, (c, e, a)) in arms {
+            acc = match c {
+                Some(c) => Th::done(V::Ite(c, mk(i, &e, a), acc)),
+                None => mk(i, &e, a),
+            };
+        }
+        self.force(&acc)
     }
 }
 
@@ -587,25 +1795,6 @@ fn expr_kind(s: &lf::expr::Sum) -> &'static str {
 }
 
 // ------------------------------------------------------- ledger runner
-
-#[derive(Clone, Copy, PartialEq)]
-enum QTy {
-    Str,
-    Int,
-    Bool,
-    /// Contract id of a modelled template (index), if known.
-    Cid(Option<usize>),
-}
-
-impl QTy {
-    fn quint(self) -> &'static str {
-        match self {
-            QTy::Str => "str",
-            QTy::Int | QTy::Cid(_) => "int",
-            QTy::Bool => "bool",
-        }
-    }
-}
 
 struct Tmpl<'a> {
     key: Key,
@@ -636,6 +1825,16 @@ impl Tx {
             self.steps.push(Step::Guard(g));
         }
     }
+
+    /// Weakens the guards added since `mark` to `(unless or g)`, for guards
+    /// that only apply in one branch of a conditional.
+    fn cond_guards(&mut self, mark: usize, unless: &str) {
+        for s in &mut self.steps[mark..] {
+            if let Step::Guard(g) = s {
+                *g = format!("({unless} or {g})");
+            }
+        }
+    }
 }
 
 /// `Ok(None)` means the path is infeasible (the transaction is rejected).
@@ -645,6 +1844,12 @@ struct Gen<'w, 'a> {
     ev: Ev<'w, 'a>,
     tmpls: Vec<Tmpl<'a>>,
     fresh: Cell<u32>,
+    /// Templates the translation needed but the model does not have.
+    missing: RefCell<Vec<Key>>,
+    /// Path splits in the current action.
+    forks: Cell<usize>,
+    /// Shared nondeterministic domains: (type, Quint set expression).
+    doms: RefCell<Vec<(QTy, String)>>,
 }
 
 impl<'w, 'a> Gen<'w, 'a> {
@@ -654,7 +1859,7 @@ impl<'w, 'a> Gen<'w, 'a> {
         format!("{base}{n}")
     }
 
-    fn map<'t>(&self, tx: &'t Tx, ti: usize) -> String {
+    fn map(&self, tx: &Tx, ti: usize) -> String {
         tx.maps
             .get(&ti)
             .cloned()
@@ -663,13 +1868,16 @@ impl<'w, 'a> Gen<'w, 'a> {
 
     fn tmpl_of(&self, p: P<'a>, t: Option<&lf::TypeConId>) -> Result<usize, String> {
         let k = p.tycon(t).absolute(&p.id);
-        self.tmpls
-            .iter()
-            .position(|x| x.key == k)
-            .ok_or_else(|| format!("template {}:{} is not modelled", k.1, k.2))
+        self.tmpls.iter().position(|x| x.key == k).ok_or_else(|| {
+            self.missing.borrow_mut().push(k.clone());
+            format!("template {}:{} is not modelled", k.1, k.2)
+        })
     }
 
     fn to_q(&self, tx: &mut Tx, v: V<'a>) -> R<String> {
+        if !self.ev.tick() {
+            return Err("evaluation budget exhausted".into());
+        }
         Ok(Some(match v {
             V::Fail(_) => return Ok(None),
             V::Opaque(r) => return Err(r),
@@ -686,11 +1894,24 @@ impl<'w, 'a> Gen<'w, 'a> {
                         return self.to_q(tx, vb);
                     }
                     _ => {
-                        let Some(x) = self.to_q(tx, va)? else {
-                            return Ok(None);
+                        // A failure inside one branch only rejects the
+                        // transaction when that branch is taken, so the
+                        // guards each branch adds are conditioned on it.
+                        let mark = tx.steps.len();
+                        let x = self.to_q(tx, va)?;
+                        tx.cond_guards(mark, &format!("not({c})"));
+                        let Some(x) = x else {
+                            tx.steps.truncate(mark);
+                            tx.guard(format!("not({c})"));
+                            return self.to_q(tx, vb);
                         };
-                        let Some(y) = self.to_q(tx, vb)? else {
-                            return Ok(None);
+                        let mark = tx.steps.len();
+                        let y = self.to_q(tx, vb)?;
+                        tx.cond_guards(mark, &c);
+                        let Some(y) = y else {
+                            tx.steps.truncate(mark);
+                            tx.guard(c);
+                            return Ok(Some(x));
                         };
                         format!("(if ({c}) {x} else {y})")
                     }
@@ -702,13 +1923,25 @@ impl<'w, 'a> Gen<'w, 'a> {
                     let Some(q) = self.to_q(tx, self.ev.force(t))? else {
                         return Ok(None);
                     };
-                    parts.push(format!("{n}: {q}"));
+                    parts.push(format!("{}: {q}", fname(n)));
                 }
                 format!("{{ {} }}", parts.join(", "))
             }
-            v => match atom(&v) {
+            V::Some_(t) => {
+                let Some(q) = self.to_q(tx, self.ev.force(&t))? else {
+                    return Ok(None);
+                };
+                format!("Set({q})")
+            }
+            V::Variant(k, c, t) => {
+                let Some(q) = self.to_q(tx, self.ev.force(&t))? else {
+                    return Ok(None);
+                };
+                self.ev.ctor_q(&k, &c, Some(q))?
+            }
+            v => match self.ev.qv(v)? {
                 Some(q) => q,
-                None => return Err("value with no Quint representation".into()),
+                None => return Ok(None),
             },
         }))
     }
@@ -759,11 +1992,28 @@ impl<'w, 'a> Gen<'w, 'a> {
                     if !out.contains(&q) {
                         out.push(q);
                     }
+                    if out.len() > 100 {
+                        return Err("party list longer than 100".into());
+                    }
                     cur = self.ev.force(&t);
                 }
                 V::Fail(_) => return Ok(None),
                 V::Opaque(r) => return Err(r),
-                _ => return Err("party list is not a concrete list".into()),
+                other => {
+                    // A symbolic list (or a conditional one): its elements as a set.
+                    let Some(l) = self.to_q(tx, other)? else {
+                        return Ok(None);
+                    };
+                    let (acc, x) = (self.ev.fresh("ps"), self.ev.fresh("p"));
+                    let rest = format!("{l}.foldl(Set(), ({acc}, {x}) => {acc}.union(Set({x})))");
+                    let set = if out.is_empty() {
+                        rest
+                    } else {
+                        format!("Set({}).union({rest})", out.join(", "))
+                    };
+                    tx.guard(format!("({set} != Set())"));
+                    return Ok(Some(set));
+                }
             }
         }
         if out.is_empty() {
@@ -866,7 +2116,7 @@ impl<'w, 'a> Gen<'w, 'a> {
 
     fn exercise(
         &self,
-        mut tx: Tx,
+        tx: Tx,
         ti: usize,
         cname: &str,
         cid: V<'a>,
@@ -882,6 +2132,24 @@ impl<'w, 'a> Gen<'w, 'a> {
         else {
             return Err(format!("choice {cname} not found"));
         };
+        self.exercise_choice(tx, ti, t.p, ch, None, cid, arg, auth)
+    }
+
+    /// Exercise `ch` on a contract of template `ti`. `cp` is the package
+    /// that defines the choice; `iface` is set for an interface choice.
+    #[allow(clippy::too_many_arguments)]
+    fn exercise_choice(
+        &self,
+        mut tx: Tx,
+        ti: usize,
+        cp: P<'a>,
+        ch: &'a lf::TemplateChoice,
+        iface: Option<&'a lf::DefInterface>,
+        cid: V<'a>,
+        arg: Th<'a>,
+        auth: &str,
+    ) -> Result<Vec<(Tx, V<'a>)>, String> {
+        let t = &self.tmpls[ti];
         let Some(c) = self.to_q(&mut tx, cid)? else {
             return Ok(vec![]);
         };
@@ -890,16 +2158,27 @@ impl<'w, 'a> Gen<'w, 'a> {
         let r = self.fresh("x");
         tx.steps
             .push(Step::Let(r.clone(), format!("{cur}.get({c})")));
-        let mut env = self.tmpl_env(ti, &r);
+        let mut env = match iface {
+            None => self.tmpl_env(ti, &r),
+            Some(idef) => extend(
+                &None,
+                cp.id(idef.param_interned_str),
+                Th::done(V::Iface(t.key.clone(), Th::done(V::Q(r.clone())))),
+            ),
+        };
         env = extend(
             &env,
-            t.p.id(ch.self_binder_interned_str),
+            cp.id(ch.self_binder_interned_str),
             Th::done(V::Q(c.clone())),
         );
         if let Some(a) = &ch.arg_binder {
-            env = extend(&env, t.p.id(a.var_interned_str), arg);
+            env = extend(&env, cp.id(a.var_interned_str), arg);
         }
-        let ctrl = self.eval_in(ti, &env, ch.controllers.as_ref());
+        let ev_in = |e: Option<&'a lf::Expr>| match e {
+            Some(e) => self.ev.eval(cp, &env, e),
+            None => V::Nil,
+        };
+        let ctrl = ev_in(ch.controllers.as_ref());
         let Some(ctrl) = self.parties(&mut tx, ctrl)? else {
             return Ok(vec![]);
         };
@@ -916,8 +2195,15 @@ impl<'w, 'a> Gen<'w, 'a> {
             tx.maps.insert(ti, m);
         }
         let auth2 = format!("{sigs}.union({ctrl})");
-        let body = self.eval_in(ti, &env, ch.update.as_ref());
+        let body = ev_in(ch.update.as_ref());
         self.run(tx, body, &auth2)
+    }
+
+    /// Modelled templates that implement the interface.
+    fn implementers(&self, i: &Key) -> Vec<usize> {
+        (0..self.tmpls.len())
+            .filter(|&ti| self.ev.implements(&self.tmpls[ti].key, i))
+            .collect()
     }
 
     fn run(&self, mut tx: Tx, v: V<'a>, auth: &str) -> Result<Vec<(Tx, V<'a>)>, String> {
@@ -926,6 +2212,22 @@ impl<'w, 'a> Gen<'w, 'a> {
             V::Fail(_) => Ok(vec![]),
             V::Opaque(r) => Err(r),
             V::Ite(c, a, b) => {
+                self.forks.set(self.forks.get() + 1);
+                if self.forks.get() > 16 * MAX_PATHS {
+                    return Err(format!("more than {MAX_PATHS} paths"));
+                }
+                if tx
+                    .steps
+                    .iter()
+                    .map(|s| match s {
+                        Step::Guard(g) => g.len(),
+                        Step::Let(a, b) => a.len() + b.len(),
+                    })
+                    .sum::<usize>()
+                    > 50 * MAX_EXPR
+                {
+                    return Err("translation too large".into());
+                }
                 let mut t2 = tx.clone();
                 tx.guard(c.clone());
                 t2.guard(format!("not({c})"));
@@ -959,6 +2261,107 @@ impl<'w, 'a> Gen<'w, 'a> {
                             None => Th::done(V::Unit),
                         };
                         self.exercise(tx, ti, &p.id(x.choice_interned_str), ev(&x.cid), arg, auth)
+                    }
+                    Some(U::ExerciseInterface(x)) => {
+                        let ikey = p.tycon(x.interface.as_ref()).absolute(&p.id);
+                        let cname = p.id(x.choice_interned_str);
+                        let (ip, idef) = self
+                            .ev
+                            .w
+                            .interface_by_key(&ikey)
+                            .ok_or_else(|| format!("interface {} not in the DAR", ikey.2))?;
+                        let ch = idef
+                            .choices
+                            .iter()
+                            .find(|c| ip.id(c.name_interned_str) == cname)
+                            .ok_or_else(|| format!("interface choice {cname} not found"))?;
+                        let impls = self.implementers(&ikey);
+                        if impls.is_empty() {
+                            self.missing
+                                .borrow_mut()
+                                .extend(self.ev.w.implementers_of(&ikey));
+                            return Err(format!("no modelled template implements {}", ikey.2));
+                        }
+                        let Some(c) = self.to_q(&mut tx, ev(&x.cid))? else {
+                            return Ok(vec![]);
+                        };
+                        let arg = match x.arg.as_deref() {
+                            Some(a) => Th::todo(p, &env, a),
+                            None => Th::done(V::Unit),
+                        };
+                        let mut out = Vec::new();
+                        // One path per implementing template; contract ids are unique.
+                        for ti in impls {
+                            let mut t2 = tx.clone();
+                            if let Some(g) = x.guard.as_deref() {
+                                let cur = self.map(&t2, ti);
+                                t2.guard(format!("{cur}.keys().contains({c})"));
+                                let iv = V::Iface(
+                                    self.tmpls[ti].key.clone(),
+                                    Th::done(V::Q(format!("{cur}.get({c})"))),
+                                );
+                                let gv =
+                                    self.ev.apply(self.ev.eval(p, &env, g), vec![Th::done(iv)]);
+                                if self.to_guard(&mut t2, gv)?.is_none() {
+                                    continue;
+                                }
+                            }
+                            out.extend(self.exercise_choice(
+                                t2,
+                                ti,
+                                ip,
+                                ch,
+                                Some(idef),
+                                V::Q(c.clone()),
+                                arg.clone(),
+                                auth,
+                            )?);
+                        }
+                        Ok(out)
+                    }
+                    Some(U::FetchInterface(x)) => {
+                        let ikey = p.tycon(x.interface.as_ref()).absolute(&p.id);
+                        let impls = self.implementers(&ikey);
+                        if impls.is_empty() {
+                            self.missing
+                                .borrow_mut()
+                                .extend(self.ev.w.implementers_of(&ikey));
+                            return Err(format!("no modelled template implements {}", ikey.2));
+                        }
+                        let Some(c) = self.to_q(&mut tx, ev(&x.cid))? else {
+                            return Ok(vec![]);
+                        };
+                        let mut out = Vec::new();
+                        for ti in impls {
+                            for (t2, v) in self.fetch(tx.clone(), ti, V::Q(c.clone()), auth)? {
+                                out.push((t2, V::Iface(self.tmpls[ti].key.clone(), Th::done(v))));
+                            }
+                        }
+                        Ok(out)
+                    }
+                    Some(U::CreateInterface(x)) => match ev(&x.expr) {
+                        V::Iface(k, payload) => {
+                            let ti =
+                                self.tmpls.iter().position(|t| t.key == k).ok_or_else(|| {
+                                    self.missing.borrow_mut().push(k.clone());
+                                    format!("template {}:{} is not modelled", k.1, k.2)
+                                })?;
+                            self.create(tx, ti, self.ev.force(&payload), auth)
+                        }
+                        V::Fail(_) => Ok(vec![]),
+                        V::Opaque(r) => Err(r),
+                        _ => Err("create through an interface of a non-interface value".into()),
+                    },
+                    Some(U::GetTime(_)) => {
+                        self.ev.uses_now.set(true);
+                        Ok(vec![(tx, V::Q("now".into()))])
+                    }
+                    Some(U::LedgerTimeLt(x)) => {
+                        self.ev.uses_now.set(true);
+                        match self.ev.qv(self.ev.eval(p, &env, x))? {
+                            Some(t) => Ok(vec![(tx, V::Q(format!("(now < {t})")))]),
+                            None => Ok(vec![]),
+                        }
                     }
                     Some(other) => Err(format!("{} updates", update_kind(other))),
                     None => Err("empty update".into()),
@@ -997,6 +2400,9 @@ impl<'w, 'a> Gen<'w, 'a> {
         for (t, r) in self.run(tx, v, auth)? {
             let env2 = extend(&env, name.clone(), Th::done(r));
             out.extend(self.block(t, p, env2, rest, body, auth)?);
+            if out.len() > MAX_PATHS {
+                return Err(format!("more than {MAX_PATHS} paths"));
+            }
         }
         Ok(out)
     }
@@ -1022,6 +2428,8 @@ pub struct Options {
     pub parties: Vec<String>,
     pub amounts: Vec<i64>,
     pub source: String,
+    /// A second submitter per transaction (`coActor`).
+    pub multi_party: bool,
 }
 
 pub struct Output {
@@ -1031,6 +2439,10 @@ pub struct Output {
     pub skipped: Vec<(String, String)>,
     /// Translated actions with their number of paths, for coverage reports.
     pub translated: Vec<(String, usize)>,
+    /// Quint names of templates taken from other packages of the DAR.
+    pub imported: Vec<String>,
+    /// Translated actions that leave out paths with long lists.
+    pub bounded: Vec<String>,
 }
 
 fn ident(s: &str) -> String {
@@ -1096,107 +2508,41 @@ fn render(steps: &[Step], assigns: &[String], ind: usize) -> String {
     }
 }
 
-fn field_ty(w: &World, p: &LoadedPackage, t: &lf::Type, tmpls: &[Key]) -> Option<QTy> {
-    use lf::r#type::Sum as T;
-    // `Numeric 10` is `TApp(Builtin NUMERIC, 10)`; `ContractId T` may be either form.
-    if let Some(T::Tapp(a)) = p.ty(t).sum.as_ref() {
-        let head = field_ty(w, p, a.lhs.as_ref()?, tmpls)?;
-        if head == QTy::Cid(None) {
-            if let Some(T::Con(c)) = a.rhs.as_ref().map(|r| p.ty(r)).and_then(|r| r.sum.as_ref()) {
-                let k = p.tycon(c.tycon.as_ref()).absolute(&p.id);
-                return Some(QTy::Cid(tmpls.iter().position(|x| *x == k)));
+/// Generate the model. Templates of other (non-SDK) packages in the DAR
+/// are added when a choice of the main package creates, fetches or
+/// exercises them.
+pub fn generate<'a>(
+    w: &World<'a>,
+    main: &'a LoadedPackage,
+    opts: &Options,
+) -> Result<Output, String> {
+    let mut extra: Vec<Key> = Vec::new();
+    for _ in 0..4 {
+        let (out, missing) = generate_with(w, main, opts, &extra)?;
+        let before = extra.len();
+        for k in missing {
+            if !extra.contains(&k) && k.0 != main.id && w.template_by_key(&k).is_some() {
+                extra.push(k);
             }
         }
-        return Some(head);
-    }
-    match p.ty(t).sum.as_ref()? {
-        T::Builtin(b) => Some(match lf::BuiltinType::try_from(b.builtin).ok()? {
-            lf::BuiltinType::Party | lf::BuiltinType::Text => QTy::Str,
-            lf::BuiltinType::Int64 | lf::BuiltinType::Numeric => QTy::Int,
-            lf::BuiltinType::Bool => QTy::Bool,
-            lf::BuiltinType::ContractId => {
-                let target = b.args.first().and_then(|a| match p.ty(a).sum.as_ref() {
-                    Some(T::Con(c)) => {
-                        let k = p.tycon(c.tycon.as_ref()).absolute(&p.id);
-                        tmpls.iter().position(|x| *x == k)
-                    }
-                    _ => None,
-                });
-                QTy::Cid(target)
-            }
-            _ => return None,
-        }),
-        T::Con(_) => {
-            // newtypes and synonyms are not unfolded
-            let _ = w;
-            None
+        if extra.len() == before {
+            return Ok(out);
         }
-        _ => None,
     }
+    generate_with(w, main, opts, &extra).map(|r| r.0)
 }
 
-/// Record fields of the data type behind `ty`, with their Quint types.
-/// A short name for the kind of an unsupported type, for coverage reports.
-fn describe_ty(w: &World, p: &LoadedPackage, t: &lf::Type) -> String {
-    use lf::r#type::Sum as T;
-    match p.ty(t).sum.as_ref() {
-        Some(T::Tapp(a)) => match a.lhs.as_ref() {
-            Some(l) => describe_ty(w, p, l),
-            None => "type application".into(),
-        },
-        Some(T::Builtin(b)) => lf::BuiltinType::try_from(b.builtin)
-            .map(|x| x.as_str_name().to_string())
-            .unwrap_or_else(|_| "builtin".into()),
-        Some(T::Con(_)) => match w.data_type(p, t) {
-            Some((_, dt)) => match dt.data_cons.as_ref() {
-                Some(lf::def_data_type::DataCons::Record(_)) => "record".into(),
-                Some(lf::def_data_type::DataCons::Variant(_)) => "variant".into(),
-                Some(lf::def_data_type::DataCons::Enum(_)) => "enum".into(),
-                Some(lf::def_data_type::DataCons::Interface(_)) => "interface".into(),
-                None => "data type".into(),
-            },
-            None => "unknown data type".into(),
-        },
-        Some(T::Var(_)) => "type variable".into(),
-        Some(T::Struct(_)) => "struct".into(),
-        Some(T::Forall(_)) => "forall".into(),
-        _ => "other".into(),
-    }
-}
-
-fn record_fields(
-    w: &World,
-    p: &LoadedPackage,
-    ty: &lf::Type,
-    tmpls: &[Key],
-) -> Result<Vec<(String, QTy)>, String> {
-    let (owner, dt) = w.data_type(p, ty).ok_or("type is not a data type")?;
-    let Some(lf::def_data_type::DataCons::Record(r)) = dt.data_cons.as_ref() else {
-        return Err("not a record type".into());
-    };
-    r.fields
-        .iter()
-        .map(|f| {
-            let n = owner.id(f.field_interned_str);
-            let t = f.r#type.as_ref().ok_or("field without type")?;
-            field_ty(w, owner, t, tmpls)
-                .map(|q| (n.clone(), q))
-                .ok_or_else(|| {
-                    format!(
-                        "field `{n}` has a type the model does not support ({})",
-                        describe_ty(w, owner, t)
-                    )
-                })
-        })
-        .collect()
-}
-
-pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Output, String> {
+fn generate_with<'a>(
+    w: &World<'a>,
+    main: &'a LoadedPackage,
+    opts: &Options,
+    extra: &[Key],
+) -> Result<(Output, Vec<Key>), String> {
     let module_name = ident(&main.name());
     let mut skipped = Vec::new();
 
-    // Templates of the main package with flat, supported payloads.
-    let mut cands: Vec<(Key, String, &lf::DefTemplate, String)> = Vec::new();
+    // Templates of the main package, then the extra ones.
+    let mut cands: Vec<(Key, String, &'a lf::DefTemplate, P<'a>)> = Vec::new();
     for m in &main.pkg.modules {
         let module = main.dname(m.name_interned_dname);
         for tp in &m.templates {
@@ -1205,43 +2551,52 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                 (main.id.clone(), module.clone(), n.clone()),
                 ident(&n),
                 tp,
-                module.clone(),
+                main,
             ));
         }
     }
-    let keys: Vec<Key> = cands.iter().map(|c| c.0.clone()).collect();
+    for k in extra {
+        if let Some((owner, tp)) = w.template_by_key(k) {
+            let base = ident(&k.2);
+            let mut name = base.clone();
+            let mut i = 1;
+            while cands.iter().any(|c| c.1 == name) {
+                i += 1;
+                name = format!("{base}{i}");
+            }
+            cands.push((k.clone(), name, tp, owner));
+        }
+    }
+    let ev = Ev {
+        w,
+        fuel: Cell::new(0),
+        globals: RefCell::new(HashMap::new()),
+        types: RefCell::new(Types {
+            reserved: cands
+                .iter()
+                .map(|c| c.1.clone())
+                .chain(["Set", "List", "Int", "Bool", "Str", "Nat", "Map"].map(String::from))
+                .collect(),
+            ..Types::default()
+        }),
+        uses_now: Cell::new(false),
+        bounded: Cell::new(false),
+        fresh: Cell::new(0),
+    };
     let mut tmpls = Vec::new();
-    for (key, name, def, module) in &cands {
-        let ty = lf::Type {
-            sum: Some(lf::r#type::Sum::Con(lf::r#type::Con {
-                tycon: Some(lf::TypeConId {
-                    module: Some(lf::ModuleId {
-                        package_id: Some(lf::SelfOrImportedPackageId {
-                            sum: Some(lf::self_or_imported_package_id::Sum::SelfPackageId(
-                                lf::Unit {},
-                            )),
-                        }),
-                        module_name_interned_dname: main
-                            .pkg
-                            .modules
-                            .iter()
-                            .find(|m| main.dname(m.name_interned_dname) == *module)
-                            .map(|m| m.name_interned_dname)
-                            .unwrap_or_default(),
-                    }),
-                    name_interned_dname: def.tycon_interned_dname,
-                }),
-                args: vec![],
-            })),
-        };
-        match record_fields(w, main, &ty, &keys) {
-            Ok(fields) => tmpls.push(Tmpl {
+    for (key, name, def, owner) in &cands {
+        match ev.qty_con(key, vec![], 0) {
+            Ok(QTy::Rec(fields)) => tmpls.push(Tmpl {
                 key: key.clone(),
                 name: name.clone(),
-                p: main,
+                p: owner,
                 def,
                 fields,
             }),
+            Ok(_) => skipped.push((
+                format!("create {}", ident(&key.2)),
+                "template not modelled: payload is not a record with fields".into(),
+            )),
             Err(e) => {
                 skipped.push((
                     format!("create {}", ident(&key.2)),
@@ -1249,41 +2604,186 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                 ));
                 for c in &def.choices {
                     skipped.push((
-                        format!("{}.{}", ident(&key.2), main.id(c.name_interned_str)),
+                        format!("{}.{}", ident(&key.2), owner.id(c.name_interned_str)),
                         format!("template not modelled: {e}"),
                     ));
                 }
             }
         }
     }
-    // Fix contract-id targets now that the modelled set is known.
-    let modelled: Vec<Key> = tmpls.iter().map(|t| t.key.clone()).collect();
-    for t in tmpls.iter_mut() {
-        for f in t.fields.iter_mut() {
-            if let QTy::Cid(Some(i)) = f.1 {
-                f.1 = QTy::Cid(modelled.iter().position(|k| *k == keys[i]));
+
+    let imported: Vec<String> = tmpls
+        .iter()
+        .filter(|t| t.key.0 != main.id)
+        .map(|t| t.name.clone())
+        .collect();
+    let g = Gen {
+        ev,
+        tmpls,
+        fresh: Cell::new(0),
+        missing: RefCell::new(Vec::new()),
+        forks: Cell::new(0),
+        doms: RefCell::new(Vec::new()),
+    };
+
+    // The set of values of a type, for nondeterministic choices.
+    // Compound domains are defined once, as `val DOMn`, so nested types do
+    // not repeat their element domains.
+    fn domain(g: &Gen, q: &QTy) -> String {
+        if matches!(
+            q,
+            QTy::Str
+                | QTy::Int
+                | QTy::Time
+                | QTy::Bool
+                | QTy::Unit
+                | QTy::Cid(_)
+                | QTy::Abstract(_)
+        ) {
+            return domain_raw(g, q);
+        }
+        if let Some(i) = g.doms.borrow().iter().position(|(t, _)| t == q) {
+            return format!("DOM{i}");
+        }
+        let e = domain_raw(g, q);
+        let mut d = g.doms.borrow_mut();
+        d.push((q.clone(), e));
+        format!("DOM{}", d.len() - 1)
+    }
+
+    fn domain_raw(g: &Gen, q: &QTy) -> String {
+        let ty = g.ev.types.borrow();
+        let set = |parts: Vec<String>| {
+            let mut it = parts.into_iter();
+            let first = it.next().unwrap_or_else(|| "Set()".into());
+            it.fold(first, |acc, p| format!("{acc}.union({p})"))
+        };
+        match q {
+            QTy::Str => "PARTIES".into(),
+            QTy::Int => "AMOUNTS".into(),
+            QTy::Time => "TIMES".into(),
+            QTy::Bool => "Set(true, false)".into(),
+            QTy::Unit => "Set(())".into(),
+            // Ids of a template the model does not track never match a contract.
+            QTy::Cid(k) => match k
+                .as_ref()
+                .and_then(|k| g.tmpls.iter().find(|t| t.key == *k))
+            {
+                Some(t) => format!("{}_acs.keys()", t.name),
+                None => {
+                    // An interface: the ids of every modelled template implementing it.
+                    let impls: Vec<String> = match k {
+                        Some(k) => g
+                            .tmpls
+                            .iter()
+                            .filter(|t| g.ev.implements(&t.key, k))
+                            .map(|t| format!("{}_acs.keys()", t.name))
+                            .collect(),
+                        None => vec![],
+                    };
+                    if impls.is_empty() {
+                        "Set(-1)".into()
+                    } else {
+                        set(impls)
+                    }
+                }
+            },
+            QTy::Rec(fs) if fs.len() == 1 => {
+                let x = g.ev.fresh("r");
+                format!(
+                    "{}.map({x} => {{ {}: {x} }})",
+                    domain(g, &fs[0].1),
+                    fname(&fs[0].0)
+                )
+            }
+            QTy::Rec(fs) => {
+                let x = g.ev.fresh("r");
+                format!(
+                    "tuples({}).map({x} => {{ {} }})",
+                    fs.iter()
+                        .map(|f| domain(g, &f.1))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    fs.iter()
+                        .enumerate()
+                        .map(|(i, f)| format!("{}: {x}._{}", fname(&f.0), i + 1))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
+            QTy::Opt(a) => {
+                let x = g.ev.fresh("o");
+                format!("Set(Set()).union({}.map({x} => Set({x})))", domain(g, a))
+            }
+            QTy::List(a) => {
+                let (x, y) = (g.ev.fresh("l"), g.ev.fresh("l"));
+                let d = domain(g, a);
+                format!(
+                    "Set([]).union({d}.map({x} => [{x}])).union(tuples({d}, {d}).map({y} => [{y}._1, {y}._2]))"
+                )
+            }
+            QTy::Map(k, v) => {
+                let x = g.ev.fresh("e");
+                format!(
+                    "Set(Map()).union(tuples({}, {}).map({x} => Map({x}._1 -> {x}._2)))",
+                    domain(g, k),
+                    domain(g, v)
+                )
+            }
+            QTy::Named(i, args) => {
+                let d = ty.decl(*i);
+                let sub: HashMap<String, QTy> =
+                    d.params.iter().cloned().zip(args.iter().cloned()).collect();
+                let ctors: Vec<(String, QTy)> = d
+                    .ctors
+                    .iter()
+                    .map(|(c, t)| (ty.ctor(*i, c), subst(t, &sub)))
+                    .collect();
+                drop(ty);
+                set(ctors
+                    .into_iter()
+                    .map(|(c, t)| {
+                        if t == QTy::Unit {
+                            format!("Set({c})")
+                        } else {
+                            let x = g.ev.fresh("v");
+                            format!("{}.map({x} => {c}({x}))", domain(g, &t))
+                        }
+                    })
+                    .collect())
+            }
+            QTy::Var(_) => "Set()".into(),
+            QTy::Abstract(n) => format!("Set({})", quote(&format!("<{n}>"))),
+        }
+    }
+
+    // Nondeterministic values for a record: one `nondet` per leaf field.
+    fn leaves<'a>(g: &Gen<'_, 'a>, name: &str, q: &QTy, out: &mut Vec<(String, String)>) -> V<'a> {
+        match q {
+            QTy::Rec(fs) => V::Rec(Rc::new(
+                fs.iter()
+                    .map(|(f, t)| {
+                        (
+                            f.clone(),
+                            Th::done(leaves(g, &format!("{name}_{f}"), t, out)),
+                        )
+                    })
+                    .collect(),
+            )),
+            _ => {
+                out.push((name.to_string(), domain(g, q)));
+                V::Q(name.to_string())
             }
         }
     }
 
-    let g = Gen {
-        ev: Ev {
-            w,
-            fuel: Cell::new(0),
-            globals: RefCell::new(HashMap::new()),
-        },
-        tmpls,
-        fresh: Cell::new(0),
-    };
-
-    let domain = |q: QTy| -> Option<String> {
-        Some(match q {
-            QTy::Str => "PARTIES".into(),
-            QTy::Int => "AMOUNTS".into(),
-            QTy::Bool => "Set(true, false)".into(),
-            QTy::Cid(Some(i)) => format!("{}_acs.keys()", g.tmpls[i].name),
-            QTy::Cid(None) => return None,
-        })
+    // The parties that submit a transaction: `actor`, plus `coActor` with
+    // --multi-party (which may be the same party).
+    let multi = opts.multi_party;
+    let auth: &str = if multi {
+        "Set(actor, coActor)"
+    } else {
+        "Set(actor)"
     };
 
     let assigns = |tx: &Tx, label: &str| -> Vec<String> {
@@ -1296,6 +2796,9 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
         }
         a.push(format!("nextCid' = nextCid + {}", tx.created));
         a.push("lastActor' = actor".into());
+        if multi {
+            a.push(format!("lastActors' = {auth}"));
+        }
         a.push(format!("lastAction' = {}", quote(label)));
         a
     };
@@ -1328,6 +2831,8 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
         };
 
     let mut translated: Vec<(String, usize)> = Vec::new();
+    let trace = std::env::var_os("LFAUDIT_TRACE").is_some();
+    let mut bounded: Vec<String> = Vec::new();
     let mut actions = Vec::new();
     let mut bodies = String::new();
 
@@ -1336,32 +2841,28 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
         let t = &g.tmpls[ti];
         let label = format!("create {}", t.name);
         let mut nondets = vec![("actor".to_string(), "PARTIES".to_string())];
-        let mut fields = Vec::new();
-        let mut ok = true;
-        for (f, q) in &t.fields {
-            match domain(*q) {
-                Some(d) => {
-                    nondets.push((format!("v_{f}"), d));
-                    fields.push((f.clone(), Th::done(V::Q(format!("v_{f}")))));
-                }
-                None => ok = false,
-            }
+        if multi {
+            nondets.push(("coActor".into(), "PARTIES".into()));
         }
-        if !ok {
-            skipped.push((
-                label,
-                "a contract id field of an unmodelled template".into(),
-            ));
-            continue;
-        }
+        let payload = leaves(&g, "v", &QTy::Rec(t.fields.clone()), &mut nondets);
+        g.ev.uses_now.set(false);
+        g.ev.bounded.set(false);
         g.ev.fuel.set(200_000);
+        g.forks.set(0);
+        if trace {
+            eprintln!("lfaudit: {label}");
+        }
         let tx = Tx {
             steps: vec![],
             maps: BTreeMap::new(),
             created: 0,
         };
-        match g.create(tx, ti, V::Rec(Rc::new(fields)), "Set(actor)") {
+        match g.create(tx, ti, payload, auth) {
             Ok(paths) => {
+                if g.ev.uses_now.get() {
+                    nondets.push(("now".into(), "TIMES".into()));
+                    g.ev.types.borrow_mut().uses_time = true;
+                }
                 let npaths = paths.len();
                 let an = format!("create_{}", t.name);
                 let _ = writeln!(bodies, "  // {label}\n  action {an} = {{");
@@ -1373,51 +2874,108 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                 ));
                 bodies.push_str("  }\n\n");
                 actions.push(an);
+                if g.ev.bounded.get() {
+                    bounded.push(label.clone());
+                }
                 translated.push((label, npaths));
             }
             Err(e) => skipped.push((label, e)),
         }
     }
 
-    // Choices.
+    // Choices: each template's own, then the choices of the interfaces it
+    // implements (`T.I.C`).
+    #[allow(clippy::type_complexity)]
+    let mut work: Vec<(
+        usize,
+        P,
+        &lf::TemplateChoice,
+        Option<&lf::DefInterface>,
+        String,
+    )> = Vec::new();
     for ti in 0..g.tmpls.len() {
         let t = &g.tmpls[ti];
         for ch in &t.def.choices {
             let cname = t.p.id(ch.name_interned_str);
-            let label = format!("{}.{}", t.name, cname);
-            let arg_fields = match ch.arg_binder.as_ref().and_then(|b| b.r#type.as_ref()) {
-                Some(ty) => match record_fields(w, t.p, ty, &modelled) {
-                    Ok(f) => f,
+            work.push((ti, t.p, ch, None, format!("{}.{}", t.name, cname)));
+        }
+    }
+    for ti in 0..g.tmpls.len() {
+        let t = &g.tmpls[ti];
+        let ikeys: Vec<Key> = t
+            .def
+            .implements
+            .iter()
+            .map(|imp| t.p.tycon(imp.interface.as_ref()).absolute(&t.p.id))
+            .collect();
+        let short = |k: &Key| ident(k.2.rsplit('.').next().unwrap_or(&k.2));
+        for ikey in &ikeys {
+            // Qualify the interface name when two of them share it
+            // (`HoldingV1_Holding`, `HoldingV2_Holding`).
+            let iname = if ikeys.iter().filter(|k| short(k) == short(ikey)).count() > 1 {
+                ident(&format!(
+                    "{}_{}",
+                    ikey.1.rsplit('.').next().unwrap_or(&ikey.1),
+                    short(ikey)
+                ))
+            } else {
+                short(ikey)
+            };
+            let ikey = ikey.clone();
+            match w.interface_by_key(&ikey) {
+                Some((ip, idef)) => {
+                    for ch in &idef.choices {
+                        let cname = ip.id(ch.name_interned_str);
+                        work.push((
+                            ti,
+                            ip,
+                            ch,
+                            Some(idef),
+                            format!("{}.{}.{}", t.name, iname, cname),
+                        ));
+                    }
+                }
+                None => skipped.push((
+                    format!("{}.{}", t.name, iname),
+                    "interface not in the DAR".into(),
+                )),
+            }
+        }
+    }
+    for (ti, cp, ch, iface, label) in work {
+        let t = &g.tmpls[ti];
+        if trace {
+            eprintln!("lfaudit: (argument) {label}");
+        }
+        {
+            let arg_ty = match ch.arg_binder.as_ref().and_then(|b| b.r#type.as_ref()) {
+                Some(ty) => match g.ev.qty(cp, ty, &HashMap::new(), 0) {
+                    Ok(q) => q,
                     Err(e) => {
                         skipped.push((label, format!("choice argument: {e}")));
                         continue;
                     }
                 },
-                None => vec![],
+                None => QTy::Unit,
             };
             let mut nondets = vec![
                 ("self".to_string(), format!("{}_acs.keys()", t.name)),
                 ("actor".to_string(), "PARTIES".to_string()),
             ];
-            let mut fields = Vec::new();
-            let mut ok = true;
-            for (f, q) in &arg_fields {
-                match domain(*q) {
-                    Some(d) => {
-                        nondets.push((format!("a_{f}"), d));
-                        fields.push((f.clone(), Th::done(V::Q(format!("a_{f}")))));
-                    }
-                    None => ok = false,
-                }
+            if multi {
+                nondets.push(("coActor".into(), "PARTIES".into()));
             }
-            if !ok {
-                skipped.push((
-                    label,
-                    "argument holds a contract id of an unmodelled template".into(),
-                ));
-                continue;
-            }
+            let arg = match &arg_ty {
+                QTy::Unit => V::Rec(Rc::new(vec![])),
+                q => leaves(&g, "a", q, &mut nondets),
+            };
+            g.ev.uses_now.set(false);
+            g.ev.bounded.set(false);
             g.ev.fuel.set(200_000);
+            g.forks.set(0);
+            if trace {
+                eprintln!("lfaudit: {label}");
+            }
             // The submitter must see the contract (be a stakeholder), unless
             // DISCLOSED is set (explicit disclosure / divulgence).
             let mut tx = Tx {
@@ -1430,20 +2988,36 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                 let Some(stk) = g.stakeholders(&mut tx, ti, &this0)? else {
                     return Ok(vec![]);
                 };
-                tx.guard(format!("(DISCLOSED or {stk}.contains(actor))"));
-                let paths = g.exercise(
+                tx.guard(if multi {
+                    format!("(DISCLOSED or {auth}.exists(p => {stk}.contains(p)))")
+                } else {
+                    format!("(DISCLOSED or {stk}.contains(actor))")
+                });
+                let paths = g.exercise_choice(
                     tx.clone(),
                     ti,
-                    &cname,
+                    cp,
+                    ch,
+                    iface,
                     V::Q("self".into()),
-                    Th::done(V::Rec(Rc::new(fields.clone()))),
-                    "Set(actor)",
+                    Th::done(arg.clone()),
+                    auth,
                 )?;
                 Ok(paths.into_iter().map(|p| p.0).collect())
             })();
             match res {
                 Ok(paths) => {
-                    let an = ident(&format!("{}_{}", t.name, cname));
+                    if g.ev.uses_now.get() {
+                        nondets.push(("now".into(), "TIMES".into()));
+                        g.ev.types.borrow_mut().uses_time = true;
+                    }
+                    let mut an = ident(&label.replace('.', "_"));
+                    let base = an.clone();
+                    let mut k = 1;
+                    while actions.contains(&an) {
+                        k += 1;
+                        an = format!("{base}_{k}");
+                    }
                     let kind = if ch.consuming {
                         "consuming"
                     } else {
@@ -1458,6 +3032,9 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
                     bodies.push_str(&emit(&label, &nondets, vec![], paths));
                     bodies.push_str("  }\n\n");
                     actions.push(an);
+                    if g.ev.bounded.get() {
+                        bounded.push(label.clone());
+                    }
                     translated.push((label, npaths));
                 }
                 Err(e) => skipped.push((label, e)),
@@ -1466,15 +3043,22 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
     }
     for m in &main.pkg.modules {
         for i in &m.interfaces {
-            for c in &i.choices {
-                skipped.push((
-                    format!(
-                        "{}.{}",
-                        main.dname(i.tycon_interned_dname),
-                        main.id(c.name_interned_str)
-                    ),
-                    "interface choices are not translated yet".into(),
-                ));
+            let ikey = (
+                main.id.clone(),
+                main.dname(m.name_interned_dname),
+                main.dname(i.tycon_interned_dname),
+            );
+            if !g.tmpls.iter().any(|t| g.ev.implements(&t.key, &ikey)) {
+                for c in &i.choices {
+                    skipped.push((
+                        format!(
+                            "{}.{}",
+                            main.dname(i.tycon_interned_dname),
+                            main.id(c.name_interned_str)
+                        ),
+                        "no template in the model implements this interface".into(),
+                    ));
+                }
             }
         }
     }
@@ -1495,13 +3079,33 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
          //   contract's signatories plus the controllers. Fetches need a stakeholder among them.\n\
          // - The submitter must be a stakeholder of the exercised contract unless DISCLOSED.\n\
          // - Contract ids passed in choice arguments range over all active contracts.\n\
-         // - `ensure`, `assert` and every other exception reject the transaction.\n\
-         // - Parties and Text are str; Numeric and Int are int (no fractions).",
+         // - `ensure`, `assert` and every other exception reject the transaction. Evaluation\n\
+         //   is lazy: a value that would throw but is never used does not reject it.\n\
+         // - Parties and Text are str; Numeric and Int are int (no fractions; division truncates).\n\
+         // - Time and Date are ints. `now` (getTime) is any value in TIMES, chosen per transaction.\n\
+         // - Records are Quint records, Optional is a set of at most one element, variants and\n\
+         //   enums are sum types. Nondeterministic lists have at most 2 elements, maps at most 1.",
         opts.source,
         main.name(),
         main.version(),
         main.id
     );
+    if multi {
+        s.push_str(
+            "// - --multi-party: each transaction has a second submitter, `coActor` (possibly the\n\
+             //   same party). Both authorize, at least one must see the exercised contract, and\n\
+             //   `lastActors` records both.\n",
+        );
+    }
+    if !bounded.is_empty() {
+        let _ = writeln!(
+            s,
+            "//\n// Bounded (paths through a symbolic list longer than {MAX_LIST} are left out):"
+        );
+        for b in &bounded {
+            let _ = writeln!(s, "// - {b}");
+        }
+    }
     if !skipped.is_empty() {
         s.push_str("//\n// Not translated:\n");
         for (what, why) in &skipped {
@@ -1527,12 +3131,21 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
             .collect::<Vec<_>>()
             .join(", ")
     );
+    if g.ev.types.borrow().uses_time {
+        let _ = writeln!(s, "  pure val TIMES: Set[int] = Set(0, 1, 2)");
+    }
     let _ = writeln!(s, "  pure val DISCLOSED: bool = false\n");
+    let decls = g.ev.types.borrow().declarations();
+    if !decls.is_empty() {
+        s.push_str("  // Daml variants and enums used by the templates\n");
+        s.push_str(&decls);
+        s.push('\n');
+    }
     for t in &g.tmpls {
         let fs: Vec<String> = t
             .fields
             .iter()
-            .map(|(n, q)| format!("{n}: {}", q.quint()))
+            .map(|(n, q)| format!("{}: {}", fname(n), g.ev.types.borrow().render(q)))
             .collect();
         let _ = writeln!(s, "  // template {}:{}", t.key.1, t.key.2);
         let _ = writeln!(s, "  type {} = {{ {} }}", t.name, fs.join(", "));
@@ -1542,7 +3155,19 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
         let _ = writeln!(s, "  var {0}_acs: int -> {0}", t.name);
         let _ = writeln!(s, "  var prev_{0}_acs: int -> {0}", t.name);
     }
-    s.push_str("  var nextCid: int\n  var lastActor: str\n  var lastAction: str\n\n");
+    s.push_str("  var nextCid: int\n  var lastActor: str\n");
+    if multi {
+        s.push_str("  // Every submitter of the last transaction (--multi-party)\n  var lastActors: Set[str]\n");
+    }
+    s.push_str("  var lastAction: str\n\n");
+    let doms = g.doms.borrow();
+    if !doms.is_empty() {
+        s.push_str("  // Values that nondeterministic arguments range over\n");
+        for (i, (_, e)) in doms.iter().enumerate() {
+            let _ = writeln!(s, "  val DOM{i} = {e}");
+        }
+        s.push('\n');
+    }
     s.push_str("  action init = all {\n");
     for t in &g.tmpls {
         let _ = writeln!(
@@ -1551,8 +3176,48 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
             t.name
         );
     }
-    s.push_str("    nextCid' = 0,\n    lastActor' = \"\",\n    lastAction' = \"init\",\n  }\n\n");
+    s.push_str("    nextCid' = 0,\n    lastActor' = \"\",\n");
+    if multi {
+        s.push_str("    lastActors' = Set(),\n");
+    }
+    s.push_str("    lastAction' = \"init\",\n  }\n\n");
     s.push_str(&bodies);
+    if actions.is_empty() {
+        let mut keep: Vec<String> = Vec::new();
+        for t in &g.tmpls {
+            keep.push(format!("{0}_acs' = {0}_acs", t.name));
+            keep.push(format!("prev_{0}_acs' = {0}_acs", t.name));
+        }
+        keep.extend(
+            [
+                "nextCid' = nextCid",
+                "lastActor' = lastActor",
+                "lastAction' = lastAction",
+            ]
+            .map(String::from),
+        );
+        if multi {
+            keep.push("lastActors' = lastActors".into());
+        }
+        let _ = writeln!(
+            s,
+            "  // Nothing to do: no template or choice could be translated.\n  action step = all {{\n{}\n  }}\n}}",
+            keep.iter().map(|a| format!("    {a},")).collect::<Vec<_>>().join("\n")
+        );
+        let missing = g.missing.take();
+        return Ok((
+            Output {
+                module_name,
+                text: s,
+                actions,
+                skipped,
+                translated,
+                imported: imported.clone(),
+                bounded: bounded.clone(),
+            },
+            missing,
+        ));
+    }
     let _ = writeln!(
         s,
         "  action step = any {{\n{}\n  }}\n}}",
@@ -1563,11 +3228,17 @@ pub fn generate(w: &World, main: &LoadedPackage, opts: &Options) -> Result<Outpu
             .join("\n")
     );
 
-    Ok(Output {
-        module_name,
-        text: s,
-        actions,
-        skipped,
-        translated,
-    })
+    let missing = g.missing.take();
+    Ok((
+        Output {
+            module_name,
+            text: s,
+            actions,
+            skipped,
+            translated,
+            imported,
+            bounded,
+        },
+        missing,
+    ))
 }

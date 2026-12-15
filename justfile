@@ -23,6 +23,10 @@ check: build
 quint: build
     nu scripts/quint.nu
 
+# Vault benchmark: model the vault DAR and check its three variants (#10)
+vault: build
+    nu scripts/vault.nu
+
 # Run the test suite, including the Quint test
 test:
     nu scripts/test.nu
