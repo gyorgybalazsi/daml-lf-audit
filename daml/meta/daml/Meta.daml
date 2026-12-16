@@ -1,0 +1,45 @@
+module Meta where
+
+import DA.Text (splitOn)
+
+-- A listing carries metadata as a comma-separated text, the way Splice keeps
+-- parties in a metadata value. The text is a contract field, so the model
+-- does not know it.
+template Listing
+  with
+    operator : Party
+    owner : Party
+    meta : Text
+  where
+    signatory operator
+    observer owner
+
+    -- DA.Text.splitOn explodes the unknown text and strips prefixes one
+    -- character at a time: a recursion over an unknown list.
+    choice Tag : ContractId Tagged
+      controller owner
+      do
+        create Tagged with operator; owner; count = length (splitOn "," meta)
+
+    -- Which update runs depends on a search through that unknown list.
+    choice Claim : ContractId Tagged
+      controller owner
+      do
+        claim operator owner (splitOn "," meta)
+
+claim : Party -> Party -> [Text] -> Update (ContractId Tagged)
+claim operator owner tags = case tags of
+  [] -> abort "no gold tag"
+  t :: rest ->
+    if t == "gold"
+      then create Tagged with operator; owner; count = 1
+      else claim operator owner rest
+
+template Tagged
+  with
+    operator : Party
+    owner : Party
+    count : Int
+  where
+    signatory operator
+    observer owner

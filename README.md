@@ -77,7 +77,7 @@ The open work is tracked in the
 **Try it yourself:** install [`just`](https://github.com/casey/just), [Nushell](https://www.nushell.sh), [Bun](https://bun.sh) and Rust (on a Mac: `brew install just nushell oven-sh/bun/bun` plus [rustup](https://rustup.rs)), then run `just demo`. It installs Quint with Bun if it's missing and runs it on Bun (without Bun it falls back to npm and Node.js), builds the tool and runs the checks. It then generates the Quint model, runs every property and confirms each result matches the table in section 5. `just` on its own lists the smaller recipes.
 
 ```
-just test                                    # 25 tests; plain `cargo test` skips the Quint ones
+just test                                    # 26 tests; plain `cargo test` skips the Quint ones
 cargo run --release -- check samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar
 cargo run --release -- quint samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar -o model.qnt
 ```
@@ -452,7 +452,13 @@ and `--report` has `"any_value"` and `"approximated"`. Sorting or deduplicating 
 (`DA.List.sort`, `dedup`, `unique` and their `By`/`On` forms) is treated the
 same way: unrolling the sort would exhaust the evaluation budget, so its
 result is an unknown value (a list of known length, up to 100 elements, is
-sorted for real in both modes). Limits of the translation itself still drop
+sorted for real in both modes). A recursion over an unknown list never ends on
+its own, because each `case` on the unknown tail takes both alternatives
+again: `DA.Text.splitOn` on an unknown text, which strips prefixes one
+character at a time, is the common case in Splice's metadata. The evaluator
+stops after 32 nested `case`s on unknown values. As a plain value the result
+is unknown anyway, so nothing changes; an update decided that deep drops the
+choice with "case on an unknown value nested more than 32 deep". Limits of the translation itself still drop
 the choice: the evaluation budget, more than 64 paths, an expression or list
 too large, code or a template that is not in the DAR or not modelled, an
 interface with no modelled implementation, and an unknown value of a generic
@@ -699,10 +705,11 @@ Each reason has an issue:
 | Business choices | Why they are dropped | Plan |
 |---|---|---|
 | 49 | More than 64 paths: each `if` or `case` that changes the updates forks a path, so sequential branches multiply | Merge paths with the same updates, or split the choice ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27)) |
-| 36 | The evaluator's step budget runs out, mostly in `splice-amulet` | Profile, then summarise the expensive functions ([#28](https://github.com/gyorgybalazsi/daml-lf-audit/issues/28)) |
+| 20 | The evaluator's step budget runs out, mostly in `DA.Map` code and long lambdas | Summarise the expensive functions ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)) |
+| 13 | An unknown text split with `DA.Text.splitOn` still reaches the model without being approximated | Find where, and approximate it ([#33](https://github.com/gyorgybalazsi/daml-lf-audit/issues/33)) |
 | 14 | A value of the recursive type `AnyValue` | Approximate it with a placeholder ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) |
 | 6 | `if c then x else error ...` inside an expression | Translate exactly, as a guard on `c` ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)) |
-| 19 | Smaller gaps: expressions too large, templates whose payload is not a record, comparing text, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
+| 22 | Smaller gaps: expressions too large, templates whose payload is not a record, comparing text, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
 | 2 | An interface no Splice DAR implements (`splice-api-token-burn-mint-v1`) | None: there is nothing to model |
 
 Reading implementers from other DARs
@@ -710,7 +717,10 @@ Reading implementers from other DARs
 choices, but most of them then met the next limit: it added 21, and lost 2
 that were translated before (`WalletAppInstall_TransferInstruction_Reject` and
 `_Withdraw` in `splice-wallet`, now dropped for `AnyValue` in a newly loaded
-implementer), a net 19. Paths and budget are now 85 of the 126, so they decide
+implementer), a net 19. Stopping recursion over unknown lists
+([#28](https://github.com/gyorgybalazsi/daml-lf-audit/issues/28)) took 16
+choices off the budget, but all 16 then met the next gap (13 in #33, 3 in
+#29), so the count stays at 229. Paths and budget are now 69 of the 126, so they decide
 how far coverage gets. They are limits of the translator itself, so
 fixing them helps both modes. Interface choices (44 of 101 translated) and
 archives have the same reasons, with `AnyValue` the largest group among

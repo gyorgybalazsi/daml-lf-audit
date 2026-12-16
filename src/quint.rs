@@ -127,6 +127,17 @@ fn parse_numeric(s: &str) -> Option<(i128, u32)> {
 
 /// Symbolic lists are unrolled this many elements deep.
 const MAX_LIST: usize = 4;
+
+/// --any-value: a `case` on an unknown value evaluates every alternative,
+/// with what the pattern binds unknown too. A recursive function over an
+/// unknown list (`DA.List.stripPrefix` under `DA.Text.splitOn`, `!!`, a
+/// fold) recurses on the unknown tail without end, until the evaluation
+/// budget or the stack runs out. Past this many nested `case`s on unknown
+/// values the evaluator stops and returns an unknown value: as a plain value
+/// that is what the `case` returns anyway, and an update it would have
+/// produced drops the choice with `ANY_TOO_DEEP`.
+const MAX_ANY_DEPTH: usize = 32;
+const ANY_TOO_DEEP: &str = "case on an unknown value nested more than 32 deep";
 type Key = (String, String, String);
 
 // ---------------------------------------------------------------- values
@@ -888,6 +899,9 @@ struct Ev<'w, 'a> {
     /// `MAX_LIST` (a bounded, under-approximating translation).
     bounded: Cell<bool>,
     fresh: Cell<u32>,
+    /// How many `any_alt` calls are evaluating their alternatives right
+    /// now, one inside another (see `MAX_ANY_DEPTH`).
+    any_depth: Cell<usize>,
 }
 
 impl<'w, 'a> Ev<'w, 'a> {
@@ -1895,6 +1909,9 @@ impl<'w, 'a> Ev<'w, 'a> {
             Some(b) => self.eval(p, env, b),
             None => V::Opaque("alternative without body".into()),
         };
+        if self.any_depth.get() >= MAX_ANY_DEPTH {
+            return V::Opaque(ANY_TOO_DEEP.into());
+        }
         // Any alternative; what its pattern binds is unknown too.
         let unknown = || Th::done(V::Opaque(r.clone()));
         let bind = |a: &'a lf::CaseAlt| -> Env<'a> {
@@ -1908,7 +1925,9 @@ impl<'w, 'a> Ev<'w, 'a> {
                 _ => env.clone(),
             }
         };
+        self.any_depth.set(self.any_depth.get() + 1);
         let results: Vec<V<'a>> = alts.iter().map(|a| body(a, &bind(a))).collect();
+        self.any_depth.set(self.any_depth.get() - 1);
         // A plain value stays unknown: it becomes a nondeterministic
         // value where the model uses it. Only a choice between
         // updates needs a nondeterministic branch here.
@@ -3385,6 +3404,7 @@ fn generate_with<'a>(
         approx: RefCell::new(Vec::new()),
         bounded: Cell::new(false),
         fresh: Cell::new(0),
+        any_depth: Cell::new(0),
     };
     let mut tmpls = Vec::new();
     for (key, name, def, owner) in &cands {
