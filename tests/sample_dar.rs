@@ -1027,7 +1027,7 @@ fn guard_only_forks_merge_into_one_path() {
     for guard in [
         "(if ((a_feeOverride.size() == 0)) and { (a_amount <= 10) } else and { (a_feeOverride.getOnlyElement() <= 10) }),",
         "(if (a_express) and { (a_amount > 0) } else and { (a_amount < 100) }),",
-        "(if (a_a) and { not((a_amount == 1)) } else true),",
+        "(if (a_a) and { not((a_amount == 10)) } else true),",
     ] {
         assert!(small.lines().any(|l| l.trim() == guard), "{guard}\n{small}");
     }
@@ -1060,10 +1060,10 @@ fn merging_changes_no_other_fixture() {
 }
 
 /// Runs `samples/paths/props.qnt` on the paths model, merged or not, and
-/// returns whether each invariant held. Only when QUINT is set.
-fn paths_verdicts(quint: &[&str], no_merge: bool, invs: &[&str]) -> Vec<bool> {
-    let name = if no_merge { "unmerged" } else { "merged" };
-    let dir = root().join("target/paths-test").join(name);
+/// returns whether each invariant held. Only when QUINT is set. Each caller
+/// passes its own `tag`, so tests running in parallel use their own files.
+fn paths_verdicts(quint: &[&str], tag: &str, no_merge: bool, invs: &[&str]) -> Vec<bool> {
+    let dir = root().join("target/paths-test").join(tag);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(root().join("samples/paths/props.qnt"), dir.join("props.qnt")).unwrap();
     let (dar, out) = (paths_dar(), dir.join("paths.qnt"));
@@ -1095,9 +1095,10 @@ fn paths_verdicts(quint: &[&str], no_merge: bool, invs: &[&str]) -> Vec<bool> {
         .collect()
 }
 
-/// Issue #27: the merged Settle keeps every check (the *Checked invariants
-/// hold, so no receipt gets past a check the ledger makes) and every branch
-/// (each no* witness is violated, so each branch's value is reachable).
+/// Issue #27: the merged Settle keeps every check of its seven forks and
+/// picks the right value on each side (settleChecked restates the Daml over
+/// the inputs the receipt records, and holds), and every branch is reachable
+/// (each no* witness is violated).
 #[test]
 fn merged_paths_keep_every_check_and_every_branch() {
     let Ok(quint) = std::env::var("QUINT") else {
@@ -1106,15 +1107,15 @@ fn merged_paths_keep_every_check_and_every_branch() {
     };
     let quint: Vec<&str> = quint.split_whitespace().collect();
     let invs = [
-        "feesChecked",
-        "ratesChecked",
+        "settleChecked",
         "noDefaultFee",
         "noOverrideFee",
         "noExpress",
         "noStandard",
+        "noFlag",
     ];
-    let v = paths_verdicts(&quint, false, &invs);
-    assert_eq!(v, [true, true, false, false, false, false], "{invs:?}");
+    let v = paths_verdicts(&quint, "witness", false, &invs);
+    assert_eq!(v, [true, false, false, false, false, false], "{invs:?}");
 }
 
 /// Issue #27: merging must not change what Quint finds. SettleSmall
@@ -1128,15 +1129,19 @@ fn merging_does_not_change_quint_verdicts() {
     };
     let quint: Vec<&str> = quint.split_whitespace().collect();
     let invs = [
-        "smallFeesChecked",
-        "smallRatesChecked",
+        "smallChecked",
         "smallNoDefaultFee",
         "smallNoOverrideFee",
         "smallNoExpress",
         "smallNoStandard",
+        "smallNoFlag",
     ];
-    let merged = paths_verdicts(&quint, false, &invs);
-    let unmerged = paths_verdicts(&quint, true, &invs);
+    // The unmerged model really is the old translation.
+    let dar = paths_dar();
+    let rep = report(&["quint", "--report", "--no-merge", dar.to_str().unwrap()]);
+    assert_eq!(paths_of(&rep, "Desk.SettleSmall"), Some(8), "{rep}");
+    let merged = paths_verdicts(&quint, "diff-merged", false, &invs);
+    let unmerged = paths_verdicts(&quint, "diff-unmerged", true, &invs);
     assert_eq!(merged, unmerged, "{invs:?}");
-    assert_eq!(merged, [true, true, false, false, false, false], "{invs:?}");
+    assert_eq!(merged, [true, false, false, false, false, false], "{invs:?}");
 }

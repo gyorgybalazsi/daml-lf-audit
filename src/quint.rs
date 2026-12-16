@@ -3082,7 +3082,9 @@ impl<'w, 'a> Gen<'w, 'a> {
 /// guard `if (c) Ga else Gb` and the value `if c then va else vb`. `pre` is
 /// the path length before the fork, `ma`/`mb` each branch's length after its
 /// fork guard. Exact: a guards-only branch leaves `maps`, `created` and `seen`
-/// as they were, since each of those changes comes with a `Step::Let`.
+/// as they were, since each of those changes comes with a `Step::Let`; the
+/// merge still checks that they agree, so a future effect without a `Let`
+/// keeps two paths instead of losing one branch's effect.
 fn merge_guard_only<'a>(
     c: &str,
     pre: usize,
@@ -3102,7 +3104,9 @@ fn merge_guard_only<'a>(
             .collect()
     };
     let (ga, gb) = (guards(ta, ma)?, guards(tb, mb)?);
-    debug_assert!(ta.maps == tb.maps && ta.created == tb.created && ta.seen == tb.seen);
+    if ta.maps != tb.maps || ta.created != tb.created || ta.seen != tb.seen {
+        return None;
+    }
     let conj = |g: Vec<String>| match g.len() {
         0 => "true".to_string(),
         _ => format!("and {{ {} }}", g.join(", ")),
@@ -4270,11 +4274,17 @@ mod tests {
     fn guard_only_forks_merge_into_one_conditional_guard() {
         let a = tx(&["pre", "c", "ga1", "ga2"]);
         let b = tx(&["pre", "not(c)", "gb"]);
-        let ra = [(a, V::Unit)];
-        let rb = [(b, V::Unit)];
+        let ra = [(a, V::Q("va".into()))];
+        let rb = [(b, V::Q("vb".into()))];
         let (m, v) = merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).unwrap();
         assert_eq!(guards(&m), ["pre", "(if (c) and { ga1, ga2 } else and { gb })"]);
-        assert!(matches!(v, V::Ite(ref c, _, _) if c == "c"));
+        // The value is `if c then va else vb`, in that order.
+        let side = |t: &Th| match &*t.0.borrow() {
+            TS::Done(V::Q(s)) => s.clone(),
+            _ => panic!("not a done value"),
+        };
+        let V::Ite(c, x, y) = v else { panic!("not an Ite") };
+        assert_eq!((c.as_str(), side(&x), side(&y)), ("c", "va".into(), "vb".into()));
         // An empty side is `true`; two empty sides leave no guard at all.
         let ra = [(tx(&["pre", "c", "ga"]), V::Unit)];
         let rb = [(tx(&["pre", "not(c)"]), V::Unit)];
@@ -4310,6 +4320,25 @@ mod tests {
         a.steps.push(Step::Let("x".into(), "m.get(k)".into()));
         let ra = [(a, V::Unit)];
         let rb = [(tx(&["pre", "not(c)"]), V::Unit)];
+        assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());
+        // A `nondet` (--any-value) is not a guard either.
+        let mut a = tx(&["pre", "c"]);
+        a.steps.push(Step::Nondet("any1".into(), "PARTIES".into()));
+        let ra = [(a, V::Unit)];
+        assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());
+        // Nor when the branches disagree on the contract maps, the creates or
+        // the contracts seen, although they added only guards.
+        let mut a = tx(&["pre", "c"]);
+        a.maps.insert(0, "T_1".into());
+        let ra = [(a, V::Unit)];
+        assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());
+        let mut a = tx(&["pre", "c"]);
+        a.created = 1;
+        let ra = [(a, V::Unit)];
+        assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());
+        let mut a = tx(&["pre", "c"]);
+        a.seen.push("cid".into());
+        let ra = [(a, V::Unit)];
         assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());
         let ra = [(tx(&["pre", "c", "g1"]), V::Unit), (tx(&["pre", "c", "g2"]), V::Unit)];
         assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());

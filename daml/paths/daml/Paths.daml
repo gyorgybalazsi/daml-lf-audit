@@ -9,9 +9,9 @@ template Desk
     signatory clerk
 
     -- Seven forks in a row whose branches only check and pick a value:
-    -- 2^7 = 128 paths unless they are merged (issue #27). The first two
-    -- check something on both sides, so a lost check shows up as a Receipt
-    -- that the ledger never creates.
+    -- 2^7 = 128 paths unless they are merged (issue #27). The receipt
+    -- records the inputs, so a lost check or a swapped value shows up as a
+    -- receipt that the ledger never creates.
     nonconsuming choice Settle : ContractId Receipt
       with
         amount : Int
@@ -22,9 +22,9 @@ template Desk
       do
         fee <- pickFee amount feeOverride
         rate <- pickRate amount express
-        check a 1 amount; check b 2 amount; check c 3 amount; check d 4 amount
-        check e 5 amount
-        create Receipt with clerk; amount; fee; rate
+        check a 0 amount; check b 10 amount; check c 100 amount
+        check d 0 amount; check e 10 amount
+        create Receipt with clerk; amount; feeOverride; express; a; b; c; d; e; fee; rate
 
     -- The first three forks of Settle (8 paths), which translate with and
     -- without merging: the differential test compares the two models.
@@ -38,8 +38,8 @@ template Desk
       do
         fee <- pickFee amount feeOverride
         rate <- pickRate amount express
-        check a 1 amount
-        create SmallReceipt with clerk; amount; fee; rate
+        check a 10 amount
+        create SmallReceipt with clerk; amount; feeOverride; express; a; fee; rate
 
     -- A fork with a create on one side only: its two paths change the
     -- ledger differently, so they stay two paths.
@@ -49,13 +49,18 @@ template Desk
       controller clerk
       do
         when stamp do
-          _ <- create Receipt with clerk; amount = 0; fee = 0; rate = 0
+          _ <- create Receipt with
+            clerk; amount = 0; feeOverride = None; express = False
+            a = False; b = False; c = False; d = False; e = False; fee = 0; rate = 0
           pure ()
 
 template Receipt
   with
     clerk : Party
     amount : Int
+    feeOverride : Optional Int
+    express : Bool
+    a : Bool; b : Bool; c : Bool; d : Bool; e : Bool
     fee : Int
     rate : Int
   where
@@ -65,6 +70,9 @@ template SmallReceipt
   with
     clerk : Party
     amount : Int
+    feeOverride : Optional Int
+    express : Bool
+    a : Bool
     fee : Int
     rate : Int
   where
@@ -92,5 +100,6 @@ pickRate amount express =
       assertMsg "standard below 100" (amount < 100)
       pure 1
 
+-- With the flag set, the amount must not be n.
 check : Bool -> Int -> Int -> Update ()
 check flag n amount = when flag (assertMsg "flagged amount" (amount /= n))

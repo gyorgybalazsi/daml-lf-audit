@@ -79,7 +79,8 @@ enum Cmd {
         any_value: bool,
         /// Keep both paths of every `if`/`case` in an update, instead of
         /// merging the two when both branches only add checks (for
-        /// comparing models; both allow the same transactions).
+        /// comparing models: for every choice both translate, both should
+        /// allow the same transactions).
         #[arg(long)]
         no_merge: bool,
         /// Further DARs whose templates may implement the main package's

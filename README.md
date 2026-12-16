@@ -52,8 +52,10 @@ This is a research prototype, started in November 2026. What it shows so far:
   number is 210 ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)),
   229 when interface implementers are read from the other Splice DARs
   with `--with` ([#26](https://github.com/gyorgybalazsi/daml-lf-audit/issues/26)),
-  and 230 with party lists read from metadata
-  ([#33](https://github.com/gyorgybalazsi/daml-lf-audit/issues/33)).
+  230 with party lists read from metadata
+  ([#33](https://github.com/gyorgybalazsi/daml-lf-audit/issues/33)), and 235
+  when an `if` whose branches only check something becomes one path
+  ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27)).
   No properties have been checked on Splice yet.
 
 Still open:
@@ -79,7 +81,7 @@ The open work is tracked in the
 **Try it yourself:** install [`just`](https://github.com/casey/just), [Nushell](https://www.nushell.sh), [Bun](https://bun.sh) and Rust (on a Mac: `brew install just nushell oven-sh/bun/bun` plus [rustup](https://rustup.rs)), then run `just demo`. It installs Quint with Bun if it's missing and runs it on Bun (without Bun it falls back to npm and Node.js), builds the tool and runs the checks. It then generates the Quint model, runs every property and confirms each result matches the table in section 5. `just` on its own lists the smaller recipes.
 
 ```
-just test                                    # 28 tests; plain `cargo test` skips the Quint ones
+just test                                    # 35 tests; plain `cargo test` skips the Quint ones
 cargo run --release -- check samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar
 cargo run --release -- quint samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar -o model.qnt
 ```
@@ -472,6 +474,26 @@ too large, code or a template that is not in the DAR or not modelled, an
 interface with no modelled implementation, and an unknown value of a generic
 type parameter.
 
+**Merging paths.** An `if` or `case` whose result is an update (`when`,
+`unless`, `forA_` on an `Optional`, a `case` whose arms are `do` blocks)
+splits a choice into two paths, and the rest of the choice is translated once
+per path, so seven of them in a row make 128 paths, past the limit of 64.
+When both branches only check something and return a value (no fetch,
+create, archive or exercise), the two become one path: the checks become one
+guard `if (c) <checks of one branch> else <checks of the other>`, and the
+value becomes `if (c) a else b`
+([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27); the design
+is [docs/design/27-path-merging.md](docs/design/27-path-merging.md)). Both
+paths allowed the same transactions as this one guard, so the model does not
+change what it allows. A branch that reads or changes the ledger still makes
+its own path ([#46](https://github.com/gyorgybalazsi/daml-lf-audit/issues/46)).
+A merged value is handled less exactly in a few places that the design
+lists (sorting a merged list, creating through an interface from a merged
+value, a merged record payload under `--any-value`, a failing side, very
+large expressions); on Splice none of them cost a choice. `--no-merge`
+keeps every fork as two paths, to compare the two models, and `--report` has
+`"merge_paths"`.
+
 **Interfaces and other packages.** A choice that exercises, fetches or
 creates through an interface is split into one path per modelled template that
 implements it, and interface methods and views are evaluated in that
@@ -672,8 +694,9 @@ text building, hashing. Three things keep this from undermining the idea:
   of 355, to 210 with `--any-value`
   ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)), to 229
   when the other Splice DARs are given with `--with`
-  ([#26](https://github.com/gyorgybalazsi/daml-lf-audit/issues/26)), and to
-  230 ([#33](https://github.com/gyorgybalazsi/daml-lf-audit/issues/33)).
+  ([#26](https://github.com/gyorgybalazsi/daml-lf-audit/issues/26)), to
+  230 ([#33](https://github.com/gyorgybalazsi/daml-lf-audit/issues/33)), and to
+  235 ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27)).
 * **What is left can be approximated soundly.** The two modes fail in
   opposite directions. By default a choice the evaluator cannot fully compute
   (a hash, a sort of a list of unknown length) is dropped, and a walk over a
@@ -703,9 +726,9 @@ The real risk is practical rather than fundamental: in code that works
 heavily on lists, the approximation could produce too many false alarms to be
 useful. The Splice measurements will show how often that happens.
 
-### The plan from 230 to all 355 Splice choices
+### The plan from 235 to all 355 Splice choices
 
-With `--any-value`, and every other Splice DAR given with `--with`, 125 of
+With `--any-value`, and every other Splice DAR given with `--with`, 120 of
 Splice's 355 business choices are still dropped. An interface choice of an
 interface package counts as translated when at least one implementer's copy
 of it is; the model then has those copies only, not every implementer's.
@@ -713,11 +736,11 @@ Each reason has an issue:
 
 | Business choices | Why they are dropped | Plan |
 |---|---|---|
-| 56 | More than 64 paths: each `if` or `case` that changes the updates forks a path, so sequential branches multiply | Merge paths with the same updates, or split the choice ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27)) |
-| 21 | The evaluator's step budget runs out, mostly in `DA.Map` code and long lambdas | Summarise the expensive functions ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)) |
+| 48 | More than 64 paths: each `if` or `case` whose branches read or change the ledger forks a path, so sequential branches multiply | Merge branches with effects too ([#46](https://github.com/gyorgybalazsi/daml-lf-audit/issues/46)) |
+| 23 | The evaluator's step budget runs out, mostly in `DA.Map` code and long lambdas | Summarise the expensive functions ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)) |
 | 20 | A value of the recursive type `AnyValue` | Approximate it with a placeholder ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) |
 | 3 | `if c then x else error ...` inside an expression | Translate exactly, as a guard on `c` ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)) |
-| 23 | Smaller gaps: expressions too large, templates whose payload is not a record, comparing text, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
+| 24 | Smaller gaps: expressions too large, templates whose payload is not a record, comparing text, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
 | 2 | An interface no Splice DAR implements (`splice-api-token-burn-mint-v1`) | None: there is nothing to model |
 
 Reading implementers from other DARs
@@ -732,11 +755,14 @@ choices off the budget, but all 16 then met the next gap (13 in #33, 3 in
 ([#33](https://github.com/gyorgybalazsi/daml-lf-audit/issues/33), Splice's
 extra executors read from metadata) then took 13 off the list: one is
 translated, and the other 12 meet the next gap, which also reorders the
-reasons of a few others, so the count is 230. Paths and budget are now 77 of the 125, so they decide
+reasons of a few others, so the count is 230. Merging paths whose branches
+only check something ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27))
+took 8 off the path limit and translated 5 more (235); of the other 3, 2 now
+exhaust the budget and 1 is too large. Paths and budget are now 71 of the 120, so they decide
 how far coverage gets. They are limits of the translator itself, so
-fixing them helps both modes. Interface choices (48 of 101 translated) and
+fixing them helps both modes. Interface choices (55 of 101 translated) and
 archives have the same reasons, with `AnyValue` the largest group among
-interface choices (23).
+interface choices (25).
 
 ## 6. Reproducing the sample
 
@@ -767,7 +793,7 @@ lfaudit manifest <dar|dalf>                      zip entries, manifest, packages
 lfaudit inspect  <dar|dalf> [--package NAME|ID] [--detail -2..1] [--width N]
 lfaudit raw      <dar|dalf> [--package NAME|ID] [--envelope]
 lfaudit check    <dar|dalf> [--all] [--json] [--fail-on SEVERITY]
-lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--with DAR,...] [--report] [-o FILE]
+lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--no-merge] [--with DAR,...] [--report] [-o FILE]
 ```
 
 The protos are compiled at build time by [`protox`](https://crates.io/crates/protox)
