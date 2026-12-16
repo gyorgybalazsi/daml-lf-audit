@@ -1369,29 +1369,29 @@ fn show_dar() -> PathBuf {
 
 /// Issue #50: `show` on an Int (INT64_TO_TEXT). On a known Int the text is
 /// exact, signs and digits included, also through an `if`; on an unknown
-/// Int the choice is dropped by default and approximated with --any-value,
-/// with an unknown text in each place the Daml shows the Int. A shown Int
-/// used only in a failure message is never computed, so Desk.Checked stays
-/// exact in both modes.
+/// Int (Unknown, Compare, and Mixed, whose `if` has one known side) the
+/// choice is dropped by default and approximated with --any-value, where a
+/// decision on the text (Compare) takes either branch. A shown Int used only
+/// in a failure message is never computed, so Desk.Checked stays exact.
 #[test]
 fn show_on_an_int_is_exact_when_known() {
     let dar = show_dar();
     let dar = dar.to_str().unwrap();
     let def = report(&["quint", "--report", dar]);
+    let unknown = |a: &str| serde_json::json!({"action": a, "reason": "text of an unknown Int"});
     assert_eq!(
         def["dropped"],
-        serde_json::json!([{"action": "Desk.Unknown", "reason": "text of an unknown Int"}])
+        serde_json::json!([unknown("Desk.Unknown"), unknown("Desk.Compare"), unknown("Desk.Mixed")])
     );
     for a in ["Desk.Known", "Desk.Checked"] {
         assert_eq!(paths_of(&def, a), Some(1), "{a} {def}");
     }
     let any = report(&["quint", "--report", "--any-value", dar]);
     assert_eq!(any["dropped"], serde_json::json!([]));
+    let why = |a: &str| serde_json::json!({"action": a, "why": ["text of an unknown Int"]});
     assert_eq!(
         any["approximated"],
-        serde_json::json!([{"action": "Desk.Unknown", "why": [
-            "text of an unknown Int", "text concatenation of symbolic text"
-        ]}])
+        serde_json::json!([why("Desk.Unknown"), why("Desk.Compare"), why("Desk.Mixed")])
     );
     let (code, qnt) = run(&["quint", dar]);
     assert_eq!(code, 0);
@@ -1401,22 +1401,21 @@ fn show_on_an_int_is_exact_when_known() {
         "{known}"
     );
     let checked = action_block(&qnt, "Desk_Checked");
-    assert!(checked.contains("(a_n > 0),") && !checked.contains("anyt"), "{checked}");
+    assert!(checked.contains("(a_n > 0),") && !checked.contains("any"), "{checked}");
     let (code, qnt) = run(&["quint", "--any-value", dar]);
     assert_eq!(code, 0);
-    let unknown = action_block(&qnt, "Desk_Unknown");
-    assert!(unknown.contains("nondet anyt_3 = PARTIES.oneOf()"), "{unknown}");
-    assert!(
-        unknown.contains(r#"text: anyt_3, meta: Map().put("n", anyt_4) }"#),
-        "{unknown}"
-    );
-    assert!(!action_block(&qnt, "Desk_Checked").contains("anyt"));
+    // Compare's `if` on the unknown text is a nondeterministic boolean, not
+    // a comparison of a placeholder text that could decide it one way.
+    let compare = action_block(&qnt, "Desk_Compare");
+    assert!(compare.contains("if (anyb_") && !compare.contains("\"10\""), "{compare}");
+    assert!(!action_block(&qnt, "Desk_Checked").contains("any"));
 }
 
 /// Issue #50: Quint's verdicts on the `show` fixture (samples/show/props.qnt)
 /// with and without --any-value: the known texts are exact (knownOk), the
 /// failure message does not stop Checked (checkedOk), and each witness is
-/// violated, except that Unknown is unreachable where it is dropped.
+/// violated, except that Unknown and Compare are unreachable where they are
+/// dropped. Both of Compare's branches are reachable with --any-value.
 #[test]
 fn show_verdicts_pin_the_known_texts() {
     let Ok(quint) = std::env::var("QUINT") else {
@@ -1424,7 +1423,10 @@ fn show_verdicts_pin_the_known_texts() {
         return;
     };
     let quint: Vec<&str> = quint.split_whitespace().collect();
-    let invs = ["knownOk", "checkedOk", "noKnown7", "noKnownMinus12", "noChecked", "noUnknown"];
+    let invs = [
+        "knownOk", "checkedOk", "noKnown7", "noKnownMinus12", "noChecked", "noUnknown", "noTen",
+        "noOther",
+    ];
     for (tag, any) in [("default", false), ("any", true)] {
         let dir = root().join("target/show-test").join(tag);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1452,6 +1454,6 @@ fn show_verdicts_pin_the_known_texts() {
                 held
             })
             .collect();
-        assert_eq!(held, [true, true, false, false, false, !any], "{tag} {invs:?}");
+        assert_eq!(held, [true, true, false, false, false, !any, !any, !any], "{tag} {invs:?}");
     }
 }

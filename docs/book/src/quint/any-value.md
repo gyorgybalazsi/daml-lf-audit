@@ -2,11 +2,7 @@
 
 With the `--any-value` flag, a value the evaluator cannot compute (a
 hash, text processing, a field of a recursive type such as `AnyValue`) no
-longer drops the choice. `show` on an `Int` gives its exact digits when the
-`Int` is known; on an unknown `Int`, and when text is joined to such a text,
-the result is an unknown text from `PARTIES` (without the flag, the choice is
-dropped with "text of an unknown Int"). A text that only a failure message
-uses, as in Splice's `require`, is never computed, so it costs nothing. It becomes a nondeterministic value of the right type
+longer drops the choice. It becomes a nondeterministic value of the right type
 (`nondet any12 = PARTIES.oneOf()`), an unknown condition becomes a
 nondeterministic boolean, and a `case` on an unknown value that decides which
 update runs may take any of its alternatives. A list of signatories,
@@ -39,3 +35,14 @@ the choice: the evaluation budget, more than 64 paths, an expression or list
 too large, code or a template that is not in the DAR or not modelled, an
 interface with no modelled implementation, and an unknown value of a generic
 type parameter.
+
+`show` on an `Int` (`INT64_TO_TEXT`) gives the exact digits, sign included,
+when the `Int` is known, also on each side of an `if`. The text of an unknown
+`Int` is an unknown value like any other: without the flag the choice is
+dropped with "text of an unknown Int", and with it a decision on the text
+takes either way and a field holding it takes any value of its domain. It is
+never a placeholder text, because a comparison with a literal would then
+decide the branch one way and lose the other. Daml computes a function's
+arguments first, so the message of an `assertMsg` (Splice's `require`) is
+computed even when the check passes; the evaluator skips it, which changes
+nothing because `show` and joining texts never fail.

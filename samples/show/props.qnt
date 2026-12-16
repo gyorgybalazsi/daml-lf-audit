@@ -8,8 +8,10 @@
 //
 // Desk.Known shows a known Int (7 or -12, and ten times it), so knownOk
 // pins the exact texts, signs and digits included. Desk.Unknown shows its
-// argument: its texts are unknown, so only --any-value keeps it. The no*
-// invariants are witnesses: Quint must violate each, so each is reachable.
+// argument and Desk.Compare branches on `show n == "10"`: their texts are
+// unknown, so only --any-value keeps them, and there Compare may take either
+// branch. The no* invariants are witnesses: Quint must violate each, so each
+// is reachable.
 module props {
   import lfaudit_show.* from "./show"
 
@@ -23,7 +25,7 @@ module props {
       (l.text == "k=7" and l.meta == Map("k" -> "70"))
       or (l.text == "k=-12" and l.meta == Map("k" -> "-120")))
 
-  // Checked creates its label only for a positive n; its failure message,
+  // Checked creates its label with no text from n: its failure message,
   // which shows n, never reaches the ledger.
   val checkedOk: bool =
     lastAction != "Desk.Checked" or newLabels.forall(l =>
@@ -33,4 +35,6 @@ module props {
   val noKnownMinus12: bool = newLabels.forall(l => l.text != "k=-12")
   val noChecked: bool = lastAction != "Desk.Checked"
   val noUnknown: bool = lastAction != "Desk.Unknown"
+  val noTen: bool = newLabels.forall(l => l.text != "ten")
+  val noOther: bool = newLabels.forall(l => l.text != "other")
 }

@@ -47,6 +47,29 @@ template Desk
           text = "checked"
           meta = TextMap.empty
 
+    -- A decision on the text of an unknown Int: with --any-value either
+    -- branch can run (on the ledger, n = 10 takes the first).
+    nonconsuming choice Compare : ContractId Label
+      with
+        n : Int
+      controller clerk
+      do
+        if show n == "10"
+          then create Label with clerk; text = "ten"; meta = TextMap.empty
+          else create Label with clerk; text = "other"; meta = TextMap.empty
+
+    -- One known and one unknown Int behind an `if`: the text is unknown.
+    nonconsuming choice Mixed : ContractId Label
+      with
+        flag : Bool
+        n : Int
+      controller clerk
+      do
+        create Label with
+          clerk
+          text = show (if flag then 7 else n)
+          meta = TextMap.empty
+
 template Label
   with
     clerk : Party

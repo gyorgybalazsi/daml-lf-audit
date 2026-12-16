@@ -897,10 +897,6 @@ struct Ev<'w, 'a> {
     any_value: bool,
     /// Those booleans, declared at the top of the current action.
     any_bools: RefCell<Vec<String>>,
-    /// --any-value: unknown texts (the text of an unknown Int, and text
-    /// built from one), declared at the top of the current action with
-    /// the text domain, `PARTIES`.
-    any_texts: RefCell<Vec<String>>,
     /// Why the current action was approximated.
     approx: RefCell<Vec<String>>,
     /// Set when the current action left out paths with lists longer than
@@ -1712,10 +1708,14 @@ impl<'w, 'a> Ev<'w, 'a> {
             // of the integer" (digital-asset/canton,
             // community/daml-lf/spec/daml-lf-2.rst, INT64_TO_TEXT, read
             // 2026-12-16), with a leading `-` when negative. Quint has no
-            // int-to-string, so the text of an unknown Int is unknown.
+            // int-to-string, so the text of an unknown Int is unknown: an
+            // unknown value, which --any-value approximates where it is used
+            // (a `case` on it takes either way, a value of it any value of
+            // its type), never a placeholder text that a comparison could
+            // decide.
             BF::Int64ToText => match &vs[0] {
                 Int(x) => Text(x.to_string()),
-                _ => self.any_text("text of an unknown Int"),
+                _ => V::Opaque("text of an unknown Int".into()),
             },
             BF::TimestampToUnixMicroseconds
             | BF::UnixMicrosecondsToTimestamp
@@ -1780,7 +1780,7 @@ impl<'w, 'a> Ev<'w, 'a> {
             },
             BF::AppendText => match (&vs[0], &vs[1]) {
                 (Text(x), Text(y)) => Text(format!("{x}{y}")),
-                _ => self.any_text("text concatenation of symbolic text"),
+                _ => V::Opaque("text concatenation of symbolic text".into()),
             },
             // Parties are modelled as their text: partyFromText always succeeds.
             BF::TextToParty => V::Some_(Th::done(vs[0].clone())),
@@ -1965,22 +1965,6 @@ impl<'w, 'a> Ev<'w, 'a> {
             v = V::Ite(b, Th::done(alt), Th::done(v));
         }
         v
-    }
-
-    /// A text the evaluator cannot compute (for `why`): with --any-value a
-    /// fresh nondeterministic text, which `take_any` declares at the top
-    /// of the action, so the action is approximated; otherwise unknown.
-    fn any_text(&self, why: &str) -> V<'a> {
-        if !self.any_value {
-            return V::Opaque(why.into());
-        }
-        let mut a = self.approx.borrow_mut();
-        if !a.iter().any(|x| x == why) {
-            a.push(why.into());
-        }
-        let t = self.fresh("anyt");
-        self.any_texts.borrow_mut().push(t.clone());
-        V::Q(t)
     }
 
     /// Whether `v` is a list whose length is known (at most `max`).
@@ -2368,9 +2352,6 @@ impl<'w, 'a> Gen<'w, 'a> {
     fn take_any(&self, nondets: &mut Vec<(String, String)>) {
         for b in self.ev.any_bools.borrow_mut().drain(..) {
             nondets.push((b, "Set(true, false)".into()));
-        }
-        for t in self.ev.any_texts.borrow_mut().drain(..) {
-            nondets.push((t, "PARTIES".into()));
         }
         let mut a = self.approx.borrow_mut();
         for r in self.ev.approx.borrow_mut().drain(..) {
@@ -3742,7 +3723,6 @@ fn generate_with<'a>(
         uses_now: Cell::new(false),
         any_value: opts.any_value,
         any_bools: RefCell::new(Vec::new()),
-        any_texts: RefCell::new(Vec::new()),
         approx: RefCell::new(Vec::new()),
         bounded: Cell::new(false),
         fresh: Cell::new(0),
@@ -3946,7 +3926,6 @@ fn generate_with<'a>(
         g.approx.borrow_mut().clear();
         g.ev.approx.borrow_mut().clear();
         g.ev.any_bools.borrow_mut().clear();
-        g.ev.any_texts.borrow_mut().clear();
         g.ev.fuel.set(FUEL);
         // A cached global may hold an `anyb` declared in another action.
         if g.ev.any_value {
@@ -4083,7 +4062,6 @@ fn generate_with<'a>(
             g.approx.borrow_mut().clear();
             g.ev.approx.borrow_mut().clear();
             g.ev.any_bools.borrow_mut().clear();
-            g.ev.any_texts.borrow_mut().clear();
             g.ev.fuel.set(FUEL);
             if g.ev.any_value {
                 g.ev.globals.borrow_mut().clear();

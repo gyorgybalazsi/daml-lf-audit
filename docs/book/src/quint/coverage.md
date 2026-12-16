@@ -8,9 +8,10 @@ Each reason has an issue:
 
 | Business choices | Why they are dropped | Plan |
 |---|---|---|
-| 45 | More than 64 paths: forks that #46 cannot merge, mostly an `if` that builds lists of different lengths, and forks inside a branch with several paths | Not yet planned: needs typed Quint values for a merged list |
+| 38 | More than 64 paths: forks that #46 cannot merge, mostly an `if` that builds lists of different lengths, and forks inside a branch with several paths | Not yet planned: needs typed Quint values for a merged list |
 | 24 | The evaluator's step budget runs out, mostly in `DA.Map` code and long lambdas | Summarise the expensive functions ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)) |
 | 22 | A value of the recursive type `AnyValue` | Approximate it with a placeholder ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) |
+| 7 | Text joined to an unknown text inside a metadata map, which `--any-value` does not yet approximate | Approximate it, never as a placeholder text ([#52](https://github.com/gyorgybalazsi/daml-lf-audit/issues/52)) |
 | 3 | `if c then x else error ...` inside an expression | Translate exactly, as a guard on `c` ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)) |
 | 24 | Smaller gaps: expressions too large, templates whose payload is not a record, comparing text, sorting a list of unknown length, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
 | 2 | An interface no Splice DAR implements (`splice-api-token-burn-mint-v1`) | None: there is nothing to model |
@@ -37,8 +38,9 @@ ledger ([#46](https://github.com/gyorgybalazsi/daml-lf-audit/issues/46)) took
 translated with `--any-value` by a fifth (6,933 to 5,476). Translating `show`
 on an `Int` ([#50](https://github.com/gyorgybalazsi/daml-lf-audit/issues/50))
 let the 9 choices that stopped there run on, but none is translated yet: 7
-(Splice's entry, subscription and renewal payments) then pass 64 paths, and
-2 meet `AnyValue`. Paths and budget are now 69 of the 120, so they decide
+(Splice's entry, subscription and renewal payments) stop at text joined to an
+unknown text, and 2 at `AnyValue`. An experiment showed that the 7 would then
+pass 64 paths. Paths and budget are now 62 of the 120, so they decide
 how far coverage gets. They are limits of the translator itself, so
 fixing them helps both modes. Interface choices (55 of 101 translated) and
 archives have the same reasons, with `AnyValue` the largest group among
