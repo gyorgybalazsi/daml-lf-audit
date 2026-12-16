@@ -1,0 +1,64 @@
+name: CI
+
+# Runs the test gate, `just test`, on every pull request and every push to `main`. The ruleset on
+# `main` requires this job's check, `just test`, by that name, so renaming the job breaks merging
+# until the ruleset is changed too (issue #18).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Cancel superseded runs on the same ref to save runner minutes.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# The workflow only reads the code; give its token nothing more.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: just test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The repo pins no toolchain, so this is the runner's stable Rust.
+      - name: Show the Rust toolchain
+        run: rustc --version && cargo --version
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+
+      # Third-party actions are pinned by commit, and the tools by version.
+      - name: Install just
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+        with:
+          tool: just@1.59.0
+
+      - name: Install Nushell
+        uses: hustcer/setup-nu@1b8faed9a8ff673c8ce0beae243e0b72d0787241 # v3
+        with:
+          version: "0.117.0"
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      # Installs Quint (QUINT_VERSION in scripts/common.nu) with Bun, as a local run does.
+      - name: Install Quint
+        run: just setup
+
+      # `just test` sets QUINT, so the Quint tests run; a plain `cargo test` would skip them and
+      # still pass.
+      - name: Test
+        run: just test

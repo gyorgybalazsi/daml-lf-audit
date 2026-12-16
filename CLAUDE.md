@@ -159,6 +159,9 @@ npm only when Bun is missing.
 - Build: `cargo build --release`, or `just build`.
 - Tests: **`just test` is the gate.** It sets `QUINT`, so the Quint tests run. A plain
   `cargo test` prints `QUINT not set; skipping` and passes those tests without running them.
+- CI: `.github/workflows/ci.yml` runs `just test` on every pull request and every push to `main`,
+  with the same just, Nushell, Bun and Quint versions a local run uses. The `main` ruleset requires
+  its check, `just test`, so renaming the job blocks every merge until the ruleset follows.
 - Demo: `just demo` runs setup, build, `check` and `quint`. It runs neither the tests nor
   `just vault`.
 
