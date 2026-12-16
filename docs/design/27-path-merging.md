@@ -1,7 +1,7 @@
 # #27 Merging paths in `lfaudit quint`
 
-Issue: [#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27). Status: proposal, for
-György to merge before any build starts.
+Issue: [#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27). Status: accepted by György on
+2026-12-16 (stage 1 under #27, stage 2 as its own issue, with the `--no-merge` switch).
 
 ## Problem
 
@@ -127,6 +127,24 @@ bounded" in both modes. Both must be empty, or each entry is named and accepted.
 "translation too large" limit (`50 * MAX_EXPR`) and the fork counter (`16 * MAX_PATHS`) stay as
 they are.
 
+## A switch to turn merging off
+
+`lfaudit quint --no-merge` keeps every fork as two paths, as on `main` before this change. It is
+documented in `--help` and the README. It exists for two reasons:
+
+- **A differential test** (`merging_does_not_change_quint_verdicts`): for the new fixture, and
+  for every existing fixture DAR with a Quint property, build the model with and without
+  `--no-merge`, run Quint with the same invariants and seeds on both, and require the same verdict
+  (holds or violated) for every invariant. This compares the merged model with today's directly,
+  not only through the reasoning above. On the new fixture, the unmerged model drops the 128-path
+  choice, so there the test runs a smaller variant of the same choice (three forks, 8 paths) that
+  both builds translate.
+- **A way back without a revert:** if a merged model is ever suspected, the same DAR can be
+  translated without merging and the two compared.
+
+The switch defaults to merging on. It is a flag on `Options` passed to `Gen`, not an environment
+variable.
+
 ## Stage 2 (proposed as a separate issue): merge branches with effects
 
 For the forks whose branches create or archive (the 22.9% that change the same maps, and part of
@@ -175,7 +193,9 @@ Under the rule that scope never grows, it becomes its own issue, blocked by #27.
 - **Sabotage rows**, all run and listed in the PR: cut back to `ma` instead of `pre` (keeps `c`);
   read the branch guards from `ma + 1`; drop the `else` side of the merged guard; merge when a
   branch added a `val`.
-- **Splice re-measurement** in the PR body, in both modes, with the two empty lists above.
+- **Differential test** with `--no-merge`, described above.
+- **Splice re-measurement** in the PR body, in both modes, with the two empty lists above. It
+  compares `main` with the build, and the build with and without `--no-merge`.
 
 ## Expected README change
 
