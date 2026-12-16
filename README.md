@@ -786,18 +786,18 @@ The redemption by a party that was only shown the contract (section 5), as
 
 ```mermaid
 sequenceDiagram
-  participant P_alice as alice
-  participant P_bank as bank
+  participant P1 as alice
+  participant P2 as bank
   participant L as Ledger
-  Note over P_alice,L: start: no contracts
-  P_alice->>L: 1. create SloppyIou
+  Note over P1,L: start: no contracts
+  P1->>L: 1. create SloppyIou
   Note over L: + SloppyIou #35;0 {issuer: alice, owner: bank, amount: 100}
-  P_bank->>L: 2. SloppyIou.Reassign
+  P2->>L: 2. SloppyIou.Reassign
   Note over L: − SloppyIou #35;0 {issuer: alice, owner: bank, amount: 100}<br/>+ SloppyIou #35;1 {issuer: alice, owner: alice, amount: 100}
   rect rgb(253, 231, 233)
-  P_bank->>L: 3. SloppyIou.Redeem
+  P2->>L: 3. SloppyIou.Redeem
   Note over L: − SloppyIou #35;1 {issuer: alice, owner: alice, amount: 100}
-  Note over P_alice,L: ❌ noTheftSloppyIou is violated in this state
+  Note over P1,L: ❌ noTheftSloppyIou is violated in this state
   end
 ```
 
@@ -806,8 +806,15 @@ What the diagrams leave out:
 * **Parties are read, not computed.** A box names the payload fields
   (`owner`), choice argument fields (`arg.actor`), interface view fields
   (`view.holder`) and interface methods (`getOwner(this)`) its party
-  expression reads. Anything else, such as a literal or a list the code
-  builds, shows as `computed`; `lfaudit check` prints the full expression.
+  expression reads. When the expression does anything else, such as a
+  literal, a function call or a field of another contract, the label adds
+  `computed` (the approximation fixture's `Club` shows `observer: members,
+  computed`, because it observes a function of `members`). `lfaudit check`
+  prints the full expression.
+* **Pre- and post-consuming choices** are non-consuming choices that archive
+  their own contract, as Daml-LF compiles them: a dotted arrow in and an
+  `archives` arrow back. A `lookupByKey` shows as `looks up`, because it
+  also succeeds when no contract has the key.
 * **Arrows say what a choice can do, not when.** They come from every
   `create`, `exercise` and `fetch` reachable in the choice body, whatever
   branch it sits in. The Quint model holds the conditions.

@@ -60,6 +60,18 @@ impl Status {
     }
 }
 
+/// Whether `label` is the action `lfaudit quint` writes for choice `c` of
+/// interface `i` on template `t`: `T.I.C`, where `I` is qualified by its
+/// module's last name (`HoldingV1_Holding`) when two interfaces that `T`
+/// implements share a name.
+fn is_iface_action(label: &str, t: &str, i: &str, c: &str) -> bool {
+    let parts: Vec<&str> = label.split('.').collect();
+    parts.len() == 3
+        && parts[0] == t
+        && parts[2] == c
+        && (parts[1] == i || parts[1].ends_with(&format!("_{i}")))
+}
+
 /// An interface choice is one action per implementer; its box shows the
 /// worst of them, so a choice left out for one implementer is never drawn
 /// as modelled.
@@ -89,69 +101,103 @@ pub fn status(out: &quint::Output, label: &str) -> Option<Status> {
 }
 
 /// A short reading of a party expression: the payload fields (`owner`),
-/// choice argument fields (`arg.newOwner`) and interface view fields
-/// (`view.holder`) it reads, in order. Empty when it reads none, as for a
-/// literal or a computed list.
-pub fn parties(text: &str) -> Vec<String> {
+/// choice argument fields (`arg.newOwner`), interface view fields
+/// (`view.holder`) and interface methods (`getOwner(this)`) it reads, in
+/// order, and whether that is all it does. `complete` is false as soon as
+/// any other token appears: a literal, a field of another value, a call,
+/// `++`, a `case`. Then the label says `computed` too, so a diagram never
+/// shows fewer parties than the code can name.
+pub struct Parties {
+    pub names: Vec<String>,
+    pub complete: bool,
+    /// The expression is an empty list (damlc's `\this. nil` for a template
+    /// without observers).
+    pub empty: bool,
+}
+
+/// Tokens that party expressions are built from without computing
+/// anything: binders, `let`, and the Daml-LF helpers that turn a party or
+/// a list of parties into a list.
+fn plumbing(t: &str) -> bool {
+    let name = t.trim_start_matches('\\').trim_end_matches('.');
+    let is_var = |n: &str| {
+        n == "this" || n == "arg" || (n.starts_with("ds") && n[2..].chars().all(|c| c.is_ascii_digit()))
+    };
+    if is_var(name) || matches!(t, "let" | "in" | "=" | "unit" | "nil" | "cons" | "@Party") {
+        return true;
+    }
+    let Some((_, f)) = t.rsplit_once(':') else {
+        return false;
+    };
+    matches!(f, "toParties" | "view" | "concat")
+        || f.starts_with("$ctoParties")
+        || f.starts_with("$fIsParties")
+        || f.starts_with("$fHasInterfaceView")
+}
+
+pub fn parties(text: &str) -> Parties {
     let toks: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
         .filter(|t| !t.is_empty())
         .collect();
     let mut out: Vec<String> = Vec::new();
+    let mut complete = true;
+    let mut used = vec![false; toks.len()];
     for (i, t) in toks.iter().enumerate() {
         let next = toks.get(i + 1).copied().unwrap_or("");
+        let mut name = None;
         // An interface method applied to the contract: `Module:method this`.
         if let Some((_, m)) = t.rsplit_once(':') {
             if next == "this" && !m.contains('.') && m.starts_with(|c: char| c.is_ascii_lowercase()) {
-                let name = format!("{m}(this)");
-                if !out.contains(&name) {
-                    out.push(name);
-                }
-                continue;
+                name = Some(format!("{m}(this)"));
             }
         }
         // A field projection prints as `Module:Type.field`.
-        let Some((ty, field)) = t.rsplit_once('.') else {
-            continue;
-        };
-        if !ty.contains(':') || !field.starts_with(|c: char| c.is_ascii_lowercase()) {
-            continue;
+        if name.is_none() {
+            if let Some((ty, field)) = t.rsplit_once('.') {
+                if ty.contains(':') && field.starts_with(|c: char| c.is_ascii_lowercase()) {
+                    name = if next == "arg" {
+                        Some(format!("arg.{field}"))
+                    } else if ty.ends_with("View") && next.ends_with(":view") {
+                        Some(format!("view.{field}"))
+                    } else if next == "this" || next == "ds" || (next.starts_with("ds") && next[2..].chars().all(|c| c.is_ascii_digit())) {
+                        Some(field.to_string())
+                    } else {
+                        None
+                    };
+                }
+            }
         }
-        let name = if next == "arg" {
-            format!("arg.{field}")
-        } else if ty.ends_with("View") {
-            format!("view.{field}")
-        } else if next == "this" || next.starts_with("ds") || next.starts_with("this") {
-            field.to_string()
-        } else {
-            continue;
-        };
-        if !out.contains(&name) {
-            out.push(name);
+        if let Some(n) = name {
+            used[i] = true;
+            if !out.contains(&n) {
+                out.push(n);
+            }
         }
     }
-    out
+    for (i, t) in toks.iter().enumerate() {
+        if !used[i] && !plumbing(t) {
+            complete = false;
+        }
+    }
+    let empty = complete && out.is_empty() && toks.contains(&"nil") && !toks.contains(&"cons");
+    Parties { names: out, complete, empty }
 }
 
-/// Whether a party expression is an empty list, as damlc writes for a
-/// template without observers.
-fn no_parties(text: &str) -> bool {
-    let t = text.trim();
-    // `\this. nil`, or `Nil @Party` at detail levels with types.
-    t.ends_with(" nil") || t == "nil" || t.ends_with("Nil @Party") || t.ends_with("[]")
+/// The label of a party expression: its names, plus `computed` unless they
+/// are all it reads.
+fn label_of(ps: &Parties) -> String {
+    match (ps.names.is_empty(), ps.complete) {
+        (true, _) => "computed".into(),
+        (false, true) => ps.names.join(", "),
+        (false, false) => format!("{}, computed", ps.names.join(", ")),
+    }
 }
 
 fn party_label(w: &World, p: &LoadedPackage, e: Option<&lf::Expr>) -> String {
     match e {
         None => "?".into(),
-        Some(e) => {
-            let ps = parties(&w.expr_text(p, e));
-            if ps.is_empty() {
-                "computed".into()
-            } else {
-                ps.join(", ")
-            }
-        }
+        Some(e) => label_of(&parties(&w.expr_text(p, e))),
     }
 }
 
@@ -227,14 +273,11 @@ pub fn lifecycle(w: &World, main: &LoadedPackage, out: &quint::Output) -> String
             let obs = match tp.observers.as_ref() {
                 None => String::new(),
                 Some(e) => {
-                    let text = w.expr_text(main, e);
-                    let ps = parties(&text);
-                    if !ps.is_empty() {
-                        format!("<br/>observer: {}", esc(&ps.join(", ")))
-                    } else if no_parties(&text) {
+                    let ps = parties(&w.expr_text(main, e));
+                    if ps.empty {
                         String::new()
                     } else {
-                        "<br/>observer: computed".into()
+                        format!("<br/>observer: {}", esc(&label_of(&ps)))
                     }
                 }
             };
@@ -367,21 +410,17 @@ pub fn lifecycle(w: &World, main: &LoadedPackage, out: &quint::Output) -> String
                             .iter()
                             .map(|(a, _)| a)
                             .chain(out.skipped.iter().map(|(a, _)| a))
-                            .find(|a| {
-                                let parts: Vec<&str> = a.split('.').collect();
-                                parts.len() == 3
-                                    && parts[0] == t.name
-                                    && parts[2] == cname
-                                    && (parts[1] == short || parts[1].ends_with(&format!("_{short}")))
-                            });
+                            .find(|a| is_iface_action(a, &t.name, &short, &cname));
                         let st = found
                             .and_then(|a| status(out, a))
                             .unwrap_or_else(|| Status::Out("not generated".into()));
                         (t.name.clone(), st)
                     })
                     .collect();
+                // Without implementers the generator reports `I.C` itself.
                 let st = worst(per.iter().map(|(_, s)| s))
-                    .unwrap_or_else(|| Status::Out("no template in the model implements it".into()));
+                    .or_else(|| status(out, &format!("{short}.{cname}")))
+                    .unwrap_or_else(|| Status::Out("no template in the model implements this interface".into()));
                 let ctl = party_label(w, ip, ch.controllers.as_ref());
                 nodes_by_module.entry(group.clone()).or_default().push(Node {
                     decl: format!(
@@ -434,6 +473,23 @@ pub fn lifecycle(w: &World, main: &LoadedPackage, out: &quint::Output) -> String
         }
     }
 
+    // Implementers from other packages (`--with`) that the model holds:
+    // they decide the colour of the interface choices, so they are drawn.
+    for t in out.templates.iter().filter(|t| t.key.0 != main.id) {
+        let Some((tp_p, tp)) = w.template_by_key(&t.key) else {
+            continue;
+        };
+        for imp in &tp.implements {
+            let ik = tp_p.tycon(imp.interface.as_ref()).absolute(&tp_p.id);
+            if !ifaces.iter().any(|(k, _, _)| *k == ik) {
+                continue;
+            }
+            let target = ids[&display(&ik)].clone();
+            let tid = external(&display(&t.key), &mut ids, &mut nodes_by_module, &mut fresh, false);
+            edges.push(format!("{tid} -. implements .-> {target}"));
+        }
+    }
+
     // What each choice does.
     let mut effect_cells: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (cid, bp, body) in &bodies {
@@ -452,8 +508,12 @@ pub fn lifecycle(w: &World, main: &LoadedPackage, out: &quint::Output) -> String
                         (node_for(t, &mut ids, &mut nodes_by_module, &mut fresh, iface), format!("exercises {c}"), false)
                     }
                 }
-                Effect::Fetch(t) | Effect::FetchByKey(t) | Effect::LookupByKey(t) => {
+                Effect::Fetch(t) | Effect::FetchByKey(t) => {
                     (node_for(t, &mut ids, &mut nodes_by_module, &mut fresh, false), "fetches".to_string(), true)
+                }
+                // A lookup by key also succeeds when no contract has the key.
+                Effect::LookupByKey(t) => {
+                    (node_for(t, &mut ids, &mut nodes_by_module, &mut fresh, false), "looks up".to_string(), true)
                 }
                 Effect::FetchInterface(t) => (node_for(t, &mut ids, &mut nodes_by_module, &mut fresh, true), "fetches".to_string(), true),
                 Effect::GetTime | Effect::Builtin(_) => continue,
@@ -702,13 +762,17 @@ fn contracts(state: &serde_json::Map<String, Value>) -> BTreeMap<ContractKey, Va
 }
 
 /// Text for a Mermaid sequence diagram message or note: `#` and `;` have
-/// meanings there.
+/// meanings there, `<` and `>` would be read as HTML, and a line break
+/// would end the statement.
 fn seq_esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
             '#' => out.push_str("#35;"),
             ';' => out.push_str("#59;"),
+            '<' => out.push_str("#lt;"),
+            '>' => out.push_str("#gt;"),
+            '\n' | '\r' => out.push(' '),
             c => out.push(c),
         }
     }
@@ -721,6 +785,9 @@ pub fn trace(itf: &Value, opts: &TraceOptions) -> Result<String, String> {
         .get("states")
         .and_then(|s| s.as_array())
         .ok_or("not an ITF trace: no `states` list")?;
+    if states.is_empty() {
+        return Err("the ITF trace has no states".into());
+    }
     let mut parties: Vec<String> = Vec::new();
     let mut steps: Vec<(Vec<String>, String, Vec<String>, Vec<String>)> = Vec::new();
     let mut before: Option<BTreeMap<ContractKey, Value>> = None;
@@ -772,7 +839,10 @@ pub fn trace(itf: &Value, opts: &TraceOptions) -> Result<String, String> {
         let _ = i;
         before = Some(now);
     }
-    let pid = |p: &str| format!("P_{}", ident(p));
+    // Lifeline ids by position: two parties whose names differ only in
+    // characters an id cannot hold must not share one.
+    let pid = |p: &str| format!("P{}", parties.iter().position(|x| x == p).unwrap_or(0) + 1);
+    let lines = |xs: &[String]| xs.iter().map(|x| seq_esc(x)).collect::<Vec<_>>().join("<br/>");
     let mut s = String::new();
     if let Some(t) = &opts.title {
         let _ = writeln!(s, "# {t}\n");
@@ -780,21 +850,34 @@ pub fn trace(itf: &Value, opts: &TraceOptions) -> Result<String, String> {
     let _ = writeln!(
         s,
         "Generated by `lfaudit trace` from a Quint run of a model that `lfaudit quint` generated. \
-         Each arrow is one transaction: its submitter{} and the action. The note under it lists the \
-         contracts it created (`+`) and archived (`−`), as `template #id payload`.\n",
-        if states.iter().any(|s| s.get("lastActors").is_some()) { "s" } else { "" }
+         Each arrow is one transaction, from its submitter{} to the ledger, with the action. The note \
+         under it lists the contracts it archived (`−`) and created (`+`), as `template #id payload`.\n",
+        if states.iter().any(|s| s.get("lastActors").is_some()) {
+            " (the first in alphabetical order, with the others named after the action)"
+        } else {
+            ""
+        }
     );
     let _ = writeln!(s, "```mermaid\nsequenceDiagram");
     for p in &parties {
         let _ = writeln!(s, "  participant {} as {}", pid(p), seq_esc(p));
     }
     let _ = writeln!(s, "  participant L as Ledger");
-    let first = parties.first().map(|p| pid(p)).unwrap_or_else(|| "L".into());
+    let span = parties.first().map(|p| format!("{},L", pid(p))).unwrap_or_else(|| "L".into());
     let _ = writeln!(
         s,
-        "  Note over {first},L: start: {}",
-        if initial.is_empty() { "no contracts".to_string() } else { seq_esc(&initial.join("<br/>")) }
+        "  Note over {span}: start: {}",
+        if initial.is_empty() { "no contracts".to_string() } else { lines(&initial) }
     );
+    // Quint writes only the initial state when that state already violates
+    // the invariant.
+    if steps.is_empty() {
+        if let Some(v) = &opts.violation {
+            let _ = writeln!(s, "  rect rgb(253, 231, 233)");
+            let _ = writeln!(s, "  Note over {span}: ❌ {} is violated in the initial state", seq_esc(v));
+            let _ = writeln!(s, "  end");
+        }
+    }
     let n = steps.len();
     for (i, (actors, action, created, archived)) in steps.iter().enumerate() {
         let last = i + 1 == n && opts.violation.is_some();
@@ -807,16 +890,16 @@ pub fn trace(itf: &Value, opts: &TraceOptions) -> Result<String, String> {
             String::new()
         };
         let _ = writeln!(s, "  {}->>L: {}. {}{}", pid(&actors[0]), i + 1, seq_esc(action), seq_esc(&with));
-        let mut lines: Vec<String> = archived.iter().map(|c| format!("− {c}")).collect();
-        lines.extend(created.iter().map(|c| format!("+ {c}")));
-        if lines.is_empty() {
-            lines.push("no contract created or archived".into());
+        let mut note: Vec<String> = archived.iter().map(|c| format!("− {c}")).collect();
+        note.extend(created.iter().map(|c| format!("+ {c}")));
+        if note.is_empty() {
+            note.push("no contract created or archived".into());
         }
-        let _ = writeln!(s, "  Note over L: {}", seq_esc(&lines.join("<br/>")));
+        let _ = writeln!(s, "  Note over L: {}", lines(&note));
         if last {
             let _ = writeln!(
                 s,
-                "  Note over {first},L: ❌ {} is violated in this state",
+                "  Note over {span}: ❌ {} is violated in this state",
                 seq_esc(opts.violation.as_deref().unwrap_or(""))
             );
             let _ = writeln!(s, "  end");
@@ -831,33 +914,52 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn parties_reads_fields_arguments_views_and_methods() {
-        assert_eq!(
-            parties(r"\this. let ds1 = Bank.Iou:Iou.owner this in \arg. DA.Internal.Template.Functions:$ctoParties ds1"),
-            ["owner"]
-        );
-        assert_eq!(parties(r"\this arg. Bank.Sloppy:Redeem.actor arg"), ["arg.actor"]);
-        assert_eq!(
-            parties("toParties (Bank.Asset:AssetView.holder (DA.Internal.Interface:view Bank.Asset:$fHasInterfaceViewAssetAssetView this))"),
-            ["view.holder"]
-        );
-        assert_eq!(parties("toParties (Token:badgeHolder this)"), ["badgeHolder(this)"]);
-        // Two fields, one repeated: each once, in order.
-        assert_eq!(
-            parties("M:T.operator this M:T.holder this M:T.operator this"),
-            ["operator", "holder"]
-        );
-        // A literal or a helper on `this` reads no field.
-        assert!(parties(r"\this. nil").is_empty());
-        assert!(parties("M:$csignatory this").is_empty());
+    fn label(text: &str) -> String {
+        label_of(&parties(text))
     }
 
     #[test]
-    fn no_parties_is_only_an_empty_list() {
-        assert!(no_parties(r"\this. nil"));
-        assert!(!no_parties(r"\this. M:T.owner this"));
-        assert!(!no_parties(r"\this. M:computeNil this"));
+    fn parties_reads_fields_arguments_views_and_methods() {
+        assert_eq!(
+            label(r"\this. let ds1 = Bank.Iou:Iou.owner this in \arg. DA.Internal.Template.Functions:$ctoParties ds1"),
+            "owner"
+        );
+        assert_eq!(
+            label(r"\this arg. let ds1 = Bank.Sloppy:SloppyIou.owner this in DA.Internal.Template.Functions:$ctoParties ds1"),
+            "owner"
+        );
+        assert_eq!(label(r"\this arg. Bank.Sloppy:Redeem.actor arg"), "arg.actor");
+        assert_eq!(
+            label("(\\this arg. let ds1 = unit ds2 = unit in DA.Internal.Template.Functions:toParties DA.Internal.Template.Functions:$fIsPartiesParty (Bank.Asset:AssetView.holder (DA.Internal.Interface:view Bank.Asset:$fHasInterfaceViewAssetAssetView this))) this arg"),
+            "view.holder"
+        );
+        assert_eq!(
+            label("(\\this arg. let ds = unit ds1 = unit in DA.Internal.Template.Functions:toParties DA.Internal.Template.Functions:$fIsPartiesParty (Token:badgeHolder this)) this arg"),
+            "badgeHolder(this)"
+        );
+        // Each field once, in order.
+        assert_eq!(
+            label(r"\this. cons (M:T.operator this) (cons (M:T.holder this) (cons (M:T.operator this) nil))"),
+            "operator, holder"
+        );
+    }
+
+    #[test]
+    fn parties_says_computed_for_anything_else() {
+        // Review finding: a field of another value, or a list built by a call,
+        // must not vanish from the label.
+        assert_eq!(label(r"\this. cons (M:T.owner other) nil"), "computed");
+        assert_eq!(label(r"\this. M:T.owner this ++ M:mkList arg"), "owner, computed");
+        assert_eq!(label("M:$csignatory this"), "computed");
+        assert_eq!(label(r#"\this. cons "alice" nil"#), "computed");
+    }
+
+    #[test]
+    fn only_an_empty_list_has_no_parties() {
+        assert!(parties(r"\this. nil").empty);
+        assert!(!parties(r"\this. cons (M:T.owner this) nil").empty);
+        assert!(!parties(r"\this. cons (M:T.owner other) nil").empty);
+        assert!(!parties(r"\this. case M:T.flag this of True -> M:T.owner this ; False -> nil").empty);
     }
 
     #[test]
@@ -918,8 +1020,8 @@ mod tests {
             TemplateInfo { fields: vec!["owner".into(), "amount".into()], numeric: vec![] },
         );
         let md = trace(&itf, &TraceOptions { templates, violation: None, title: None }).unwrap();
-        assert!(md.contains("P_alice->>L: 1. create T (with bob)"), "{md}");
-        assert!(md.contains("P_bob->>L: 2. T.Bump\n"), "{md}");
+        assert!(md.contains("P1->>L: 1. create T (with bob)"), "{md}");
+        assert!(md.contains("P2->>L: 2. T.Bump\n"), "{md}");
         assert!(
             md.contains("Note over L: − T #35;7 {owner: bob, amount: 1}<br/>+ T #35;7 {owner: bob, amount: 2}"),
             "{md}"
@@ -941,6 +1043,15 @@ mod tests {
     }
 
     #[test]
+    fn interface_actions_match_qualified_names() {
+        assert!(is_iface_action("Coin.Token.Transfer", "Coin", "Token", "Transfer"));
+        assert!(is_iface_action("Coin.HoldingV1_Holding.Lock", "Coin", "Holding", "Lock"));
+        assert!(!is_iface_action("Coin.Token.Transfer", "Coin2", "Token", "Transfer"));
+        assert!(!is_iface_action("Coin.Token.Transfer", "Coin", "Badge", "Transfer"));
+        assert!(!is_iface_action("Coin.Transfer", "Coin", "Token", "Transfer"));
+    }
+
+    #[test]
     fn an_interface_choice_shows_its_worst_implementer() {
         let ok = Status::In { paths: 1, bounded: false };
         let approx = Status::Approx { paths: 1, why: vec!["x".into()] };
@@ -953,5 +1064,36 @@ mod tests {
     #[test]
     fn a_trace_needs_states() {
         assert!(trace(&json!({"vars": []}), &TraceOptions::default()).is_err());
+        assert!(trace(&json!({"states": []}), &TraceOptions::default()).is_err());
+    }
+
+    #[test]
+    fn a_violation_in_the_initial_state_is_marked() {
+        let itf = json!({"states": [st(None, "init", json!({"#map": []}))]});
+        let opts = TraceOptions { violation: Some("p".into()), ..Default::default() };
+        let md = trace(&itf, &opts).unwrap();
+        assert!(md.contains("Note over L: ❌ p is violated in the initial state"), "{md}");
+        assert!(md.contains("rect"), "{md}");
+        let md = trace(&itf, &TraceOptions::default()).unwrap();
+        assert!(!md.contains("violated"), "{md}");
+    }
+
+    #[test]
+    fn trace_text_cannot_break_the_diagram() {
+        let acs = json!({"#map": [[{"#bigint": "1"}, {"note": "a\nb <b>x</b>; #1"}]]});
+        let itf = json!({"states": [
+            st(None, "init", json!({"#map": []})),
+            st(Some(&["al-ice", "al_ice"]), "create T", acs),
+        ]});
+        let md = trace(&itf, &TraceOptions::default()).unwrap();
+        assert!(
+            md.contains("+ T #35;1 {note: a b #lt;b#gt;x#lt;/b#gt;#59; #35;1}"),
+            "{md}"
+        );
+        // Every statement stays on one line: no raw newline inside a note.
+        let body = md.split("```mermaid\n").nth(1).unwrap();
+        assert!(body.lines().all(|l| l.starts_with("  ") || l == "sequenceDiagram" || l == "```"), "{md}");
+        // Two parties whose names make the same identifier get two lifelines.
+        assert!(md.contains("participant P1 as al-ice\n  participant P2 as al_ice"), "{md}");
     }
 }

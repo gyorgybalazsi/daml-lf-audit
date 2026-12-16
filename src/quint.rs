@@ -4172,6 +4172,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn numeric_paths_reach_into_nested_records() {
+        let fields = vec![
+            ("owner".to_string(), QTy::Str),
+            ("amount".to_string(), QTy::Num),
+            (
+                "terms".to_string(),
+                QTy::Rec(vec![("price".to_string(), QTy::Num), ("count".to_string(), QTy::Int)]),
+            ),
+            ("maybe".to_string(), QTy::Opt(Box::new(QTy::Num))),
+        ];
+        let mut out = Vec::new();
+        numeric_paths("", &fields, &mut out);
+        // A Numeric inside an Optional or a list has no path; it shows as
+        // the model's int.
+        assert_eq!(out, ["amount", "terms.price"]);
+    }
+
+    #[test]
     fn numeric_literals_are_fixed_point() {
         assert_eq!(parse_numeric("1.0000000000"), Some((10_000_000_000, 10)));
         assert_eq!(parse_numeric("-0.5"), Some((-5_000_000_000, 1)));

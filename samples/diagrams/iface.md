@@ -17,9 +17,15 @@ flowchart LR
     I5{{"<b>Token</b><br/>interface"}}:::iface
     C6(["Transfer<br/>controller: getOwner(this)"]):::modelled
   end
+  subgraph M_lfaudit_impl_Coin["lfaudit-impl:Coin"]
+    X7["<b>Coin</b>"]:::external
+    X8["<b>Pass</b>"]:::external
+  end
   T1 -.->|non-consuming| C2
   I3 -.->|non-consuming| C4
   I5 ==>|consumes| C6
+  X7 -. implements .-> I5
+  X8 -. implements .-> I3
   C2 -->|exercises| C6
   C2 -.->|fetches| I5
 ```

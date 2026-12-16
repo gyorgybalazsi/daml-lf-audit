@@ -1018,12 +1018,23 @@ fn diagram_colours_each_choice_as_the_quint_report_does() {
         let mut checked = 0;
         for (key, class) in [("translated", "modelled"), ("dropped", "dropped")] {
             for a in actions(&rep, key) {
-                // Template choices only (`T.C`); `T.I.C` and creates are checked elsewhere.
-                let parts: Vec<&str> = a.split('.').collect();
-                if parts.len() != 2 || parts[1] == "Archive" || a.starts_with("create ") {
+                let want = if approximated.contains(&a) { "approx" } else { class };
+                // A create colours its template's box.
+                if let Some(t) = a.strip_prefix("create ") {
+                    let line = md
+                        .lines()
+                        .find(|l| l.contains(&format!("[\"<b>{t}</b>")))
+                        .unwrap_or_else(|| panic!("no box for {t}:\n{md}"));
+                    assert!(line.ends_with(&format!(":::{want}")), "{a}: {line}");
+                    checked += 1;
                     continue;
                 }
-                let want = if approximated.contains(&a) { "approx" } else { class };
+                // Template choices (`T.C`); interface choices (`T.I.C`) are
+                // checked in `interface_choices_take_their_colour_from_the_quint_report`.
+                let parts: Vec<&str> = a.split('.').collect();
+                if parts.len() != 2 || parts[1] == "Archive" {
+                    continue;
+                }
                 assert_eq!(
                     classes.get(parts[1]).map(String::as_str),
                     Some(want),
@@ -1077,7 +1088,7 @@ fn trace_shows_submitters_actions_and_contracts() {
     let (code, md) = run(&["trace", itf.to_str().unwrap()]);
     assert_eq!(code, 0);
     // Without the DAR, Numeric amounts stay fixed-point ints of the model.
-    assert!(md.contains("P_bank->>L: 2. SloppyIou.Duplicate"), "{md}");
+    assert!(md.contains("P2->>L: 2. SloppyIou.Duplicate"), "{md}");
     assert!(md.contains("amount: 100000000000"), "{md}");
     assert!(!md.contains("violated"), "{md}");
     let (_, md) = run(&[
@@ -1093,8 +1104,8 @@ fn trace_shows_submitters_actions_and_contracts() {
     // Multi-party: both submitters of the vault deposit.
     let itf = root().join("samples/vault/out/Correct-neverEmptied.itf.json");
     let (_, md) = run(&["trace", itf.to_str().unwrap()]);
-    assert!(md.contains("P_alice->>L: 1. Vault.Vault_Deposit (with bank)"), "{md}");
-    assert!(md.contains("its submitters and the action"), "{md}");
+    assert!(md.contains("P1->>L: 1. Vault.Vault_Deposit (with bank)"), "{md}");
+    assert!(md.contains("from its submitter (the first in alphabetical order"), "{md}");
 }
 
 #[test]
@@ -1107,4 +1118,31 @@ fn trace_of_something_else_is_an_error() {
     let (code, out) = run(&["trace", json.to_str().unwrap()]);
     std::fs::remove_file(&json).unwrap();
     assert_ne!(code, 0, "{out}");
+}
+
+#[test]
+fn interface_choices_take_their_colour_from_the_quint_report() {
+    let iface = iface_dar();
+    let imp = impl_dar();
+    // Without implementers the generator drops `I.C`, and the diagram says why.
+    let (_, md) = run(&["diagram", iface.to_str().unwrap()]);
+    let rep = report(&["quint", "--report", iface.to_str().unwrap()]);
+    assert!(actions(&rep, "dropped").contains(&"Token.Transfer".to_string()));
+    assert!(md.contains("Transfer<br/>controller: getOwner(this)\"]):::dropped"), "{md}");
+    assert!(
+        md.contains("**left out**: no template in the model implements this interface |"),
+        "{md}"
+    );
+    // With them (`--with`), one action per implementer, `T.I.C`.
+    let (_, md) = run(&["diagram", iface.to_str().unwrap(), "--with", imp.to_str().unwrap()]);
+    let rep = report(&["quint", "--report", iface.to_str().unwrap(), "--with", imp.to_str().unwrap()]);
+    let translated = actions(&rep, "translated");
+    for (t, i, c) in [("Coin", "Token", "Transfer"), ("Pass", "Badge", "ShowHolder")] {
+        assert!(translated.contains(&format!("{t}.{i}.{c}")), "{translated:?}");
+        assert!(md.contains(&format!("{c}<br/>controller:")), "{md}");
+        assert!(md.contains(&format!("`{c}` (")), "{md}");
+        assert!(md.contains(&format!("{t}: in the model (1 path)")), "{md}");
+    }
+    // The implementers are drawn, so the reader sees where the colour comes from.
+    assert!(md.contains("X7 -. implements .-> I5"), "{md}");
 }

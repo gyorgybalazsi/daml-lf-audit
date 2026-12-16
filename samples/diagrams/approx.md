@@ -12,8 +12,8 @@ flowchart LR
   subgraph M_Approx["Approx"]
     T1["<b>Bag</b><br/>signatory: guardian"]:::modelled
     T2["<b>Book</b><br/>signatory: guardian"]:::modelled
-    T3["<b>Club</b><br/>signatory: guardian<br/>observer: members"]:::modelled
-    T4["<b>Host</b><br/>signatory: guardian<br/>observer: guests"]:::modelled
+    T3["<b>Club</b><br/>signatory: guardian<br/>observer: members, computed"]:::modelled
+    T4["<b>Host</b><br/>signatory: guardian<br/>observer: guests, computed"]:::modelled
     T5["<b>Locker</b><br/>signatory: guardian<br/>observer: owner"]:::modelled
     C6(["ArchiveAny<br/>controller: guardian"]):::dropped
     C7(["Prune<br/>controller: owner"]):::dropped
