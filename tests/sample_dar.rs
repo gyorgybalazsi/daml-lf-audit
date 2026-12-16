@@ -976,3 +976,167 @@ fn an_empty_observer_list_does_not_disable_the_action() {
         guarded("create_Crew");
     }
 }
+
+fn paths_dar() -> PathBuf {
+    root().join("samples/paths/lfaudit-paths-1.0.0.dar")
+}
+
+fn paths_of(rep: &serde_json::Value, action: &str) -> Option<u64> {
+    rep["translated"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["action"] == action)
+        .map(|a| a["paths"].as_u64().unwrap())
+}
+
+/// Issue #27: Desk.Settle has seven forks whose branches only check and pick
+/// a value, 128 paths unmerged, so `--no-merge` drops it. Merged, it is one
+/// path. Desk.Stamp creates in one branch only and keeps two paths.
+#[test]
+fn guard_only_forks_merge_into_one_path() {
+    let dar = paths_dar();
+    let dar = dar.to_str().unwrap();
+    for mode in [None, Some("--any-value")] {
+        let with = |extra: Option<&str>| {
+            let mut args = vec!["quint", "--report"];
+            args.extend(mode);
+            args.extend(extra);
+            args.push(dar);
+            report(&args)
+        };
+        let merged = with(None);
+        assert_eq!(paths_of(&merged, "Desk.Settle"), Some(1), "{merged}");
+        assert_eq!(paths_of(&merged, "Desk.SettleSmall"), Some(1), "{merged}");
+        assert_eq!(paths_of(&merged, "Desk.Stamp"), Some(2), "{merged}");
+        assert_eq!(merged["merge_paths"], true);
+        let unmerged = with(Some("--no-merge"));
+        assert_eq!(paths_of(&unmerged, "Desk.Settle"), None, "{unmerged}");
+        let dropped = &unmerged["dropped"][0];
+        assert_eq!(dropped["action"], "Desk.Settle");
+        assert_eq!(dropped["reason"], "more than 64 paths");
+        assert_eq!(paths_of(&unmerged, "Desk.SettleSmall"), Some(8), "{unmerged}");
+        assert_eq!(paths_of(&unmerged, "Desk.Stamp"), Some(2), "{unmerged}");
+        assert_eq!(unmerged["merge_paths"], false);
+    }
+    // The merged guards, as model text.
+    let (code, qnt) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    let small = action_block(&qnt, "Desk_SettleSmall");
+    assert!(!small.contains("any {"), "{small}");
+    for guard in [
+        "(if ((a_feeOverride.size() == 0)) and { (a_amount <= 10) } else and { (a_feeOverride.getOnlyElement() <= 10) }),",
+        "(if (a_express) and { (a_amount > 0) } else and { (a_amount < 100) }),",
+        "(if (a_a) and { not((a_amount == 1)) } else true),",
+    ] {
+        assert!(small.lines().any(|l| l.trim() == guard), "{guard}\n{small}");
+    }
+}
+
+/// Merging changes no model of the other fixtures: none has a fork whose
+/// branches only add checks.
+#[test]
+fn merging_changes_no_other_fixture() {
+    for dar in [
+        "samples/approx/lfaudit-approx-1.0.0.dar",
+        "samples/iface/lfaudit-iface-1.0.0.dar",
+        "samples/meta/lfaudit-meta-1.0.0.dar",
+        "samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar",
+        "samples/vault/lfaudit-vault-1.0.0.dar",
+    ] {
+        let dar = root().join(dar);
+        let dar = dar.to_str().unwrap();
+        for mode in [None, Some("--any-value")] {
+            let model = |extra: Option<&str>| {
+                let mut args = vec!["quint"];
+                args.extend(mode);
+                args.extend(extra);
+                args.push(dar);
+                run(&args)
+            };
+            assert_eq!(model(None), model(Some("--no-merge")), "{dar} {mode:?}");
+        }
+    }
+}
+
+/// Runs `samples/paths/props.qnt` on the paths model, merged or not, and
+/// returns whether each invariant held. Only when QUINT is set.
+fn paths_verdicts(quint: &[&str], no_merge: bool, invs: &[&str]) -> Vec<bool> {
+    let name = if no_merge { "unmerged" } else { "merged" };
+    let dir = root().join("target/paths-test").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root().join("samples/paths/props.qnt"), dir.join("props.qnt")).unwrap();
+    let (dar, out) = (paths_dar(), dir.join("paths.qnt"));
+    let mut args = vec!["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
+    if no_merge {
+        args.push("--no-merge");
+    }
+    assert_eq!(run(&args).0, 0);
+    invs.iter()
+        .map(|inv| {
+            let out = Command::new(quint[0])
+                .args(&quint[1..])
+                .current_dir(&dir)
+                .args(["run", "props.qnt", "--main=props"])
+                .arg(format!("--invariant={inv}"))
+                .args([
+                    "--max-steps=3",
+                    "--max-samples=2000",
+                    "--backend=typescript",
+                    "--seed=7",
+                ])
+                .output()
+                .unwrap();
+            let r = String::from_utf8_lossy(&out.stdout).into_owned();
+            let held = r.contains("[ok] No violation found");
+            assert!(held || r.contains(&format!("❌ {inv}")), "{inv}: {r}");
+            held
+        })
+        .collect()
+}
+
+/// Issue #27: the merged Settle keeps every check (the *Checked invariants
+/// hold, so no receipt gets past a check the ledger makes) and every branch
+/// (each no* witness is violated, so each branch's value is reachable).
+#[test]
+fn merged_paths_keep_every_check_and_every_branch() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let invs = [
+        "feesChecked",
+        "ratesChecked",
+        "noDefaultFee",
+        "noOverrideFee",
+        "noExpress",
+        "noStandard",
+    ];
+    let v = paths_verdicts(&quint, false, &invs);
+    assert_eq!(v, [true, true, false, false, false, false], "{invs:?}");
+}
+
+/// Issue #27: merging must not change what Quint finds. SettleSmall
+/// translates with and without merging; every property about it gets the
+/// same verdict on both models.
+#[test]
+fn merging_does_not_change_quint_verdicts() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let invs = [
+        "smallFeesChecked",
+        "smallRatesChecked",
+        "smallNoDefaultFee",
+        "smallNoOverrideFee",
+        "smallNoExpress",
+        "smallNoStandard",
+    ];
+    let merged = paths_verdicts(&quint, false, &invs);
+    let unmerged = paths_verdicts(&quint, true, &invs);
+    assert_eq!(merged, unmerged, "{invs:?}");
+    assert_eq!(merged, [true, true, false, false, false, false], "{invs:?}");
+}
