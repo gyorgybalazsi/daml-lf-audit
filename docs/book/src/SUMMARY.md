@@ -26,6 +26,7 @@
 - [Merging paths](quint/merging-paths.md)
 - [Interfaces and other DARs](quint/interfaces.md)
 - [Properties and results](quint/properties.md)
+- [Diagrams of models and traces](quint/diagrams.md)
 - [Benchmark: a token vault](quint/vault.md)
 - [What can't be translated](quint/limits.md)
 - [Splice coverage](quint/coverage.md)

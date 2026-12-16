@@ -27,6 +27,10 @@ quint: build
 vault: build
     nu scripts/vault.nu
 
+# Mermaid diagrams: each sample's contract lifecycle, and the Quint traces that violate a property (#41)
+diagrams: build
+    nu scripts/diagrams.nu
+
 # Run the test suite, including the Quint test
 test:
     nu scripts/test.nu

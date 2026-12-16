@@ -132,6 +132,11 @@ impl<'a> World<'a> {
         }
     }
 
+    /// The package with this id, if the DAR (or a `--with` DAR) has it.
+    pub fn package(&self, id: &str) -> Option<&'a LoadedPackage> {
+        self.by_id.get(id).copied()
+    }
+
     /// Human-readable absolute name: `Module:Name` inside the main package,
     /// `package-name:Module:Name` elsewhere.
     pub fn display(&self, p: &LoadedPackage, q: &QName) -> String {
@@ -408,6 +413,17 @@ impl<'a> World<'a> {
         (p, e)
     }
 
+    /// `e` printed as `damlc inspect` prints it at detail level -2 (no
+    /// types), on one line, with a compiler-lifted helper inlined.
+    pub fn expr_text(&self, p: &'a LoadedPackage, e: &'a lf::Expr) -> String {
+        let (vp, body) = self.inline_lifted(p, e);
+        let pr = crate::pretty::Printer { p: vp, level: -2 };
+        crate::pretty::Printer::render(pr.expr(body, 0), 200)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     /// The data type definition with this absolute (package id, module, name).
     pub fn data_type_by_key(
         &self,
@@ -607,15 +623,8 @@ impl<'a> World<'a> {
         let controllers = c
             .controllers
             .as_ref()
-            .map(|e| {
-                let (vp, body) = self.inline_lifted(p, e);
-                let pr = crate::pretty::Printer { p: vp, level: -2 };
-                crate::pretty::Printer::render(pr.expr(body, 0), 200)
-            })
-            .unwrap_or_default()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+            .map(|e| self.expr_text(p, e))
+            .unwrap_or_default();
         let effects = c
             .update
             .as_ref()

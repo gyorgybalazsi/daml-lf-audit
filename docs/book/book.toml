@@ -14,6 +14,8 @@ edit-url-template = "https://github.com/gyorgybalazsi/daml-lf-audit/edit/main/do
 site-url = "/daml-lf-audit/"
 default-theme = "light"
 preferred-dark-theme = "navy"
+# Draws the ```mermaid blocks of the diagrams chapter (Mermaid from jsDelivr).
+additional-js = ["mermaid-init.js"]
 
 [output.html.search]
 limit-results = 30

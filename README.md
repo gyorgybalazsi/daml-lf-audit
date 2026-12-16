@@ -21,7 +21,9 @@ This repo holds:
   hash, re-implements `damlc inspect` token for token, runs security checks on
   the compiled code, and generates a **Quint state machine** from the compiled
   choices, so a model checker can look for counterexamples to properties such
-  as "no party but the issuer can increase the issuer's supply".
+  as "no party but the issuer can increase the issuer's supply". It also
+  draws the contract lifecycle and Quint's counterexamples as Mermaid
+  diagrams ([Diagrams](docs/book/src/quint/diagrams.md)).
 * **`samples/`**: the sample DAR built with Daml SDK 3.7.1, the real
   `damlc inspect` output captured with it, the vault benchmark and the
   generated Quint models, used by the tests.
@@ -55,7 +57,7 @@ Install [`just`](https://github.com/casey/just), [Nushell](https://www.nushell.s
 
 ```
 just demo                                    # setup, build, check and quint, with a summary
-just test                                    # 43 tests; plain `cargo test` skips the Quint ones
+just test                                    # 65 tests; plain `cargo test` skips the Quint ones
 cargo run --release -- check samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar
 cargo run --release -- quint samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar -o model.qnt
 ```

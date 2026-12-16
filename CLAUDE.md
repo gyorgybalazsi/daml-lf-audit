@@ -171,6 +171,9 @@ npm only when Bun is missing.
   its check, `just test`, so renaming the job blocks every merge until the ruleset follows.
 - Demo: `just demo` runs setup, build, `check` and `quint`. It runs neither the tests nor
   `just vault`.
+- Diagrams: `just diagrams` rewrites `samples/diagrams/` (Mermaid lifecycles and counterexample
+  traces). A test compares them with `lfaudit`'s output, so a change to `diagram`, `trace` or to
+  what `quint` translates needs `just diagrams` and the updated files in the same PR.
 - Docs: `just docs` builds the mdBook under `docs/book/` into `docs/book/book/` (gitignored), and
   `just docs serve` previews it at http://localhost:3000. Both need `mdbook` 0.4 on PATH.
   `just check-links` (`scripts/check-doc-links.nu`) fails on a relative Markdown link, or a link

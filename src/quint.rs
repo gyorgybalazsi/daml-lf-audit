@@ -3387,9 +3387,39 @@ pub struct Output {
     pub bounded: Vec<String>,
     /// Actions where --any-value replaced values, with the reasons.
     pub approximated: Vec<(String, Vec<String>)>,
+    /// The templates the model holds, in its order.
+    pub templates: Vec<ModelTemplate>,
 }
 
-fn ident(s: &str) -> String {
+/// A template the model holds: its contracts are the map `<name>_acs`.
+pub struct ModelTemplate {
+    /// (package id, module, template name).
+    pub key: (String, String, String),
+    /// Quint name of the payload record type.
+    pub name: String,
+    /// Top-level payload field names, in declaration order.
+    pub fields: Vec<String>,
+    /// Payload fields of type Numeric, as dotted paths through nested
+    /// records (`amount`, `terms.price`); the model keeps them as
+    /// fixed-point ints (n stands for n / SCALE).
+    pub numeric: Vec<String>,
+}
+
+fn numeric_paths(prefix: &str, fields: &[(String, QTy)], out: &mut Vec<String>) {
+    for (f, q) in fields {
+        let path = if prefix.is_empty() { f.clone() } else { format!("{prefix}.{f}") };
+        match q {
+            QTy::Num => out.push(path),
+            QTy::Rec(fs) => numeric_paths(&path, fs, out),
+            _ => {}
+        }
+    }
+}
+
+/// The digits after the point in a Numeric value of the model.
+pub const NUMERIC_DECIMALS: u32 = NUM_SCALE;
+
+pub fn ident(s: &str) -> String {
     s.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '_' {
@@ -4376,6 +4406,7 @@ fn generate_with<'a>(
                 imported: imported.clone(),
                 bounded: bounded.clone(),
                 approximated: approximated.clone(),
+                templates: model_templates(&g),
             },
             missing,
         ));
@@ -4401,14 +4432,49 @@ fn generate_with<'a>(
             imported,
             bounded,
             approximated,
+            templates: model_templates(&g),
         },
         missing,
     ))
 }
 
+fn model_templates(g: &Gen) -> Vec<ModelTemplate> {
+    g.tmpls
+        .iter()
+        .map(|t| {
+            let mut numeric = Vec::new();
+            numeric_paths("", &t.fields, &mut numeric);
+            ModelTemplate {
+                key: t.key.clone(),
+                name: t.name.clone(),
+                fields: t.fields.iter().map(|(f, _)| f.clone()).collect(),
+                numeric,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_paths_reach_into_nested_records() {
+        let fields = vec![
+            ("owner".to_string(), QTy::Str),
+            ("amount".to_string(), QTy::Num),
+            (
+                "terms".to_string(),
+                QTy::Rec(vec![("price".to_string(), QTy::Num), ("count".to_string(), QTy::Int)]),
+            ),
+            ("maybe".to_string(), QTy::Opt(Box::new(QTy::Num))),
+        ];
+        let mut out = Vec::new();
+        numeric_paths("", &fields, &mut out);
+        // A Numeric inside an Optional or a list has no path; it shows as
+        // the model's int.
+        assert_eq!(out, ["amount", "terms.price"]);
+    }
 
     #[test]
     fn numeric_literals_are_fixed_point() {
