@@ -50,8 +50,10 @@ This is a research prototype, started in November 2026. What it shows so far:
   translates 184 of 355 business choices into the model, up from 0 at the
   start. With `--any-value`, which approximates values it cannot compute, the
   number is 210 ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)),
-  and 229 when interface implementers are read from the other Splice DARs
-  with `--with` ([#26](https://github.com/gyorgybalazsi/daml-lf-audit/issues/26)).
+  229 when interface implementers are read from the other Splice DARs
+  with `--with` ([#26](https://github.com/gyorgybalazsi/daml-lf-audit/issues/26)),
+  and 230 with party lists read from metadata
+  ([#33](https://github.com/gyorgybalazsi/daml-lf-audit/issues/33)).
   No properties have been checked on Splice yet.
 
 Still open:
@@ -77,7 +79,7 @@ The open work is tracked in the
 **Try it yourself:** install [`just`](https://github.com/casey/just), [Nushell](https://www.nushell.sh), [Bun](https://bun.sh) and Rust (on a Mac: `brew install just nushell oven-sh/bun/bun` plus [rustup](https://rustup.rs)), then run `just demo`. It installs Quint with Bun if it's missing and runs it on Bun (without Bun it falls back to npm and Node.js), builds the tool and runs the checks. It then generates the Quint model, runs every property and confirms each result matches the table in section 5. `just` on its own lists the smaller recipes.
 
 ```
-just test                                    # 26 tests; plain `cargo test` skips the Quint ones
+just test                                    # 27 tests; plain `cargo test` skips the Quint ones
 cargo run --release -- check samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar
 cargo run --release -- quint samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar -o model.qnt
 ```
@@ -439,7 +441,11 @@ hash, text processing, a field of a recursive type such as `AnyValue`) no
 longer drops the choice. It becomes a nondeterministic value of the right type
 (`nondet any12 = PARTIES.oneOf()`), an unknown condition becomes a
 nondeterministic boolean, and a `case` on an unknown value that decides which
-update runs may take any of its alternatives. Within the model's finite
+update runs may take any of its alternatives. A list of signatories,
+observers or controllers whose rest is unknown, even in only one branch of an
+`if` (Splice reads extra executors from a metadata text this way), becomes the
+known parties plus any non-empty set of parties; so does a list whose
+translation fails for any other reason that is not a limit. Within the model's finite
 domains (`PARTIES`, `AMOUNTS`, `NUMS`, `TIMES`, any contract id so far,
 lists of at most 2 elements and maps of at most 1 entry) the model can then do
 everything the ledger can, and possibly more, so Quint may report false
@@ -664,9 +670,10 @@ text building, hashing. Three things keep this from undermining the idea:
   list of known length simply disappear into plain Quint. This is how, across
   Splice's 34 main packages, business choices translated went from 0 to 184
   of 355, to 210 with `--any-value`
-  ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)), and to 229
+  ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)), to 229
   when the other Splice DARs are given with `--with`
-  ([#26](https://github.com/gyorgybalazsi/daml-lf-audit/issues/26)).
+  ([#26](https://github.com/gyorgybalazsi/daml-lf-audit/issues/26)), and to
+  230 ([#33](https://github.com/gyorgybalazsi/daml-lf-audit/issues/33)).
 * **What is left can be approximated soundly.** The two modes fail in
   opposite directions. By default a choice the evaluator cannot fully compute
   (a hash, a sort of a list of unknown length) is dropped, and a walk over a
@@ -696,9 +703,9 @@ The real risk is practical rather than fundamental: in code that works
 heavily on lists, the approximation could produce too many false alarms to be
 useful. The Splice measurements will show how often that happens.
 
-### The plan from 229 to all 355 Splice choices
+### The plan from 230 to all 355 Splice choices
 
-With `--any-value`, and every other Splice DAR given with `--with`, 126 of
+With `--any-value`, and every other Splice DAR given with `--with`, 125 of
 Splice's 355 business choices are still dropped. An interface choice of an
 interface package counts as translated when at least one implementer's copy
 of it is; the model then has those copies only, not every implementer's.
@@ -706,12 +713,11 @@ Each reason has an issue:
 
 | Business choices | Why they are dropped | Plan |
 |---|---|---|
-| 49 | More than 64 paths: each `if` or `case` that changes the updates forks a path, so sequential branches multiply | Merge paths with the same updates, or split the choice ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27)) |
-| 20 | The evaluator's step budget runs out, mostly in `DA.Map` code and long lambdas | Summarise the expensive functions ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)) |
-| 13 | An unknown text split with `DA.Text.splitOn` still reaches the model without being approximated | Find where, and approximate it ([#33](https://github.com/gyorgybalazsi/daml-lf-audit/issues/33)) |
-| 14 | A value of the recursive type `AnyValue` | Approximate it with a placeholder ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) |
-| 6 | `if c then x else error ...` inside an expression | Translate exactly, as a guard on `c` ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)) |
-| 22 | Smaller gaps: expressions too large, templates whose payload is not a record, comparing text, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
+| 56 | More than 64 paths: each `if` or `case` that changes the updates forks a path, so sequential branches multiply | Merge paths with the same updates, or split the choice ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27)) |
+| 21 | The evaluator's step budget runs out, mostly in `DA.Map` code and long lambdas | Summarise the expensive functions ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)) |
+| 20 | A value of the recursive type `AnyValue` | Approximate it with a placeholder ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) |
+| 3 | `if c then x else error ...` inside an expression | Translate exactly, as a guard on `c` ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)) |
+| 23 | Smaller gaps: expressions too large, templates whose payload is not a record, comparing text, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
 | 2 | An interface no Splice DAR implements (`splice-api-token-burn-mint-v1`) | None: there is nothing to model |
 
 Reading implementers from other DARs
@@ -722,9 +728,13 @@ that were translated before (`WalletAppInstall_TransferInstruction_Reject` and
 implementer), a net 19. Stopping recursion over unknown lists
 ([#28](https://github.com/gyorgybalazsi/daml-lf-audit/issues/28)) took 16
 choices off the budget, but all 16 then met the next gap (13 in #33, 3 in
-#29), so the count stays at 229. Paths and budget are now 69 of the 126, so they decide
+#29), so the count stayed at 229. Party lists with an unknown branch
+([#33](https://github.com/gyorgybalazsi/daml-lf-audit/issues/33), Splice's
+extra executors read from metadata) then took 13 off the list: one is
+translated, and the other 12 meet the next gap, which also reorders the
+reasons of a few others, so the count is 230. Paths and budget are now 77 of the 125, so they decide
 how far coverage gets. They are limits of the translator itself, so
-fixing them helps both modes. Interface choices (44 of 101 translated) and
+fixing them helps both modes. Interface choices (48 of 101 translated) and
 archives have the same reasons, with `AnyValue` the largest group among
 interface choices (23).
 

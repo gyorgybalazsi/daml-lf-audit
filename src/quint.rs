@@ -2574,22 +2574,22 @@ impl<'w, 'a> Gen<'w, 'a> {
                     cur = self.ev.force(&t);
                 }
                 V::Fail(_) => return Ok(None),
-                V::Opaque(r) => {
-                    // Any non-empty set of parties (--any-value).
-                    let any = "PARTIES.powerset().exclude(Set(Set()))".to_string();
-                    let Some(ps) = self.any_of(tx, any, &r) else {
-                        return Err(r);
-                    };
-                    return Ok(Some(if out.is_empty() {
-                        ps
-                    } else {
-                        format!("Set({}).union({ps})", out.join(", "))
-                    }));
-                }
+                V::Opaque(r) => return self.any_parties(tx, out, r),
                 other => {
                     // A symbolic list (or a conditional one): its elements as a set.
-                    let Some(l) = self.to_q(tx, other)? else {
-                        return Ok(None);
+                    let mark = tx.steps.len();
+                    let l = match self.to_q(tx, other) {
+                        Ok(Some(l)) => l,
+                        Ok(None) => return Ok(None),
+                        // A conditional list with an unknown branch, such as
+                        // `if c then [] else <unknown>` (Splice's parties
+                        // read from metadata): the whole rest is unknown.
+                        // Any other reason that is not a limit is treated
+                        // the same way, as `to_q_or_any` does for values.
+                        Err(r) => {
+                            tx.steps.truncate(mark);
+                            return self.any_parties(tx, out, r);
+                        }
                     };
                     let (acc, x) = (self.ev.fresh("ps"), self.ev.fresh("p"));
                     let rest = format!("{l}.foldl(Set(), ({acc}, {x}) => {acc}.union(Set({x})))");
@@ -2607,6 +2607,25 @@ impl<'w, 'a> Gen<'w, 'a> {
             return Ok(None);
         }
         Ok(Some(format!("Set({})", out.join(", "))))
+    }
+
+    /// The parties `out` and an unknown rest: with --any-value, any
+    /// non-empty set of parties joins them. The rest may really be empty:
+    /// with a non-empty `out`, a set of one of its own parties covers that.
+    /// With an empty `out`, an empty list of signatories or controllers
+    /// aborts in Daml anyway, and empty observers are covered because
+    /// `stakeholders` unites the observers with the non-empty signatories,
+    /// so the set may be one of the signatories.
+    fn any_parties(&self, tx: &mut Tx, out: Vec<String>, r: String) -> R<String> {
+        let any = "PARTIES.powerset().exclude(Set(Set()))".to_string();
+        let Some(ps) = self.any_of(tx, any, &r) else {
+            return Err(r);
+        };
+        Ok(Some(if out.is_empty() {
+            ps
+        } else {
+            format!("Set({}).union({ps})", out.join(", "))
+        }))
     }
 
     /// The submitting participant must know every contract the transaction
