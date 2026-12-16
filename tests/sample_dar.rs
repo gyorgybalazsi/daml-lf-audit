@@ -843,3 +843,74 @@ fn quint_follows_choices_through_an_implementer_from_another_dar() {
     assert!(r.contains("❌ sendNeverFires"), "{r}");
     assert_eq!(last(&r), "Wallet.Send", "{r}");
 }
+
+fn meta_dar() -> PathBuf {
+    root().join("samples/meta/lfaudit-meta-1.0.0.dar")
+}
+
+/// Issue #28: `DA.Text.splitOn` on an unknown text recurses over the
+/// characters of the text. With --any-value a `case` on an unknown list takes
+/// both alternatives, so the recursion never ends on its own: it used to run
+/// until the evaluation budget dropped the choice.
+#[test]
+fn any_value_stops_recursion_over_an_unknown_text() {
+    let dar = meta_dar();
+    let dar = dar.to_str().unwrap();
+    let dropped = |rep: &serde_json::Value| -> Vec<(String, String)> {
+        rep["dropped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| (d["action"].as_str().unwrap().into(), d["reason"].as_str().unwrap().into()))
+            .collect()
+    };
+    let pair = |a: &str, r: &str| (a.to_string(), r.to_string());
+    // Default: the unknown text drops both choices, as before.
+    let rep = report(&["quint", "--report", dar]);
+    assert_eq!(
+        dropped(&rep),
+        vec![
+            pair("Listing.Claim", "builtin EXPLODE_TEXT"),
+            pair("Listing.Tag", "builtin EXPLODE_TEXT"),
+            pair("Listing.Pick", "builtin EXPLODE_TEXT")
+        ]
+    );
+    // --any-value: the number of tags is any amount, so Tag is kept and
+    // listed as approximated.
+    let rep = report(&["quint", "--any-value", "--report", dar]);
+    assert_eq!(
+        rep["approximated"],
+        serde_json::json!([
+            {"action": "Listing.Tag", "why": ["builtin EXPLODE_TEXT"]},
+            {"action": "Listing.Pick", "why": ["builtin EXPLODE_TEXT"]}
+        ])
+    );
+    let (code, qnt) = run(&["quint", "--any-value", dar]);
+    assert_eq!(code, 0);
+    let tag = action_block(&qnt, "Listing_Tag");
+    let count = tag.split("count: ").nth(1).unwrap().split(' ').next().unwrap();
+    assert!(count.starts_with("any"), "{tag}");
+    assert!(tag.contains(&format!("nondet {count} = AMOUNTS.oneOf()")), "{tag}");
+    // Claim's update is decided by a search through the unknown list, as
+    // deep as the list is long: no bound covers it, so the choice is dropped
+    // and says why, instead of being kept without the updates past the cut.
+    assert_eq!(
+        dropped(&rep),
+        vec![pair("Listing.Claim", "case on an unknown value nested more than 32 deep")]
+    );
+    assert!(!qnt.contains("action Listing_Claim"));
+    // Pick's update is decided by five nested cases on the unknown list: a
+    // finite nesting stays below the cut, so both updates are kept, on six
+    // paths (the list ends after 0 to 4 elements, or has 5 or more).
+    let paths = rep["translated"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["action"] == "Listing.Pick")
+        .unwrap()["paths"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(paths, 6);
+    let pick = action_block(&qnt, "Listing_Pick");
+    assert!(pick.contains("count: 5 }") && pick.contains("count: 0 }"), "{pick}");
+}
