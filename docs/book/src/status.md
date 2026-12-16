@@ -30,6 +30,10 @@ This is a research prototype, started in November 2026. What it shows so far:
   ([#33](https://github.com/gyorgybalazsi/daml-lf-audit/issues/33)), and 235
   when an `if` whose branches only check something becomes one path
   ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27)).
+  Merging the branches that change the ledger too
+  ([#46](https://github.com/gyorgybalazsi/daml-lf-audit/issues/46)) takes 10
+  more choices past the path limit, but each then stops at another gap, so the
+  count stays at 235.
   No properties have been checked on Splice yet.
 
 Still open:

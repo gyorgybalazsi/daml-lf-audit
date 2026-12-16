@@ -372,7 +372,8 @@ fn vault_model_is_derived_from_the_compiled_choices() {
         "roundHalfEven(roundHalfEven(f12.amount * x11.shares, 10000000000) * 10000000000, x11.deposited)"
     ));
     assert!(qnt.contains("pure val SCALE: int = 10000000000"));
-    // AlwaysSplit has one Withdraw path (always split), Correct has two.
+    // AlwaysSplit has one Withdraw path (always split), Correct has two,
+    // which #46 merges into one.
     let (_, rep) = run(&[
         "quint",
         "--multi-party",
@@ -390,7 +391,7 @@ fn vault_model_is_derived_from_the_compiled_choices() {
             .as_u64()
             .unwrap()
     };
-    assert_eq!(paths("Vault.Vault_Withdraw"), 2);
+    assert_eq!(paths("Vault.Vault_Withdraw"), 1);
     assert_eq!(paths("VaultAlwaysSplit.VaultAlwaysSplit_Withdraw"), 1);
 }
 
@@ -511,8 +512,7 @@ fn any_value_keeps_the_choices_the_default_drops() {
         ["Locker.Pack", sorting],
         ["Locker.Unlock", "builtin SHA256_TEXT"],
     ]);
-    // Limits of the translation: dropped in both modes.
-    let paths = serde_json::json!(["Locker.Many", "more than 64 paths"]);
+    // A limit of the translation: dropped in both modes.
     let budget = serde_json::json!(["Locker.PayCountdown", "evaluation budget exhausted"]);
 
     // Default: each Locker choice that needs a value the evaluator cannot
@@ -524,8 +524,7 @@ fn any_value_keeps_the_choices_the_default_drops() {
     assert!(!qnt.contains("action Locker_Unlock"));
     let rep = report(&["quint", "--report", dar]);
     let mut want = unknown.as_array().unwrap().clone();
-    want.insert(5, paths.clone());
-    want.insert(8, budget.clone());
+    want.insert(7, budget.clone());
     assert_eq!(pairs(&rep, "dropped", "reason"), serde_json::Value::from(want));
     assert_eq!(rep["approximated"], serde_json::json!([]));
     assert_eq!(rep["any_value"], false);
@@ -541,7 +540,7 @@ fn any_value_keeps_the_choices_the_default_drops() {
     assert!(qnt.contains("// - Mode --any-value:"));
     assert!(!qnt.contains("action Locker_PayCountdown"));
     let rep = report(&["quint", "--any-value", "--report", dar]);
-    assert_eq!(pairs(&rep, "dropped", "reason"), serde_json::json!([paths, budget]));
+    assert_eq!(pairs(&rep, "dropped", "reason"), serde_json::json!([budget]));
     assert_eq!(pairs(&rep, "approximated", "why"), unknown);
     assert_eq!(rep["any_value"], true);
     // An unknown condition in `ensure` (a hash).
@@ -571,12 +570,13 @@ fn any_value_keeps_the_choices_the_default_drops() {
     let unlock = action_block(&qnt, "Locker_Unlock");
     let b = any_bool(unlock);
     assert!(unlock.contains(&format!("{b},")));
-    // `case shape of` on a recursive value may take either alternative, so
-    // Prune has two paths: one creates a Payout, one does not.
+    // `case shape of` on a recursive value may take either alternative:
+    // one creates a Payout, one does not. Merged (#46), the Payout map is
+    // the one alternative's or the other's.
     let prune = action_block(&qnt, "Locker_Prune");
     let b = any_bool(prune);
-    assert!(prune.contains(&format!("{b},")) && prune.contains(&format!("not({b}),")));
-    assert_eq!(prune.matches("Payout_acs.put(").count(), 1);
+    assert!(prune.contains(&format!(" = if ({b}) (Payout_acs, 0) else {{ ")), "{prune}");
+    assert!(prune.contains("Payout_acs' = j"), "{prune}");
     // `case sort amounts of`: the empty-list alternative aborts, the other
     // pays out an unknown amount.
     let take = action_block(&qnt, "Locker_TakeSmallest");
@@ -608,8 +608,11 @@ fn any_value_keeps_the_choices_the_default_drops() {
             .as_u64()
             .unwrap()
     };
-    assert_eq!(paths("Locker.Prune"), 2);
+    assert_eq!(paths("Locker.Prune"), 1);
     assert_eq!(paths("Locker.TakeSmallest"), 1);
+    let unmerged = report(&["quint", "--any-value", "--report", "--no-merge", dar]);
+    let prune = unmerged["translated"].as_array().unwrap().iter().find(|t| t["action"] == "Locker.Prune");
+    assert_eq!(prune.unwrap()["paths"], 2);
 }
 
 /// The one nondeterministic `anyb_N` boolean an action declares.
@@ -903,8 +906,19 @@ fn any_value_stops_recursion_over_an_unknown_text() {
     assert!(!qnt.contains("action Listing_Claim"));
     // Pick's update is decided by five nested cases on the unknown list: a
     // finite nesting stays below the cut, so both updates are kept, on six
-    // paths (the list ends after 0 to 4 elements, or has 5 or more).
+    // paths unmerged (the list ends after 0 to 4 elements, or has 5 or more)
+    // and on one merged (#46).
     let paths = rep["translated"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["action"] == "Listing.Pick")
+        .unwrap()["paths"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(paths, 1);
+    let unmerged = report(&["quint", "--any-value", "--report", "--no-merge", dar]);
+    let paths = unmerged["translated"]
         .as_array()
         .unwrap()
         .iter()
@@ -915,6 +929,13 @@ fn any_value_stops_recursion_over_an_unknown_text() {
     assert_eq!(paths, 6);
     let pick = action_block(&qnt, "Listing_Pick");
     assert!(pick.contains("count: 5 }") && pick.contains("count: 0 }"), "{pick}");
+    // The five merges nest, and each `ok` is written once: a fork's tuple
+    // `j` leaves out the `ok`s of the forks inside its branches, so the
+    // text does not double with each level.
+    let oks: Vec<&str> = pick.split("val ok").skip(1).map(|r| r.split(' ').next().unwrap()).collect();
+    let mut once = oks.clone();
+    once.dedup();
+    assert_eq!((oks.len(), once.len()), (5, 5), "{pick}");
 }
 
 /// Issue #33: a party list with an unknown branch, `if c then [] else
@@ -1006,7 +1027,7 @@ fn diagram_colours_each_choice_as_the_quint_report_does() {
     let approx = approx.to_str().unwrap();
     let sample = sample_dar();
     let sample = sample.to_str().unwrap();
-    for args in [vec![sample], vec![approx], vec![approx, "--any-value"]] {
+    for args in [vec![sample], vec![approx], vec![approx, "--any-value"], vec![approx, "--no-merge"]] {
         let mut d = vec!["diagram"];
         d.extend(&args);
         let (_, md) = run(&d);
@@ -1049,15 +1070,27 @@ fn diagram_colours_each_choice_as_the_quint_report_does() {
 
 #[test]
 fn diagram_shows_why_a_choice_is_left_out() {
-    let (_, md) = run(&["diagram", approx_dar().to_str().unwrap()]);
-    // `Many` has more than 64 paths, so `lfaudit quint` drops it even with --any-value.
+    let approx = approx_dar();
+    let approx = approx.to_str().unwrap();
+    let (_, md) = run(&["diagram", approx]);
+    // `ArchiveAny` sorts a list of unknown length, so the default mode drops it.
+    assert!(md.contains("C6([\"ArchiveAny<br/>controller: guardian\"]):::dropped"), "{md}");
+    assert!(
+        md.contains("| **left out**: sorting or deduplicating a list of unknown length |"),
+        "{md}"
+    );
+    // `Many` has more than 64 paths unless forks are merged: `--no-merge`
+    // reaches the generator, and the reason shows.
+    assert!(md.contains("C8([\"Many<br/>controller: guardian\"]):::modelled"), "{md}");
+    let (_, md) = run(&["diagram", approx, "--no-merge"]);
     assert!(md.contains("C8([\"Many<br/>controller: guardian\"]):::dropped"), "{md}");
     assert!(
         md.contains("| `Locker` | `Many` (consuming) | controller: guardian | create Approx:Payout | **left out**: more than 64 paths |"),
         "{md}"
     );
-    let (_, md) = run(&["diagram", approx_dar().to_str().unwrap(), "--any-value"]);
-    assert!(md.contains("C8([\"Many<br/>controller: guardian\"]):::dropped"), "{md}");
+    // With --any-value the same choices are kept, with unknown values.
+    let (_, md) = run(&["diagram", approx, "--any-value"]);
+    assert!(md.contains("C6([\"ArchiveAny<br/>controller: guardian\"]):::approx"), "{md}");
     assert!(md.contains("Prune<br/>controller: owner\"]):::approx"), "{md}");
     assert!(md.contains("in the model with unknown values"), "{md}");
 }
@@ -1191,7 +1224,8 @@ fn paths_of(rep: &serde_json::Value, action: &str) -> Option<u64> {
 
 /// Issue #27: Desk.Settle has seven forks whose branches only check and pick
 /// a value, 128 paths unmerged, so `--no-merge` drops it. Merged, it is one
-/// path. Desk.Stamp creates in one branch only and keeps two paths.
+/// path. Desk.Stamp creates in one branch only: two paths before #46, one
+/// since.
 #[test]
 fn guard_only_forks_merge_into_one_path() {
     let dar = paths_dar();
@@ -1207,7 +1241,7 @@ fn guard_only_forks_merge_into_one_path() {
         let merged = with(None);
         assert_eq!(paths_of(&merged, "Desk.Settle"), Some(1), "{merged}");
         assert_eq!(paths_of(&merged, "Desk.SettleSmall"), Some(1), "{merged}");
-        assert_eq!(paths_of(&merged, "Desk.Stamp"), Some(2), "{merged}");
+        assert_eq!(paths_of(&merged, "Desk.Stamp"), Some(1), "{merged}");
         assert_eq!(merged["merge_paths"], true);
         let unmerged = with(Some("--no-merge"));
         assert_eq!(paths_of(&unmerged, "Desk.Settle"), None, "{unmerged}");
@@ -1232,30 +1266,78 @@ fn guard_only_forks_merge_into_one_path() {
     }
 }
 
-/// Merging changes no model of the other fixtures: none has a fork whose
-/// branches only add checks.
+/// Merging changes no other fixture's choices, only how many paths some
+/// have: every action keeps its status (translated, dropped and why), except
+/// those named here, which merging lets through the path limit, and a
+/// merged action never has more paths than unmerged.
 #[test]
-fn merging_changes_no_other_fixture() {
-    for dar in [
-        "samples/approx/lfaudit-approx-1.0.0.dar",
-        "samples/iface/lfaudit-iface-1.0.0.dar",
-        "samples/meta/lfaudit-meta-1.0.0.dar",
-        "samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar",
-        "samples/vault/lfaudit-vault-1.0.0.dar",
+fn merging_changes_only_path_counts_in_other_fixtures() {
+    let summary = |rep: &serde_json::Value| -> Vec<(String, String, u64)> {
+        let mut v: Vec<(String, String, u64)> = rep["translated"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| (a["action"].as_str().unwrap().into(), String::new(), a["paths"].as_u64().unwrap()))
+            .chain(rep["dropped"].as_array().unwrap().iter().map(|a| {
+                (a["action"].as_str().unwrap().into(), a["reason"].to_string(), 0)
+            }))
+            .collect();
+        v.sort();
+        v
+    };
+    let mut fewer = Vec::new();
+    for (dar, through) in [
+        ("samples/approx/lfaudit-approx-1.0.0.dar", &["Locker.Many"][..]),
+        ("samples/iface/lfaudit-iface-1.0.0.dar", &[]),
+        ("samples/meta/lfaudit-meta-1.0.0.dar", &[]),
+        ("samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar", &[]),
+        ("samples/vault/lfaudit-vault-1.0.0.dar", &[]),
     ] {
         let dar = root().join(dar);
         let dar = dar.to_str().unwrap();
         for mode in [None, Some("--any-value")] {
-            let model = |extra: Option<&str>| {
-                let mut args = vec!["quint"];
+            let rep = |extra: Option<&str>| {
+                let mut args = vec!["quint", "--report"];
                 args.extend(mode);
                 args.extend(extra);
                 args.push(dar);
-                run(&args)
+                summary(&report(&args))
             };
-            assert_eq!(model(None), model(Some("--no-merge")), "{dar} {mode:?}");
+            let (m, u) = (rep(None), rep(Some("--no-merge")));
+            for name in through {
+                let u_row = u.iter().find(|r| r.0 == *name).unwrap();
+                assert_eq!(u_row.1, "\"more than 64 paths\"", "{name}");
+                let m_row = m.iter().find(|r| r.0 == *name).unwrap();
+                assert_eq!((m_row.1.as_str(), m_row.2), ("", 1), "{name}");
+            }
+            let keep = |v: &[(String, String, u64)]| -> Vec<(String, String)> {
+                v.iter()
+                    .filter(|r| !through.contains(&r.0.as_str()))
+                    .map(|r| (r.0.clone(), r.1.clone()))
+                    .collect()
+            };
+            assert_eq!(keep(&m), keep(&u), "{dar} {mode:?}");
+            for (a, b) in m.iter().zip(u.iter()).filter(|(a, _)| !through.contains(&a.0.as_str())) {
+                assert!(a.2 <= b.2, "{dar} {mode:?} {a:?} {b:?}");
+                if a.2 < b.2 {
+                    fewer.push(format!("{} {}", a.0, mode.unwrap_or("default")));
+                }
+            }
         }
     }
+    // The forks #46 merges in these fixtures; each had two or more paths.
+    fewer.sort();
+    assert_eq!(
+        fewer,
+        [
+            "Listing.Pick --any-value",
+            "Locker.Prune --any-value",
+            "Vault.Vault_Withdraw --any-value",
+            "Vault.Vault_Withdraw default",
+            "VaultNoArchive.VaultNoArchive_Withdraw --any-value",
+            "VaultNoArchive.VaultNoArchive_Withdraw default",
+        ]
+    );
 }
 
 /// Runs `samples/paths/props.qnt` on the paths model, merged or not, and
@@ -1356,4 +1438,151 @@ fn book_shows_the_checked_in_diagrams() {
         let end = start + md[start..].find("\n```\n").unwrap() + 4;
         assert!(chapter.contains(&md[start..end]), "the book's copy of {file} is stale");
     }
+}
+
+fn effects_dar() -> PathBuf {
+    root().join("samples/effects/lfaudit-effects-1.0.0.dar")
+}
+
+/// Issue #46: forks whose branches create, fetch or archive merge too.
+/// Hub.Spread has seven forks that each create on one side, 128 paths
+/// unmerged, so `--no-merge` drops it; Hub.Route (three forks that fetch,
+/// archive and create, 8 paths) and Hub.Follow (2 paths) translate both ways.
+/// Merged, each is one path.
+#[test]
+fn effect_forks_merge_into_one_path() {
+    let dar = effects_dar();
+    let dar = dar.to_str().unwrap();
+    for mode in [None, Some("--any-value")] {
+        let with = |extra: Option<&str>| {
+            let mut args = vec!["quint", "--report"];
+            args.extend(mode);
+            args.extend(extra);
+            args.push(dar);
+            report(&args)
+        };
+        let merged = with(None);
+        for a in ["Hub.Spread", "Hub.Route", "Hub.Follow"] {
+            assert_eq!(paths_of(&merged, a), Some(1), "{a} {merged}");
+        }
+        assert_eq!(merged["dropped"], serde_json::json!([]));
+        let unmerged = with(Some("--no-merge"));
+        assert_eq!(paths_of(&unmerged, "Hub.Spread"), None, "{unmerged}");
+        assert_eq!(
+            unmerged["dropped"],
+            serde_json::json!([{"action": "Hub.Spread", "reason": "more than 64 paths"}])
+        );
+        assert_eq!(paths_of(&unmerged, "Hub.Route"), Some(8), "{unmerged}");
+        assert_eq!(paths_of(&unmerged, "Hub.Follow"), Some(2), "{unmerged}");
+    }
+    let (code, qnt) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    // Seven notes at most and the log: ids nextCid + 0 to + 7. The branch
+    // that creates no note skips the id the other one uses.
+    let spread = action_block(&qnt, "Hub_Spread");
+    assert!(spread.contains("nextCid' = nextCid + 8,"), "{spread}");
+    assert!(spread.contains("SpreadLog_acs.put((nextCid + 7), "), "{spread}");
+    // Route: only the branch with `a` fetches (and so sees) `src`, so after
+    // the first fork `src` counts as unseen, and the archive in the second
+    // fork checks again that the submitter may see it: two visibility
+    // guards on `src`, one per branch that uses it.
+    let route = action_block(&qnt, "Hub_Route");
+    assert_eq!(route.matches("(DISCLOSED or a_src >= nextCid or ").count(), 2, "{route}");
+    // Follow: the guard `ok` (the fetch's guards, in the branch that
+    // fetches) comes before the tuple `j` that reads the note, so `j` is
+    // never built for a missing note.
+    let follow = action_block(&qnt, "Hub_Follow");
+    let ok = follow.find("val ok").expect(follow);
+    let j = follow.find("val j").expect(follow);
+    let gate = follow[ok..j].lines().map(str::trim).find(|l| l.starts_with("ok")).unwrap();
+    assert!(ok < j && gate.ends_with(','), "{follow}");
+    let tuple = follow[j..].lines().next().unwrap();
+    assert!(tuple.contains(" else (0, 0)"), "{tuple}");
+}
+
+/// Runs `samples/effects/props.qnt` on the effects model, merged or not, and
+/// returns whether each invariant held. Only when QUINT is set.
+fn effects_verdicts(quint: &[&str], tag: &str, no_merge: bool, invs: &[&str]) -> Vec<bool> {
+    let dir = root().join("target/effects-test").join(tag);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root().join("samples/effects/props.qnt"), dir.join("props.qnt")).unwrap();
+    let (dar, out) = (effects_dar(), dir.join("effects.qnt"));
+    let mut args = vec!["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
+    if no_merge {
+        args.push("--no-merge");
+    }
+    assert_eq!(run(&args).0, 0);
+    invs.iter()
+        .map(|inv| {
+            let out = Command::new(quint[0])
+                .args(&quint[1..])
+                .current_dir(&dir)
+                .args(["run", "props.qnt", "--main=props"])
+                .arg(format!("--invariant={inv}"))
+                .args([
+                    "--max-steps=6",
+                    "--max-samples=20000",
+                    "--backend=typescript",
+                    "--seed=7",
+                ])
+                .output()
+                .unwrap();
+            let r = String::from_utf8_lossy(&out.stdout).into_owned();
+            let held = r.contains("[ok] No violation found");
+            assert!(held || r.contains(&format!("❌ {inv}")), "{inv}: {r}");
+            held
+        })
+        .collect()
+}
+
+/// Issue #46: the merged choices keep every effect of the branch taken and
+/// none of the other (spreadOk, routeOk and followOk restate the Daml over
+/// the inputs the logs record, and hold), and every branch is reachable
+/// (each no* witness is violated), including a Follow whose link names an
+/// archived note and a Route on a note tagged 3, which only the fetching
+/// branch refuses.
+#[test]
+fn merged_effects_keep_every_effect_and_every_branch() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let invs = [
+        "spreadOk",
+        "routeOk",
+        "followOk",
+        "noSpreadA",
+        "noSpreadNotA",
+        "noRouteTag3",
+        "noFollowStale",
+    ];
+    let v = effects_verdicts(&quint, "witness", false, &invs);
+    assert_eq!(v, [true, true, true, false, false, false, false], "{invs:?}");
+}
+
+/// Issue #46: merging must not change what Quint finds. Route and Follow
+/// translate with and without merging; every property about them gets the
+/// same verdict on both models.
+#[test]
+fn merging_effects_does_not_change_quint_verdicts() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let invs = [
+        "routeOk",
+        "followOk",
+        "noRouteA",
+        "noRouteNotA",
+        "noRouteB",
+        "noRouteNotB",
+        "noFollowA",
+        "noFollowStale",
+    ];
+    let merged = effects_verdicts(&quint, "diff-merged", false, &invs);
+    let unmerged = effects_verdicts(&quint, "diff-unmerged", true, &invs);
+    assert_eq!(merged, unmerged, "{invs:?}");
+    assert_eq!(merged, [true, true, false, false, false, false, false, false], "{invs:?}");
 }

@@ -1,0 +1,118 @@
+module Effects where
+
+import DA.Action (when)
+
+data Info = Info with
+    tag : Int
+    fresh : Bool
+  deriving (Eq, Show)
+
+template Hub
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+    -- Seven forks in a row, each creating a note on one side only:
+    -- 2^7 = 128 paths unless they are merged (issue #46). The log records
+    -- the flags, so a lost or extra note shows up against it.
+    nonconsuming choice Spread : ContractId SpreadLog
+      with
+        a : Bool; b : Bool; c : Bool; d : Bool; e : Bool; f : Bool; g : Bool
+      controller clerk
+      do
+        note clerk a 1; note clerk b 2; note clerk c 3; note clerk d 4
+        note clerk e 5; note clerk f 6; note clerk g 7
+        create SpreadLog with clerk; a; b; c; d; e; f; g
+
+    -- Three forks (8 paths) that fetch, archive and create on their
+    -- branches and return values, which translate with and without
+    -- merging: the differential test compares the two models.
+    nonconsuming choice Route : ContractId RouteLog
+      with
+        a : Bool
+        b : Bool
+        src : ContractId Note
+      controller clerk
+      do
+        -- Fetches only when `a`: with `a` false, a missing `src` must not
+        -- stop the choice.
+        x <- if a
+          then do
+            n <- fetch src
+            assertMsg "tag 3 is not routed" (n.tag /= 3)
+            pure n.tag
+          else pure 0
+        -- Both branches create, one archives first.
+        made <- if b
+          then create Note with clerk; tag = x
+          else do
+            archive src
+            create Note with clerk; tag = x + 100
+        -- A record value whose field one branch fetched.
+        info <- if b
+          then do
+            n <- fetch made
+            pure Info with tag = n.tag; fresh = True
+          else pure Info with tag = 0; fresh = False
+        create RouteLog with clerk; a; b; src; x; made; info
+
+    -- A fork that fetches a contract id read from another contract, which
+    -- may name an archived note: with `a` false the choice must still run.
+    nonconsuming choice Follow : ContractId FollowLog
+      with
+        link : ContractId Link
+        a : Bool
+      controller clerk
+      do
+        l <- fetch link
+        t <- if a then do n <- fetch l.target; pure n.tag else pure 0
+        create FollowLog with clerk; link; target = l.target; a; t
+
+note : Party -> Bool -> Int -> Update ()
+note clerk flag n = when flag do
+  _ <- create Note with clerk; tag = n
+  pure ()
+
+template Note
+  with
+    clerk : Party
+    tag : Int
+  where
+    signatory clerk
+
+template SpreadLog
+  with
+    clerk : Party
+    a : Bool; b : Bool; c : Bool; d : Bool; e : Bool; f : Bool; g : Bool
+  where
+    signatory clerk
+
+template RouteLog
+  with
+    clerk : Party
+    a : Bool
+    b : Bool
+    src : ContractId Note
+    x : Int
+    made : ContractId Note
+    info : Info
+  where
+    signatory clerk
+
+template Link
+  with
+    clerk : Party
+    target : ContractId Note
+  where
+    signatory clerk
+
+template FollowLog
+  with
+    clerk : Party
+    link : ContractId Link
+    target : ContractId Note
+    a : Bool
+    t : Int
+  where
+    signatory clerk

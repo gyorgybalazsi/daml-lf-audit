@@ -383,7 +383,7 @@ module lfaudit_vault {
     }
   }
 
-  // choice Vault.Vault_Withdraw (NON-consuming, 2 path(s))
+  // choice Vault.Vault_Withdraw (NON-consuming, 1 path(s))
   action Vault_Vault_Withdraw = {
     nondet self = Vault_acs.keys().oneOf()
     nondet actor = PARTIES.oneOf()
@@ -391,263 +391,101 @@ module lfaudit_vault {
     nondet a_withdrawer = PARTIES.oneOf()
     nondet a_shareCid = Share_acs.keys().oneOf()
     nondet a_poolCid = Token_acs.keys().oneOf()
-    any {
-      all {
-        (DISCLOSED or Set(actor, coActor).exists(p => Set(Vault_acs.get(self).operator).contains(p))),
-        Vault_acs.keys().contains(self),
-        {
-          val x23 = Vault_acs.get(self)
-          all {
-            Set(a_withdrawer, x23.operator).subseteq(Set(actor, coActor)),
-            Share_acs.keys().contains(a_shareCid),
-            {
-              val f24 = Share_acs.get(a_shareCid)
-              all {
-                Set(f24.holder, f24.operator).exists(p => Set(x23.operator).union(Set(a_withdrawer, x23.operator)).contains(p)),
-                (DISCLOSED or a_shareCid >= nextCid or Set(f24.holder, f24.operator).exists(p => Set(actor, coActor).contains(p))),
-                (f24.operator == x23.operator),
-                (f24.holder == a_withdrawer),
-                Token_acs.keys().contains(a_poolCid),
-                {
-                  val f25 = Token_acs.get(a_poolCid)
-                  all {
-                    Set(f25.owner, f25.issuer).exists(p => Set(x23.operator).union(Set(a_withdrawer, x23.operator)).contains(p)),
-                    (DISCLOSED or a_poolCid >= nextCid or Set(f25.owner, f25.issuer).exists(p => Set(actor, coActor).contains(p))),
-                    (f25.owner == x23.operator),
-                    (f25.symbol == x23.symbol),
-                    (f25.issuer == x23.issuer),
-                    not((x23.shares == 0)),
-                    (f25.amount >= roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares)),
-                    Share_acs.keys().contains(a_shareCid),
-                    {
-                      val x26 = Share_acs.get(a_shareCid)
-                      all {
-                        Set(x26.holder, x26.operator).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
-                        {
-                          val Share_27 = Share_acs.keys().exclude(Set(a_shareCid)).mapBy(k => Share_acs.get(k))
-                          all {
-                            not((x23.shares == 0)),
-                            (roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares) == f25.amount),
-                            Token_acs.keys().contains(a_poolCid),
-                            {
-                              val x28 = Token_acs.get(a_poolCid)
-                              all {
-                                Set(x28.owner, a_withdrawer).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
-                                {
-                                  val Token_29 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k))
-                                  val c30 = { ...x28, owner: a_withdrawer }
-                                  all {
-                                    (c30.amount > 0),
-                                    Set(c30.owner, c30.issuer).subseteq(Set(x28.owner, x28.issuer).union(Set(x28.owner, a_withdrawer))),
-                                    {
-                                      val Token_31 = Token_29.put((nextCid + 0), c30)
-                                      all {
-                                        Vault_acs.keys().contains(self),
-                                        {
-                                          val x42 = Vault_acs.get(self)
-                                          all {
-                                            Set(x42.operator).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
-                                            {
-                                              val Vault_43 = Vault_acs.keys().exclude(Set(self)).mapBy(k => Vault_acs.get(k))
-                                              all {
-                                                not((x23.shares == 0)),
-                                                {
-                                                  val c44 = { ...{ ...x23, deposited: (x23.deposited - roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares)) }, shares: (x23.shares - f24.units) }
-                                                  all {
-                                                    (c44.deposited >= 0),
-                                                    (c44.shares >= 0),
-                                                    Set(c44.operator).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
-                                                    {
-                                                      val Vault_45 = Vault_43.put((nextCid + 1), c44)
-                                                      all {
-                                                        Vault_acs' = Vault_45,
-                                                        Share_acs' = Share_27,
-                                                        Token_acs' = Token_31,
-                                                        VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
-                                                        VaultNoArchive_acs' = VaultNoArchive_acs,
-                                                        prev_Vault_acs' = Vault_acs,
-                                                        prev_Share_acs' = Share_acs,
-                                                        prev_Token_acs' = Token_acs,
-                                                        prev_VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
-                                                        prev_VaultNoArchive_acs' = VaultNoArchive_acs,
-                                                        nextCid' = nextCid + 2,
-                                                        lastActor' = actor,
-                                                        lastActors' = Set(actor, coActor),
-                                                        lastAction' = "Vault.Vault_Withdraw",
-                                                      }
-                                                    },
-                                                  }
-                                                },
-                                              }
-                                            },
-                                          }
-                                        },
-                                      }
-                                    },
-                                  }
-                                },
-                              }
-                            },
-                          }
-                        },
-                      }
-                    },
-                  }
-                },
-              }
-            },
-          }
-        },
-      },
-      all {
-        (DISCLOSED or Set(actor, coActor).exists(p => Set(Vault_acs.get(self).operator).contains(p))),
-        Vault_acs.keys().contains(self),
-        {
-          val x23 = Vault_acs.get(self)
-          all {
-            Set(a_withdrawer, x23.operator).subseteq(Set(actor, coActor)),
-            Share_acs.keys().contains(a_shareCid),
-            {
-              val f24 = Share_acs.get(a_shareCid)
-              all {
-                Set(f24.holder, f24.operator).exists(p => Set(x23.operator).union(Set(a_withdrawer, x23.operator)).contains(p)),
-                (DISCLOSED or a_shareCid >= nextCid or Set(f24.holder, f24.operator).exists(p => Set(actor, coActor).contains(p))),
-                (f24.operator == x23.operator),
-                (f24.holder == a_withdrawer),
-                Token_acs.keys().contains(a_poolCid),
-                {
-                  val f25 = Token_acs.get(a_poolCid)
-                  all {
-                    Set(f25.owner, f25.issuer).exists(p => Set(x23.operator).union(Set(a_withdrawer, x23.operator)).contains(p)),
-                    (DISCLOSED or a_poolCid >= nextCid or Set(f25.owner, f25.issuer).exists(p => Set(actor, coActor).contains(p))),
-                    (f25.owner == x23.operator),
-                    (f25.symbol == x23.symbol),
-                    (f25.issuer == x23.issuer),
-                    not((x23.shares == 0)),
-                    (f25.amount >= roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares)),
-                    Share_acs.keys().contains(a_shareCid),
-                    {
-                      val x26 = Share_acs.get(a_shareCid)
-                      all {
-                        Set(x26.holder, x26.operator).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
-                        {
-                          val Share_27 = Share_acs.keys().exclude(Set(a_shareCid)).mapBy(k => Share_acs.get(k))
-                          all {
-                            not((x23.shares == 0)),
-                            not((roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares) == f25.amount)),
-                            Token_acs.keys().contains(a_poolCid),
-                            {
-                              val x32 = Token_acs.get(a_poolCid)
-                              all {
-                                Set(x32.owner).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
-                                {
-                                  val Token_33 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k))
-                                  all {
-                                    not((x23.shares == 0)),
-                                    (roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares) > 0),
-                                    not((x23.shares == 0)),
-                                    (roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares) < x32.amount),
-                                    not((x23.shares == 0)),
-                                    {
-                                      val c34 = { ...x32, amount: roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares) }
-                                      all {
-                                        (c34.amount > 0),
-                                        Set(c34.owner, c34.issuer).subseteq(Set(x32.owner, x32.issuer).union(Set(x32.owner))),
-                                        {
-                                          val Token_35 = Token_33.put((nextCid + 0), c34)
-                                          all {
-                                            not((x23.shares == 0)),
-                                            {
-                                              val c36 = { ...x32, amount: (x32.amount - roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares)) }
-                                              all {
-                                                (c36.amount > 0),
-                                                Set(c36.owner, c36.issuer).subseteq(Set(x32.owner, x32.issuer).union(Set(x32.owner))),
-                                                {
-                                                  val Token_37 = Token_35.put((nextCid + 1), c36)
-                                                  all {
-                                                    Token_37.keys().contains((nextCid + 0)),
-                                                    {
-                                                      val x38 = Token_37.get((nextCid + 0))
-                                                      all {
-                                                        (DISCLOSED or (nextCid + 0) >= nextCid or Set(x38.owner, x38.issuer).exists(p => Set(actor, coActor).contains(p))),
-                                                        Set(x38.owner, a_withdrawer).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
-                                                        {
-                                                          val Token_39 = Token_37.keys().exclude(Set((nextCid + 0))).mapBy(k => Token_37.get(k))
-                                                          val c40 = { ...x38, owner: a_withdrawer }
-                                                          all {
-                                                            (c40.amount > 0),
-                                                            Set(c40.owner, c40.issuer).subseteq(Set(x38.owner, x38.issuer).union(Set(x38.owner, a_withdrawer))),
-                                                            {
-                                                              val Token_41 = Token_39.put((nextCid + 2), c40)
-                                                              all {
-                                                                Vault_acs.keys().contains(self),
-                                                                {
-                                                                  val x46 = Vault_acs.get(self)
-                                                                  all {
-                                                                    Set(x46.operator).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
-                                                                    {
-                                                                      val Vault_47 = Vault_acs.keys().exclude(Set(self)).mapBy(k => Vault_acs.get(k))
-                                                                      all {
-                                                                        not((x23.shares == 0)),
-                                                                        {
-                                                                          val c48 = { ...{ ...x23, deposited: (x23.deposited - roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares)) }, shares: (x23.shares - f24.units) }
-                                                                          all {
-                                                                            (c48.deposited >= 0),
-                                                                            (c48.shares >= 0),
-                                                                            Set(c48.operator).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
-                                                                            {
-                                                                              val Vault_49 = Vault_47.put((nextCid + 3), c48)
-                                                                              all {
-                                                                                Vault_acs' = Vault_49,
-                                                                                Share_acs' = Share_27,
-                                                                                Token_acs' = Token_41,
-                                                                                VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
-                                                                                VaultNoArchive_acs' = VaultNoArchive_acs,
-                                                                                prev_Vault_acs' = Vault_acs,
-                                                                                prev_Share_acs' = Share_acs,
-                                                                                prev_Token_acs' = Token_acs,
-                                                                                prev_VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
-                                                                                prev_VaultNoArchive_acs' = VaultNoArchive_acs,
-                                                                                nextCid' = nextCid + 4,
-                                                                                lastActor' = actor,
-                                                                                lastActors' = Set(actor, coActor),
-                                                                                lastAction' = "Vault.Vault_Withdraw",
-                                                                              }
-                                                                            },
-                                                                          }
-                                                                        },
-                                                                      }
-                                                                    },
-                                                                  }
-                                                                },
-                                                              }
-                                                            },
-                                                          }
-                                                        },
-                                                      }
-                                                    },
-                                                  }
-                                                },
-                                              }
-                                            },
-                                          }
-                                        },
-                                      }
-                                    },
-                                  }
-                                },
-                              }
-                            },
-                          }
-                        },
-                      }
-                    },
-                  }
-                },
-              }
-            },
-          }
-        },
+    all {
+      (DISCLOSED or Set(actor, coActor).exists(p => Set(Vault_acs.get(self).operator).contains(p))),
+      Vault_acs.keys().contains(self),
+      {
+        val x23 = Vault_acs.get(self)
+        all {
+          Set(a_withdrawer, x23.operator).subseteq(Set(actor, coActor)),
+          Share_acs.keys().contains(a_shareCid),
+          {
+            val f24 = Share_acs.get(a_shareCid)
+            all {
+              Set(f24.holder, f24.operator).exists(p => Set(x23.operator).union(Set(a_withdrawer, x23.operator)).contains(p)),
+              (DISCLOSED or a_shareCid >= nextCid or Set(f24.holder, f24.operator).exists(p => Set(actor, coActor).contains(p))),
+              (f24.operator == x23.operator),
+              (f24.holder == a_withdrawer),
+              Token_acs.keys().contains(a_poolCid),
+              {
+                val f25 = Token_acs.get(a_poolCid)
+                all {
+                  Set(f25.owner, f25.issuer).exists(p => Set(x23.operator).union(Set(a_withdrawer, x23.operator)).contains(p)),
+                  (DISCLOSED or a_poolCid >= nextCid or Set(f25.owner, f25.issuer).exists(p => Set(actor, coActor).contains(p))),
+                  (f25.owner == x23.operator),
+                  (f25.symbol == x23.symbol),
+                  (f25.issuer == x23.issuer),
+                  not((x23.shares == 0)),
+                  (f25.amount >= roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares)),
+                  Share_acs.keys().contains(a_shareCid),
+                  {
+                    val x26 = Share_acs.get(a_shareCid)
+                    all {
+                      Set(x26.holder, x26.operator).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
+                      {
+                        val Share_27 = Share_acs.keys().exclude(Set(a_shareCid)).mapBy(k => Share_acs.get(k))
+                        all {
+                          not((x23.shares == 0)),
+                          {
+                            val ok43 = if ((roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares) == f25.amount)) (if (Token_acs.keys().contains(a_poolCid)) { val x28 = Token_acs.get(a_poolCid) (if (Set(x28.owner, a_withdrawer).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator)))) { val Token_29 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k)) val c30 = { ...x28, owner: a_withdrawer } (if (and { (c30.amount > 0), Set(c30.owner, c30.issuer).subseteq(Set(x28.owner, x28.issuer).union(Set(x28.owner, a_withdrawer))) }) { val Token_31 = Token_29.put((nextCid + 0), c30) true } else false) } else false) } else false) else (if (Token_acs.keys().contains(a_poolCid)) { val x32 = Token_acs.get(a_poolCid) (if (Set(x32.owner).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator)))) { val Token_33 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k)) (if (and { not((x23.shares == 0)), (roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares) > 0), not((x23.shares == 0)), (roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares) < x32.amount), not((x23.shares == 0)) }) { val c34 = { ...x32, amount: roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares) } (if (and { (c34.amount > 0), Set(c34.owner, c34.issuer).subseteq(Set(x32.owner, x32.issuer).union(Set(x32.owner))) }) { val Token_35 = Token_33.put((nextCid + 0), c34) (if (not((x23.shares == 0))) { val c36 = { ...x32, amount: (x32.amount - roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares)) } (if (and { (c36.amount > 0), Set(c36.owner, c36.issuer).subseteq(Set(x32.owner, x32.issuer).union(Set(x32.owner))) }) { val Token_37 = Token_35.put((nextCid + 1), c36) (if (Token_37.keys().contains((nextCid + 0))) { val x38 = Token_37.get((nextCid + 0)) (if (and { (DISCLOSED or (nextCid + 0) >= nextCid or Set(x38.owner, x38.issuer).exists(p => Set(actor, coActor).contains(p))), Set(x38.owner, a_withdrawer).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))) }) { val Token_39 = Token_37.keys().exclude(Set((nextCid + 0))).mapBy(k => Token_37.get(k)) val c40 = { ...x38, owner: a_withdrawer } (if (and { (c40.amount > 0), Set(c40.owner, c40.issuer).subseteq(Set(x38.owner, x38.issuer).union(Set(x38.owner, a_withdrawer))) }) { val Token_41 = Token_39.put((nextCid + 2), c40) true } else false) } else false) } else false) } else false) } else false) } else false) } else false) } else false) } else false)
+                            all {
+                              ok43,
+                              {
+                                val j42 = if ((roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares) == f25.amount)) { val x28 = Token_acs.get(a_poolCid) val Token_29 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k)) val c30 = { ...x28, owner: a_withdrawer } val Token_31 = Token_29.put((nextCid + 0), c30) (Token_31, 0) } else { val x32 = Token_acs.get(a_poolCid) val Token_33 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k)) val c34 = { ...x32, amount: roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares) } val Token_35 = Token_33.put((nextCid + 0), c34) val c36 = { ...x32, amount: (x32.amount - roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares)) } val Token_37 = Token_35.put((nextCid + 1), c36) val x38 = Token_37.get((nextCid + 0)) val Token_39 = Token_37.keys().exclude(Set((nextCid + 0))).mapBy(k => Token_37.get(k)) val c40 = { ...x38, owner: a_withdrawer } val Token_41 = Token_39.put((nextCid + 2), c40) (Token_41, 0) }
+                                all {
+                                  Vault_acs.keys().contains(self),
+                                  {
+                                    val x44 = Vault_acs.get(self)
+                                    all {
+                                      Set(x44.operator).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
+                                      {
+                                        val Vault_45 = Vault_acs.keys().exclude(Set(self)).mapBy(k => Vault_acs.get(k))
+                                        all {
+                                          not((x23.shares == 0)),
+                                          {
+                                            val c46 = { ...{ ...x23, deposited: (x23.deposited - roundHalfEven(roundHalfEven(f24.units * x23.deposited, 10000000000) * 10000000000, x23.shares)) }, shares: (x23.shares - f24.units) }
+                                            all {
+                                              (c46.deposited >= 0),
+                                              (c46.shares >= 0),
+                                              Set(c46.operator).subseteq(Set(x23.operator).union(Set(a_withdrawer, x23.operator))),
+                                              {
+                                                val Vault_47 = Vault_45.put((nextCid + 3), c46)
+                                                all {
+                                                  Vault_acs' = Vault_47,
+                                                  Share_acs' = Share_27,
+                                                  Token_acs' = j42._1,
+                                                  VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
+                                                  VaultNoArchive_acs' = VaultNoArchive_acs,
+                                                  prev_Vault_acs' = Vault_acs,
+                                                  prev_Share_acs' = Share_acs,
+                                                  prev_Token_acs' = Token_acs,
+                                                  prev_VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
+                                                  prev_VaultNoArchive_acs' = VaultNoArchive_acs,
+                                                  nextCid' = nextCid + 4,
+                                                  lastActor' = actor,
+                                                  lastActors' = Set(actor, coActor),
+                                                  lastAction' = "Vault.Vault_Withdraw",
+                                                }
+                                              },
+                                            }
+                                          },
+                                        }
+                                      },
+                                    }
+                                  },
+                                }
+                              },
+                            }
+                          },
+                        }
+                      },
+                    }
+                  },
+                }
+              },
+            }
+          },
+        }
       },
     }
   }
@@ -661,13 +499,13 @@ module lfaudit_vault {
       (DISCLOSED or Set(actor, coActor).exists(p => Set(Vault_acs.get(self).operator).contains(p))),
       Vault_acs.keys().contains(self),
       {
-        val x50 = Vault_acs.get(self)
+        val x48 = Vault_acs.get(self)
         all {
-          Set(x50.operator).subseteq(Set(actor, coActor)),
+          Set(x48.operator).subseteq(Set(actor, coActor)),
           {
-            val Vault_51 = Vault_acs.keys().exclude(Set(self)).mapBy(k => Vault_acs.get(k))
+            val Vault_49 = Vault_acs.keys().exclude(Set(self)).mapBy(k => Vault_acs.get(k))
             all {
-              Vault_acs' = Vault_51,
+              Vault_acs' = Vault_49,
               Share_acs' = Share_acs,
               Token_acs' = Token_acs,
               VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
@@ -697,14 +535,14 @@ module lfaudit_vault {
       (DISCLOSED or Set(actor, coActor).exists(p => Set(Share_acs.get(self).holder, Share_acs.get(self).operator).contains(p))),
       Share_acs.keys().contains(self),
       {
-        val x52 = Share_acs.get(self)
+        val x50 = Share_acs.get(self)
         all {
-          Set(x52.holder, x52.operator).subseteq(Set(actor, coActor)),
+          Set(x50.holder, x50.operator).subseteq(Set(actor, coActor)),
           {
-            val Share_53 = Share_acs.keys().exclude(Set(self)).mapBy(k => Share_acs.get(k))
+            val Share_51 = Share_acs.keys().exclude(Set(self)).mapBy(k => Share_acs.get(k))
             all {
               Vault_acs' = Vault_acs,
-              Share_acs' = Share_53,
+              Share_acs' = Share_51,
               Token_acs' = Token_acs,
               VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
               VaultNoArchive_acs' = VaultNoArchive_acs,
@@ -734,21 +572,21 @@ module lfaudit_vault {
       (DISCLOSED or Set(actor, coActor).exists(p => Set(Token_acs.get(self).owner, Token_acs.get(self).issuer).contains(p))),
       Token_acs.keys().contains(self),
       {
-        val x54 = Token_acs.get(self)
+        val x52 = Token_acs.get(self)
         all {
-          Set(x54.owner, a_recipient).subseteq(Set(actor, coActor)),
+          Set(x52.owner, a_recipient).subseteq(Set(actor, coActor)),
           {
-            val Token_55 = Token_acs.keys().exclude(Set(self)).mapBy(k => Token_acs.get(k))
-            val c56 = { ...x54, owner: a_recipient }
+            val Token_53 = Token_acs.keys().exclude(Set(self)).mapBy(k => Token_acs.get(k))
+            val c54 = { ...x52, owner: a_recipient }
             all {
-              (c56.amount > 0),
-              Set(c56.owner, c56.issuer).subseteq(Set(x54.owner, x54.issuer).union(Set(x54.owner, a_recipient))),
+              (c54.amount > 0),
+              Set(c54.owner, c54.issuer).subseteq(Set(x52.owner, x52.issuer).union(Set(x52.owner, a_recipient))),
               {
-                val Token_57 = Token_55.put((nextCid + 0), c56)
+                val Token_55 = Token_53.put((nextCid + 0), c54)
                 all {
                   Vault_acs' = Vault_acs,
                   Share_acs' = Share_acs,
-                  Token_acs' = Token_57,
+                  Token_acs' = Token_55,
                   VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
                   VaultNoArchive_acs' = VaultNoArchive_acs,
                   prev_Vault_acs' = Vault_acs,
@@ -779,31 +617,31 @@ module lfaudit_vault {
       (DISCLOSED or Set(actor, coActor).exists(p => Set(Token_acs.get(self).owner, Token_acs.get(self).issuer).contains(p))),
       Token_acs.keys().contains(self),
       {
-        val x58 = Token_acs.get(self)
+        val x56 = Token_acs.get(self)
         all {
-          Set(x58.owner).subseteq(Set(actor, coActor)),
+          Set(x56.owner).subseteq(Set(actor, coActor)),
           {
-            val Token_59 = Token_acs.keys().exclude(Set(self)).mapBy(k => Token_acs.get(k))
+            val Token_57 = Token_acs.keys().exclude(Set(self)).mapBy(k => Token_acs.get(k))
             all {
               (a_part > 0),
-              (a_part < x58.amount),
+              (a_part < x56.amount),
               {
-                val c60 = { ...x58, amount: a_part }
+                val c58 = { ...x56, amount: a_part }
                 all {
-                  (c60.amount > 0),
-                  Set(c60.owner, c60.issuer).subseteq(Set(x58.owner, x58.issuer).union(Set(x58.owner))),
+                  (c58.amount > 0),
+                  Set(c58.owner, c58.issuer).subseteq(Set(x56.owner, x56.issuer).union(Set(x56.owner))),
                   {
-                    val Token_61 = Token_59.put((nextCid + 0), c60)
-                    val c62 = { ...x58, amount: (x58.amount - a_part) }
+                    val Token_59 = Token_57.put((nextCid + 0), c58)
+                    val c60 = { ...x56, amount: (x56.amount - a_part) }
                     all {
-                      (c62.amount > 0),
-                      Set(c62.owner, c62.issuer).subseteq(Set(x58.owner, x58.issuer).union(Set(x58.owner))),
+                      (c60.amount > 0),
+                      Set(c60.owner, c60.issuer).subseteq(Set(x56.owner, x56.issuer).union(Set(x56.owner))),
                       {
-                        val Token_63 = Token_61.put((nextCid + 1), c62)
+                        val Token_61 = Token_59.put((nextCid + 1), c60)
                         all {
                           Vault_acs' = Vault_acs,
                           Share_acs' = Share_acs,
-                          Token_acs' = Token_63,
+                          Token_acs' = Token_61,
                           VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
                           VaultNoArchive_acs' = VaultNoArchive_acs,
                           prev_Vault_acs' = Vault_acs,
@@ -837,15 +675,15 @@ module lfaudit_vault {
       (DISCLOSED or Set(actor, coActor).exists(p => Set(Token_acs.get(self).owner, Token_acs.get(self).issuer).contains(p))),
       Token_acs.keys().contains(self),
       {
-        val x64 = Token_acs.get(self)
+        val x62 = Token_acs.get(self)
         all {
-          Set(x64.owner, x64.issuer).subseteq(Set(actor, coActor)),
+          Set(x62.owner, x62.issuer).subseteq(Set(actor, coActor)),
           {
-            val Token_65 = Token_acs.keys().exclude(Set(self)).mapBy(k => Token_acs.get(k))
+            val Token_63 = Token_acs.keys().exclude(Set(self)).mapBy(k => Token_acs.get(k))
             all {
               Vault_acs' = Vault_acs,
               Share_acs' = Share_acs,
-              Token_acs' = Token_65,
+              Token_acs' = Token_63,
               VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
               VaultNoArchive_acs' = VaultNoArchive_acs,
               prev_Vault_acs' = Vault_acs,
@@ -874,38 +712,38 @@ module lfaudit_vault {
       (DISCLOSED or Set(actor, coActor).exists(p => Set(Token_acs.get(self).owner, Token_acs.get(self).issuer).contains(p))),
       Token_acs.keys().contains(self),
       {
-        val x66 = Token_acs.get(self)
+        val x64 = Token_acs.get(self)
         all {
-          Set(x66.owner).subseteq(Set(actor, coActor)),
+          Set(x64.owner).subseteq(Set(actor, coActor)),
           {
-            val Token_67 = Token_acs.keys().exclude(Set(self)).mapBy(k => Token_acs.get(k))
+            val Token_65 = Token_acs.keys().exclude(Set(self)).mapBy(k => Token_acs.get(k))
             all {
-              Token_67.keys().contains(a_other),
+              Token_65.keys().contains(a_other),
               {
-                val f68 = Token_67.get(a_other)
+                val f66 = Token_65.get(a_other)
                 all {
-                  Set(f68.owner, f68.issuer).exists(p => Set(x66.owner, x66.issuer).union(Set(x66.owner)).contains(p)),
-                  (DISCLOSED or a_other >= nextCid or Set(f68.owner, f68.issuer).exists(p => Set(actor, coActor).contains(p))),
-                  (f68.issuer == x66.issuer),
-                  (f68.owner == x66.owner),
-                  (f68.symbol == x66.symbol),
-                  Token_67.keys().contains(a_other),
+                  Set(f66.owner, f66.issuer).exists(p => Set(x64.owner, x64.issuer).union(Set(x64.owner)).contains(p)),
+                  (DISCLOSED or a_other >= nextCid or Set(f66.owner, f66.issuer).exists(p => Set(actor, coActor).contains(p))),
+                  (f66.issuer == x64.issuer),
+                  (f66.owner == x64.owner),
+                  (f66.symbol == x64.symbol),
+                  Token_65.keys().contains(a_other),
                   {
-                    val x69 = Token_67.get(a_other)
+                    val x67 = Token_65.get(a_other)
                     all {
-                      Set(x69.owner, x69.issuer).subseteq(Set(x66.owner, x66.issuer).union(Set(x66.owner))),
+                      Set(x67.owner, x67.issuer).subseteq(Set(x64.owner, x64.issuer).union(Set(x64.owner))),
                       {
-                        val Token_70 = Token_67.keys().exclude(Set(a_other)).mapBy(k => Token_67.get(k))
-                        val c71 = { ...x66, amount: (x66.amount + f68.amount) }
+                        val Token_68 = Token_65.keys().exclude(Set(a_other)).mapBy(k => Token_65.get(k))
+                        val c69 = { ...x64, amount: (x64.amount + f66.amount) }
                         all {
-                          (c71.amount > 0),
-                          Set(c71.owner, c71.issuer).subseteq(Set(x66.owner, x66.issuer).union(Set(x66.owner))),
+                          (c69.amount > 0),
+                          Set(c69.owner, c69.issuer).subseteq(Set(x64.owner, x64.issuer).union(Set(x64.owner))),
                           {
-                            val Token_72 = Token_70.put((nextCid + 0), c71)
+                            val Token_70 = Token_68.put((nextCid + 0), c69)
                             all {
                               Vault_acs' = Vault_acs,
                               Share_acs' = Share_acs,
-                              Token_acs' = Token_72,
+                              Token_acs' = Token_70,
                               VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
                               VaultNoArchive_acs' = VaultNoArchive_acs,
                               prev_Vault_acs' = Vault_acs,
@@ -943,63 +781,63 @@ module lfaudit_vault {
       (DISCLOSED or Set(actor, coActor).exists(p => Set(VaultAlwaysSplit_acs.get(self).operator).contains(p))),
       VaultAlwaysSplit_acs.keys().contains(self),
       {
-        val x73 = VaultAlwaysSplit_acs.get(self)
+        val x71 = VaultAlwaysSplit_acs.get(self)
         all {
-          Set(a_depositor, x73.operator).subseteq(Set(actor, coActor)),
+          Set(a_depositor, x71.operator).subseteq(Set(actor, coActor)),
           Token_acs.keys().contains(a_tokenCid),
           {
-            val f74 = Token_acs.get(a_tokenCid)
+            val f72 = Token_acs.get(a_tokenCid)
             all {
-              Set(f74.owner, f74.issuer).exists(p => Set(x73.operator).union(Set(a_depositor, x73.operator)).contains(p)),
-              (DISCLOSED or a_tokenCid >= nextCid or Set(f74.owner, f74.issuer).exists(p => Set(actor, coActor).contains(p))),
-              (f74.symbol == x73.symbol),
-              (f74.issuer == x73.issuer),
-              (f74.owner == a_depositor),
+              Set(f72.owner, f72.issuer).exists(p => Set(x71.operator).union(Set(a_depositor, x71.operator)).contains(p)),
+              (DISCLOSED or a_tokenCid >= nextCid or Set(f72.owner, f72.issuer).exists(p => Set(actor, coActor).contains(p))),
+              (f72.symbol == x71.symbol),
+              (f72.issuer == x71.issuer),
+              (f72.owner == a_depositor),
               Token_acs.keys().contains(a_tokenCid),
               {
-                val x75 = Token_acs.get(a_tokenCid)
+                val x73 = Token_acs.get(a_tokenCid)
                 all {
-                  Set(x75.owner, x73.operator).subseteq(Set(x73.operator).union(Set(a_depositor, x73.operator))),
+                  Set(x73.owner, x71.operator).subseteq(Set(x71.operator).union(Set(a_depositor, x71.operator))),
                   {
-                    val Token_76 = Token_acs.keys().exclude(Set(a_tokenCid)).mapBy(k => Token_acs.get(k))
-                    val c77 = { ...x75, owner: x73.operator }
+                    val Token_74 = Token_acs.keys().exclude(Set(a_tokenCid)).mapBy(k => Token_acs.get(k))
+                    val c75 = { ...x73, owner: x71.operator }
                     all {
-                      (c77.amount > 0),
-                      Set(c77.owner, c77.issuer).subseteq(Set(x75.owner, x75.issuer).union(Set(x75.owner, x73.operator))),
+                      (c75.amount > 0),
+                      Set(c75.owner, c75.issuer).subseteq(Set(x73.owner, x73.issuer).union(Set(x73.owner, x71.operator))),
                       {
-                        val Token_78 = Token_76.put((nextCid + 0), c77)
+                        val Token_76 = Token_74.put((nextCid + 0), c75)
                         all {
                           VaultAlwaysSplit_acs.keys().contains(self),
                           {
-                            val x79 = VaultAlwaysSplit_acs.get(self)
+                            val x77 = VaultAlwaysSplit_acs.get(self)
                             all {
-                              Set(x79.operator).subseteq(Set(x73.operator).union(Set(a_depositor, x73.operator))),
+                              Set(x77.operator).subseteq(Set(x71.operator).union(Set(a_depositor, x71.operator))),
                               {
-                                val VaultAlwaysSplit_80 = VaultAlwaysSplit_acs.keys().exclude(Set(self)).mapBy(k => VaultAlwaysSplit_acs.get(k))
+                                val VaultAlwaysSplit_78 = VaultAlwaysSplit_acs.keys().exclude(Set(self)).mapBy(k => VaultAlwaysSplit_acs.get(k))
                                 all {
-                                  ((x73.shares == 0) or not((x73.deposited == 0))),
+                                  ((x71.shares == 0) or not((x71.deposited == 0))),
                                   {
-                                    val c81 = (if ((x73.shares == 0)) { ...{ ...x73, deposited: (x73.deposited + f74.amount) }, shares: (x73.shares + f74.amount) } else { ...{ ...x73, deposited: (x73.deposited + f74.amount) }, shares: (x73.shares + roundHalfEven(roundHalfEven(f74.amount * x73.shares, 10000000000) * 10000000000, x73.deposited)) })
+                                    val c79 = (if ((x71.shares == 0)) { ...{ ...x71, deposited: (x71.deposited + f72.amount) }, shares: (x71.shares + f72.amount) } else { ...{ ...x71, deposited: (x71.deposited + f72.amount) }, shares: (x71.shares + roundHalfEven(roundHalfEven(f72.amount * x71.shares, 10000000000) * 10000000000, x71.deposited)) })
                                     all {
-                                      (c81.deposited >= 0),
-                                      (c81.shares >= 0),
-                                      Set(c81.operator).subseteq(Set(x73.operator).union(Set(a_depositor, x73.operator))),
+                                      (c79.deposited >= 0),
+                                      (c79.shares >= 0),
+                                      Set(c79.operator).subseteq(Set(x71.operator).union(Set(a_depositor, x71.operator))),
                                       {
-                                        val VaultAlwaysSplit_82 = VaultAlwaysSplit_80.put((nextCid + 1), c81)
+                                        val VaultAlwaysSplit_80 = VaultAlwaysSplit_78.put((nextCid + 1), c79)
                                         all {
-                                          ((x73.shares == 0) or not((x73.deposited == 0))),
+                                          ((x71.shares == 0) or not((x71.deposited == 0))),
                                           {
-                                            val c83 = { operator: x73.operator, holder: a_depositor, units: (if ((x73.shares == 0)) f74.amount else roundHalfEven(roundHalfEven(f74.amount * x73.shares, 10000000000) * 10000000000, x73.deposited)) }
+                                            val c81 = { operator: x71.operator, holder: a_depositor, units: (if ((x71.shares == 0)) f72.amount else roundHalfEven(roundHalfEven(f72.amount * x71.shares, 10000000000) * 10000000000, x71.deposited)) }
                                             all {
-                                              (c83.units > 0),
-                                              Set(c83.holder, c83.operator).subseteq(Set(x73.operator).union(Set(a_depositor, x73.operator))),
+                                              (c81.units > 0),
+                                              Set(c81.holder, c81.operator).subseteq(Set(x71.operator).union(Set(a_depositor, x71.operator))),
                                               {
-                                                val Share_84 = Share_acs.put((nextCid + 2), c83)
+                                                val Share_82 = Share_acs.put((nextCid + 2), c81)
                                                 all {
                                                   Vault_acs' = Vault_acs,
-                                                  Share_acs' = Share_84,
-                                                  Token_acs' = Token_78,
-                                                  VaultAlwaysSplit_acs' = VaultAlwaysSplit_82,
+                                                  Share_acs' = Share_82,
+                                                  Token_acs' = Token_76,
+                                                  VaultAlwaysSplit_acs' = VaultAlwaysSplit_80,
                                                   VaultNoArchive_acs' = VaultNoArchive_acs,
                                                   prev_Vault_acs' = Vault_acs,
                                                   prev_Share_acs' = Share_acs,
@@ -1047,103 +885,103 @@ module lfaudit_vault {
       (DISCLOSED or Set(actor, coActor).exists(p => Set(VaultAlwaysSplit_acs.get(self).operator).contains(p))),
       VaultAlwaysSplit_acs.keys().contains(self),
       {
-        val x85 = VaultAlwaysSplit_acs.get(self)
+        val x83 = VaultAlwaysSplit_acs.get(self)
         all {
-          Set(a_withdrawer, x85.operator).subseteq(Set(actor, coActor)),
+          Set(a_withdrawer, x83.operator).subseteq(Set(actor, coActor)),
           Share_acs.keys().contains(a_shareCid),
           {
-            val f86 = Share_acs.get(a_shareCid)
+            val f84 = Share_acs.get(a_shareCid)
             all {
-              Set(f86.holder, f86.operator).exists(p => Set(x85.operator).union(Set(a_withdrawer, x85.operator)).contains(p)),
-              (DISCLOSED or a_shareCid >= nextCid or Set(f86.holder, f86.operator).exists(p => Set(actor, coActor).contains(p))),
-              (f86.operator == x85.operator),
-              (f86.holder == a_withdrawer),
+              Set(f84.holder, f84.operator).exists(p => Set(x83.operator).union(Set(a_withdrawer, x83.operator)).contains(p)),
+              (DISCLOSED or a_shareCid >= nextCid or Set(f84.holder, f84.operator).exists(p => Set(actor, coActor).contains(p))),
+              (f84.operator == x83.operator),
+              (f84.holder == a_withdrawer),
               Token_acs.keys().contains(a_poolCid),
               {
-                val f87 = Token_acs.get(a_poolCid)
+                val f85 = Token_acs.get(a_poolCid)
                 all {
-                  Set(f87.owner, f87.issuer).exists(p => Set(x85.operator).union(Set(a_withdrawer, x85.operator)).contains(p)),
-                  (DISCLOSED or a_poolCid >= nextCid or Set(f87.owner, f87.issuer).exists(p => Set(actor, coActor).contains(p))),
-                  (f87.owner == x85.operator),
-                  (f87.symbol == x85.symbol),
-                  (f87.issuer == x85.issuer),
-                  not((x85.shares == 0)),
-                  (f87.amount >= roundHalfEven(roundHalfEven(f86.units * x85.deposited, 10000000000) * 10000000000, x85.shares)),
+                  Set(f85.owner, f85.issuer).exists(p => Set(x83.operator).union(Set(a_withdrawer, x83.operator)).contains(p)),
+                  (DISCLOSED or a_poolCid >= nextCid or Set(f85.owner, f85.issuer).exists(p => Set(actor, coActor).contains(p))),
+                  (f85.owner == x83.operator),
+                  (f85.symbol == x83.symbol),
+                  (f85.issuer == x83.issuer),
+                  not((x83.shares == 0)),
+                  (f85.amount >= roundHalfEven(roundHalfEven(f84.units * x83.deposited, 10000000000) * 10000000000, x83.shares)),
                   Share_acs.keys().contains(a_shareCid),
                   {
-                    val x88 = Share_acs.get(a_shareCid)
+                    val x86 = Share_acs.get(a_shareCid)
                     all {
-                      Set(x88.holder, x88.operator).subseteq(Set(x85.operator).union(Set(a_withdrawer, x85.operator))),
+                      Set(x86.holder, x86.operator).subseteq(Set(x83.operator).union(Set(a_withdrawer, x83.operator))),
                       {
-                        val Share_89 = Share_acs.keys().exclude(Set(a_shareCid)).mapBy(k => Share_acs.get(k))
+                        val Share_87 = Share_acs.keys().exclude(Set(a_shareCid)).mapBy(k => Share_acs.get(k))
                         all {
                           Token_acs.keys().contains(a_poolCid),
                           {
-                            val x90 = Token_acs.get(a_poolCid)
+                            val x88 = Token_acs.get(a_poolCid)
                             all {
-                              Set(x90.owner).subseteq(Set(x85.operator).union(Set(a_withdrawer, x85.operator))),
+                              Set(x88.owner).subseteq(Set(x83.operator).union(Set(a_withdrawer, x83.operator))),
                               {
-                                val Token_91 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k))
+                                val Token_89 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k))
                                 all {
-                                  not((x85.shares == 0)),
-                                  (roundHalfEven(roundHalfEven(f86.units * x85.deposited, 10000000000) * 10000000000, x85.shares) > 0),
-                                  not((x85.shares == 0)),
-                                  (roundHalfEven(roundHalfEven(f86.units * x85.deposited, 10000000000) * 10000000000, x85.shares) < x90.amount),
-                                  not((x85.shares == 0)),
+                                  not((x83.shares == 0)),
+                                  (roundHalfEven(roundHalfEven(f84.units * x83.deposited, 10000000000) * 10000000000, x83.shares) > 0),
+                                  not((x83.shares == 0)),
+                                  (roundHalfEven(roundHalfEven(f84.units * x83.deposited, 10000000000) * 10000000000, x83.shares) < x88.amount),
+                                  not((x83.shares == 0)),
                                   {
-                                    val c92 = { ...x90, amount: roundHalfEven(roundHalfEven(f86.units * x85.deposited, 10000000000) * 10000000000, x85.shares) }
+                                    val c90 = { ...x88, amount: roundHalfEven(roundHalfEven(f84.units * x83.deposited, 10000000000) * 10000000000, x83.shares) }
                                     all {
-                                      (c92.amount > 0),
-                                      Set(c92.owner, c92.issuer).subseteq(Set(x90.owner, x90.issuer).union(Set(x90.owner))),
+                                      (c90.amount > 0),
+                                      Set(c90.owner, c90.issuer).subseteq(Set(x88.owner, x88.issuer).union(Set(x88.owner))),
                                       {
-                                        val Token_93 = Token_91.put((nextCid + 0), c92)
+                                        val Token_91 = Token_89.put((nextCid + 0), c90)
                                         all {
-                                          not((x85.shares == 0)),
+                                          not((x83.shares == 0)),
                                           {
-                                            val c94 = { ...x90, amount: (x90.amount - roundHalfEven(roundHalfEven(f86.units * x85.deposited, 10000000000) * 10000000000, x85.shares)) }
+                                            val c92 = { ...x88, amount: (x88.amount - roundHalfEven(roundHalfEven(f84.units * x83.deposited, 10000000000) * 10000000000, x83.shares)) }
                                             all {
-                                              (c94.amount > 0),
-                                              Set(c94.owner, c94.issuer).subseteq(Set(x90.owner, x90.issuer).union(Set(x90.owner))),
+                                              (c92.amount > 0),
+                                              Set(c92.owner, c92.issuer).subseteq(Set(x88.owner, x88.issuer).union(Set(x88.owner))),
                                               {
-                                                val Token_95 = Token_93.put((nextCid + 1), c94)
+                                                val Token_93 = Token_91.put((nextCid + 1), c92)
                                                 all {
-                                                  Token_95.keys().contains((nextCid + 0)),
+                                                  Token_93.keys().contains((nextCid + 0)),
                                                   {
-                                                    val x96 = Token_95.get((nextCid + 0))
+                                                    val x94 = Token_93.get((nextCid + 0))
                                                     all {
-                                                      (DISCLOSED or (nextCid + 0) >= nextCid or Set(x96.owner, x96.issuer).exists(p => Set(actor, coActor).contains(p))),
-                                                      Set(x96.owner, a_withdrawer).subseteq(Set(x85.operator).union(Set(a_withdrawer, x85.operator))),
+                                                      (DISCLOSED or (nextCid + 0) >= nextCid or Set(x94.owner, x94.issuer).exists(p => Set(actor, coActor).contains(p))),
+                                                      Set(x94.owner, a_withdrawer).subseteq(Set(x83.operator).union(Set(a_withdrawer, x83.operator))),
                                                       {
-                                                        val Token_97 = Token_95.keys().exclude(Set((nextCid + 0))).mapBy(k => Token_95.get(k))
-                                                        val c98 = { ...x96, owner: a_withdrawer }
+                                                        val Token_95 = Token_93.keys().exclude(Set((nextCid + 0))).mapBy(k => Token_93.get(k))
+                                                        val c96 = { ...x94, owner: a_withdrawer }
                                                         all {
-                                                          (c98.amount > 0),
-                                                          Set(c98.owner, c98.issuer).subseteq(Set(x96.owner, x96.issuer).union(Set(x96.owner, a_withdrawer))),
+                                                          (c96.amount > 0),
+                                                          Set(c96.owner, c96.issuer).subseteq(Set(x94.owner, x94.issuer).union(Set(x94.owner, a_withdrawer))),
                                                           {
-                                                            val Token_99 = Token_97.put((nextCid + 2), c98)
+                                                            val Token_97 = Token_95.put((nextCid + 2), c96)
                                                             all {
                                                               VaultAlwaysSplit_acs.keys().contains(self),
                                                               {
-                                                                val x100 = VaultAlwaysSplit_acs.get(self)
+                                                                val x98 = VaultAlwaysSplit_acs.get(self)
                                                                 all {
-                                                                  Set(x100.operator).subseteq(Set(x85.operator).union(Set(a_withdrawer, x85.operator))),
+                                                                  Set(x98.operator).subseteq(Set(x83.operator).union(Set(a_withdrawer, x83.operator))),
                                                                   {
-                                                                    val VaultAlwaysSplit_101 = VaultAlwaysSplit_acs.keys().exclude(Set(self)).mapBy(k => VaultAlwaysSplit_acs.get(k))
+                                                                    val VaultAlwaysSplit_99 = VaultAlwaysSplit_acs.keys().exclude(Set(self)).mapBy(k => VaultAlwaysSplit_acs.get(k))
                                                                     all {
-                                                                      not((x85.shares == 0)),
+                                                                      not((x83.shares == 0)),
                                                                       {
-                                                                        val c102 = { ...{ ...x85, deposited: (x85.deposited - roundHalfEven(roundHalfEven(f86.units * x85.deposited, 10000000000) * 10000000000, x85.shares)) }, shares: (x85.shares - f86.units) }
+                                                                        val c100 = { ...{ ...x83, deposited: (x83.deposited - roundHalfEven(roundHalfEven(f84.units * x83.deposited, 10000000000) * 10000000000, x83.shares)) }, shares: (x83.shares - f84.units) }
                                                                         all {
-                                                                          (c102.deposited >= 0),
-                                                                          (c102.shares >= 0),
-                                                                          Set(c102.operator).subseteq(Set(x85.operator).union(Set(a_withdrawer, x85.operator))),
+                                                                          (c100.deposited >= 0),
+                                                                          (c100.shares >= 0),
+                                                                          Set(c100.operator).subseteq(Set(x83.operator).union(Set(a_withdrawer, x83.operator))),
                                                                           {
-                                                                            val VaultAlwaysSplit_103 = VaultAlwaysSplit_101.put((nextCid + 3), c102)
+                                                                            val VaultAlwaysSplit_101 = VaultAlwaysSplit_99.put((nextCid + 3), c100)
                                                                             all {
                                                                               Vault_acs' = Vault_acs,
-                                                                              Share_acs' = Share_89,
-                                                                              Token_acs' = Token_99,
-                                                                              VaultAlwaysSplit_acs' = VaultAlwaysSplit_103,
+                                                                              Share_acs' = Share_87,
+                                                                              Token_acs' = Token_97,
+                                                                              VaultAlwaysSplit_acs' = VaultAlwaysSplit_101,
                                                                               VaultNoArchive_acs' = VaultNoArchive_acs,
                                                                               prev_Vault_acs' = Vault_acs,
                                                                               prev_Share_acs' = Share_acs,
@@ -1202,16 +1040,16 @@ module lfaudit_vault {
       (DISCLOSED or Set(actor, coActor).exists(p => Set(VaultAlwaysSplit_acs.get(self).operator).contains(p))),
       VaultAlwaysSplit_acs.keys().contains(self),
       {
-        val x104 = VaultAlwaysSplit_acs.get(self)
+        val x102 = VaultAlwaysSplit_acs.get(self)
         all {
-          Set(x104.operator).subseteq(Set(actor, coActor)),
+          Set(x102.operator).subseteq(Set(actor, coActor)),
           {
-            val VaultAlwaysSplit_105 = VaultAlwaysSplit_acs.keys().exclude(Set(self)).mapBy(k => VaultAlwaysSplit_acs.get(k))
+            val VaultAlwaysSplit_103 = VaultAlwaysSplit_acs.keys().exclude(Set(self)).mapBy(k => VaultAlwaysSplit_acs.get(k))
             all {
               Vault_acs' = Vault_acs,
               Share_acs' = Share_acs,
               Token_acs' = Token_acs,
-              VaultAlwaysSplit_acs' = VaultAlwaysSplit_105,
+              VaultAlwaysSplit_acs' = VaultAlwaysSplit_103,
               VaultNoArchive_acs' = VaultNoArchive_acs,
               prev_Vault_acs' = Vault_acs,
               prev_Share_acs' = Share_acs,
@@ -1240,56 +1078,56 @@ module lfaudit_vault {
       (DISCLOSED or Set(actor, coActor).exists(p => Set(VaultNoArchive_acs.get(self).operator).contains(p))),
       VaultNoArchive_acs.keys().contains(self),
       {
-        val x106 = VaultNoArchive_acs.get(self)
+        val x104 = VaultNoArchive_acs.get(self)
         all {
-          Set(a_depositor, x106.operator).subseteq(Set(actor, coActor)),
+          Set(a_depositor, x104.operator).subseteq(Set(actor, coActor)),
           Token_acs.keys().contains(a_tokenCid),
           {
-            val f107 = Token_acs.get(a_tokenCid)
+            val f105 = Token_acs.get(a_tokenCid)
             all {
-              Set(f107.owner, f107.issuer).exists(p => Set(x106.operator).union(Set(a_depositor, x106.operator)).contains(p)),
-              (DISCLOSED or a_tokenCid >= nextCid or Set(f107.owner, f107.issuer).exists(p => Set(actor, coActor).contains(p))),
-              (f107.symbol == x106.symbol),
-              (f107.issuer == x106.issuer),
-              (f107.owner == a_depositor),
+              Set(f105.owner, f105.issuer).exists(p => Set(x104.operator).union(Set(a_depositor, x104.operator)).contains(p)),
+              (DISCLOSED or a_tokenCid >= nextCid or Set(f105.owner, f105.issuer).exists(p => Set(actor, coActor).contains(p))),
+              (f105.symbol == x104.symbol),
+              (f105.issuer == x104.issuer),
+              (f105.owner == a_depositor),
               Token_acs.keys().contains(a_tokenCid),
               {
-                val x108 = Token_acs.get(a_tokenCid)
+                val x106 = Token_acs.get(a_tokenCid)
                 all {
-                  Set(x108.owner, x106.operator).subseteq(Set(x106.operator).union(Set(a_depositor, x106.operator))),
+                  Set(x106.owner, x104.operator).subseteq(Set(x104.operator).union(Set(a_depositor, x104.operator))),
                   {
-                    val Token_109 = Token_acs.keys().exclude(Set(a_tokenCid)).mapBy(k => Token_acs.get(k))
-                    val c110 = { ...x108, owner: x106.operator }
+                    val Token_107 = Token_acs.keys().exclude(Set(a_tokenCid)).mapBy(k => Token_acs.get(k))
+                    val c108 = { ...x106, owner: x104.operator }
                     all {
-                      (c110.amount > 0),
-                      Set(c110.owner, c110.issuer).subseteq(Set(x108.owner, x108.issuer).union(Set(x108.owner, x106.operator))),
+                      (c108.amount > 0),
+                      Set(c108.owner, c108.issuer).subseteq(Set(x106.owner, x106.issuer).union(Set(x106.owner, x104.operator))),
                       {
-                        val Token_111 = Token_109.put((nextCid + 0), c110)
+                        val Token_109 = Token_107.put((nextCid + 0), c108)
                         all {
-                          ((x106.shares == 0) or not((x106.deposited == 0))),
+                          ((x104.shares == 0) or not((x104.deposited == 0))),
                           {
-                            val c112 = (if ((x106.shares == 0)) { ...{ ...x106, deposited: (x106.deposited + f107.amount) }, shares: (x106.shares + f107.amount) } else { ...{ ...x106, deposited: (x106.deposited + f107.amount) }, shares: (x106.shares + roundHalfEven(roundHalfEven(f107.amount * x106.shares, 10000000000) * 10000000000, x106.deposited)) })
+                            val c110 = (if ((x104.shares == 0)) { ...{ ...x104, deposited: (x104.deposited + f105.amount) }, shares: (x104.shares + f105.amount) } else { ...{ ...x104, deposited: (x104.deposited + f105.amount) }, shares: (x104.shares + roundHalfEven(roundHalfEven(f105.amount * x104.shares, 10000000000) * 10000000000, x104.deposited)) })
                             all {
-                              (c112.deposited >= 0),
-                              (c112.shares >= 0),
-                              Set(c112.operator).subseteq(Set(x106.operator).union(Set(a_depositor, x106.operator))),
+                              (c110.deposited >= 0),
+                              (c110.shares >= 0),
+                              Set(c110.operator).subseteq(Set(x104.operator).union(Set(a_depositor, x104.operator))),
                               {
-                                val VaultNoArchive_113 = VaultNoArchive_acs.put((nextCid + 1), c112)
+                                val VaultNoArchive_111 = VaultNoArchive_acs.put((nextCid + 1), c110)
                                 all {
-                                  ((x106.shares == 0) or not((x106.deposited == 0))),
+                                  ((x104.shares == 0) or not((x104.deposited == 0))),
                                   {
-                                    val c114 = { operator: x106.operator, holder: a_depositor, units: (if ((x106.shares == 0)) f107.amount else roundHalfEven(roundHalfEven(f107.amount * x106.shares, 10000000000) * 10000000000, x106.deposited)) }
+                                    val c112 = { operator: x104.operator, holder: a_depositor, units: (if ((x104.shares == 0)) f105.amount else roundHalfEven(roundHalfEven(f105.amount * x104.shares, 10000000000) * 10000000000, x104.deposited)) }
                                     all {
-                                      (c114.units > 0),
-                                      Set(c114.holder, c114.operator).subseteq(Set(x106.operator).union(Set(a_depositor, x106.operator))),
+                                      (c112.units > 0),
+                                      Set(c112.holder, c112.operator).subseteq(Set(x104.operator).union(Set(a_depositor, x104.operator))),
                                       {
-                                        val Share_115 = Share_acs.put((nextCid + 2), c114)
+                                        val Share_113 = Share_acs.put((nextCid + 2), c112)
                                         all {
                                           Vault_acs' = Vault_acs,
-                                          Share_acs' = Share_115,
-                                          Token_acs' = Token_111,
+                                          Share_acs' = Share_113,
+                                          Token_acs' = Token_109,
                                           VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
-                                          VaultNoArchive_acs' = VaultNoArchive_113,
+                                          VaultNoArchive_acs' = VaultNoArchive_111,
                                           prev_Vault_acs' = Vault_acs,
                                           prev_Share_acs' = Share_acs,
                                           prev_Token_acs' = Token_acs,
@@ -1320,7 +1158,7 @@ module lfaudit_vault {
     }
   }
 
-  // choice VaultNoArchive.VaultNoArchive_Withdraw (NON-consuming, 2 path(s))
+  // choice VaultNoArchive.VaultNoArchive_Withdraw (NON-consuming, 1 path(s))
   action VaultNoArchive_VaultNoArchive_Withdraw = {
     nondet self = VaultNoArchive_acs.keys().oneOf()
     nondet actor = PARTIES.oneOf()
@@ -1328,263 +1166,101 @@ module lfaudit_vault {
     nondet a_withdrawer = PARTIES.oneOf()
     nondet a_shareCid = Share_acs.keys().oneOf()
     nondet a_poolCid = Token_acs.keys().oneOf()
-    any {
-      all {
-        (DISCLOSED or Set(actor, coActor).exists(p => Set(VaultNoArchive_acs.get(self).operator).contains(p))),
-        VaultNoArchive_acs.keys().contains(self),
-        {
-          val x116 = VaultNoArchive_acs.get(self)
-          all {
-            Set(a_withdrawer, x116.operator).subseteq(Set(actor, coActor)),
-            Share_acs.keys().contains(a_shareCid),
-            {
-              val f117 = Share_acs.get(a_shareCid)
-              all {
-                Set(f117.holder, f117.operator).exists(p => Set(x116.operator).union(Set(a_withdrawer, x116.operator)).contains(p)),
-                (DISCLOSED or a_shareCid >= nextCid or Set(f117.holder, f117.operator).exists(p => Set(actor, coActor).contains(p))),
-                (f117.operator == x116.operator),
-                (f117.holder == a_withdrawer),
-                Token_acs.keys().contains(a_poolCid),
-                {
-                  val f118 = Token_acs.get(a_poolCid)
-                  all {
-                    Set(f118.owner, f118.issuer).exists(p => Set(x116.operator).union(Set(a_withdrawer, x116.operator)).contains(p)),
-                    (DISCLOSED or a_poolCid >= nextCid or Set(f118.owner, f118.issuer).exists(p => Set(actor, coActor).contains(p))),
-                    (f118.owner == x116.operator),
-                    (f118.symbol == x116.symbol),
-                    (f118.issuer == x116.issuer),
-                    not((x116.shares == 0)),
-                    (f118.amount >= roundHalfEven(roundHalfEven(f117.units * x116.deposited, 10000000000) * 10000000000, x116.shares)),
-                    Share_acs.keys().contains(a_shareCid),
-                    {
-                      val x119 = Share_acs.get(a_shareCid)
-                      all {
-                        Set(x119.holder, x119.operator).subseteq(Set(x116.operator).union(Set(a_withdrawer, x116.operator))),
-                        {
-                          val Share_120 = Share_acs.keys().exclude(Set(a_shareCid)).mapBy(k => Share_acs.get(k))
-                          all {
-                            not((x116.shares == 0)),
-                            (roundHalfEven(roundHalfEven(f117.units * x116.deposited, 10000000000) * 10000000000, x116.shares) == f118.amount),
-                            Token_acs.keys().contains(a_poolCid),
-                            {
-                              val x121 = Token_acs.get(a_poolCid)
-                              all {
-                                Set(x121.owner, a_withdrawer).subseteq(Set(x116.operator).union(Set(a_withdrawer, x116.operator))),
-                                {
-                                  val Token_122 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k))
-                                  val c123 = { ...x121, owner: a_withdrawer }
-                                  all {
-                                    (c123.amount > 0),
-                                    Set(c123.owner, c123.issuer).subseteq(Set(x121.owner, x121.issuer).union(Set(x121.owner, a_withdrawer))),
-                                    {
-                                      val Token_124 = Token_122.put((nextCid + 0), c123)
-                                      all {
-                                        VaultNoArchive_acs.keys().contains(self),
-                                        {
-                                          val x135 = VaultNoArchive_acs.get(self)
-                                          all {
-                                            Set(x135.operator).subseteq(Set(x116.operator).union(Set(a_withdrawer, x116.operator))),
-                                            {
-                                              val VaultNoArchive_136 = VaultNoArchive_acs.keys().exclude(Set(self)).mapBy(k => VaultNoArchive_acs.get(k))
-                                              all {
-                                                not((x116.shares == 0)),
-                                                {
-                                                  val c137 = { ...{ ...x116, deposited: (x116.deposited - roundHalfEven(roundHalfEven(f117.units * x116.deposited, 10000000000) * 10000000000, x116.shares)) }, shares: (x116.shares - f117.units) }
-                                                  all {
-                                                    (c137.deposited >= 0),
-                                                    (c137.shares >= 0),
-                                                    Set(c137.operator).subseteq(Set(x116.operator).union(Set(a_withdrawer, x116.operator))),
-                                                    {
-                                                      val VaultNoArchive_138 = VaultNoArchive_136.put((nextCid + 1), c137)
-                                                      all {
-                                                        Vault_acs' = Vault_acs,
-                                                        Share_acs' = Share_120,
-                                                        Token_acs' = Token_124,
-                                                        VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
-                                                        VaultNoArchive_acs' = VaultNoArchive_138,
-                                                        prev_Vault_acs' = Vault_acs,
-                                                        prev_Share_acs' = Share_acs,
-                                                        prev_Token_acs' = Token_acs,
-                                                        prev_VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
-                                                        prev_VaultNoArchive_acs' = VaultNoArchive_acs,
-                                                        nextCid' = nextCid + 2,
-                                                        lastActor' = actor,
-                                                        lastActors' = Set(actor, coActor),
-                                                        lastAction' = "VaultNoArchive.VaultNoArchive_Withdraw",
-                                                      }
-                                                    },
-                                                  }
-                                                },
-                                              }
-                                            },
-                                          }
-                                        },
-                                      }
-                                    },
-                                  }
-                                },
-                              }
-                            },
-                          }
-                        },
-                      }
-                    },
-                  }
-                },
-              }
-            },
-          }
-        },
-      },
-      all {
-        (DISCLOSED or Set(actor, coActor).exists(p => Set(VaultNoArchive_acs.get(self).operator).contains(p))),
-        VaultNoArchive_acs.keys().contains(self),
-        {
-          val x116 = VaultNoArchive_acs.get(self)
-          all {
-            Set(a_withdrawer, x116.operator).subseteq(Set(actor, coActor)),
-            Share_acs.keys().contains(a_shareCid),
-            {
-              val f117 = Share_acs.get(a_shareCid)
-              all {
-                Set(f117.holder, f117.operator).exists(p => Set(x116.operator).union(Set(a_withdrawer, x116.operator)).contains(p)),
-                (DISCLOSED or a_shareCid >= nextCid or Set(f117.holder, f117.operator).exists(p => Set(actor, coActor).contains(p))),
-                (f117.operator == x116.operator),
-                (f117.holder == a_withdrawer),
-                Token_acs.keys().contains(a_poolCid),
-                {
-                  val f118 = Token_acs.get(a_poolCid)
-                  all {
-                    Set(f118.owner, f118.issuer).exists(p => Set(x116.operator).union(Set(a_withdrawer, x116.operator)).contains(p)),
-                    (DISCLOSED or a_poolCid >= nextCid or Set(f118.owner, f118.issuer).exists(p => Set(actor, coActor).contains(p))),
-                    (f118.owner == x116.operator),
-                    (f118.symbol == x116.symbol),
-                    (f118.issuer == x116.issuer),
-                    not((x116.shares == 0)),
-                    (f118.amount >= roundHalfEven(roundHalfEven(f117.units * x116.deposited, 10000000000) * 10000000000, x116.shares)),
-                    Share_acs.keys().contains(a_shareCid),
-                    {
-                      val x119 = Share_acs.get(a_shareCid)
-                      all {
-                        Set(x119.holder, x119.operator).subseteq(Set(x116.operator).union(Set(a_withdrawer, x116.operator))),
-                        {
-                          val Share_120 = Share_acs.keys().exclude(Set(a_shareCid)).mapBy(k => Share_acs.get(k))
-                          all {
-                            not((x116.shares == 0)),
-                            not((roundHalfEven(roundHalfEven(f117.units * x116.deposited, 10000000000) * 10000000000, x116.shares) == f118.amount)),
-                            Token_acs.keys().contains(a_poolCid),
-                            {
-                              val x125 = Token_acs.get(a_poolCid)
-                              all {
-                                Set(x125.owner).subseteq(Set(x116.operator).union(Set(a_withdrawer, x116.operator))),
-                                {
-                                  val Token_126 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k))
-                                  all {
-                                    not((x116.shares == 0)),
-                                    (roundHalfEven(roundHalfEven(f117.units * x116.deposited, 10000000000) * 10000000000, x116.shares) > 0),
-                                    not((x116.shares == 0)),
-                                    (roundHalfEven(roundHalfEven(f117.units * x116.deposited, 10000000000) * 10000000000, x116.shares) < x125.amount),
-                                    not((x116.shares == 0)),
-                                    {
-                                      val c127 = { ...x125, amount: roundHalfEven(roundHalfEven(f117.units * x116.deposited, 10000000000) * 10000000000, x116.shares) }
-                                      all {
-                                        (c127.amount > 0),
-                                        Set(c127.owner, c127.issuer).subseteq(Set(x125.owner, x125.issuer).union(Set(x125.owner))),
-                                        {
-                                          val Token_128 = Token_126.put((nextCid + 0), c127)
-                                          all {
-                                            not((x116.shares == 0)),
-                                            {
-                                              val c129 = { ...x125, amount: (x125.amount - roundHalfEven(roundHalfEven(f117.units * x116.deposited, 10000000000) * 10000000000, x116.shares)) }
-                                              all {
-                                                (c129.amount > 0),
-                                                Set(c129.owner, c129.issuer).subseteq(Set(x125.owner, x125.issuer).union(Set(x125.owner))),
-                                                {
-                                                  val Token_130 = Token_128.put((nextCid + 1), c129)
-                                                  all {
-                                                    Token_130.keys().contains((nextCid + 0)),
-                                                    {
-                                                      val x131 = Token_130.get((nextCid + 0))
-                                                      all {
-                                                        (DISCLOSED or (nextCid + 0) >= nextCid or Set(x131.owner, x131.issuer).exists(p => Set(actor, coActor).contains(p))),
-                                                        Set(x131.owner, a_withdrawer).subseteq(Set(x116.operator).union(Set(a_withdrawer, x116.operator))),
-                                                        {
-                                                          val Token_132 = Token_130.keys().exclude(Set((nextCid + 0))).mapBy(k => Token_130.get(k))
-                                                          val c133 = { ...x131, owner: a_withdrawer }
-                                                          all {
-                                                            (c133.amount > 0),
-                                                            Set(c133.owner, c133.issuer).subseteq(Set(x131.owner, x131.issuer).union(Set(x131.owner, a_withdrawer))),
-                                                            {
-                                                              val Token_134 = Token_132.put((nextCid + 2), c133)
-                                                              all {
-                                                                VaultNoArchive_acs.keys().contains(self),
-                                                                {
-                                                                  val x139 = VaultNoArchive_acs.get(self)
-                                                                  all {
-                                                                    Set(x139.operator).subseteq(Set(x116.operator).union(Set(a_withdrawer, x116.operator))),
-                                                                    {
-                                                                      val VaultNoArchive_140 = VaultNoArchive_acs.keys().exclude(Set(self)).mapBy(k => VaultNoArchive_acs.get(k))
-                                                                      all {
-                                                                        not((x116.shares == 0)),
-                                                                        {
-                                                                          val c141 = { ...{ ...x116, deposited: (x116.deposited - roundHalfEven(roundHalfEven(f117.units * x116.deposited, 10000000000) * 10000000000, x116.shares)) }, shares: (x116.shares - f117.units) }
-                                                                          all {
-                                                                            (c141.deposited >= 0),
-                                                                            (c141.shares >= 0),
-                                                                            Set(c141.operator).subseteq(Set(x116.operator).union(Set(a_withdrawer, x116.operator))),
-                                                                            {
-                                                                              val VaultNoArchive_142 = VaultNoArchive_140.put((nextCid + 3), c141)
-                                                                              all {
-                                                                                Vault_acs' = Vault_acs,
-                                                                                Share_acs' = Share_120,
-                                                                                Token_acs' = Token_134,
-                                                                                VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
-                                                                                VaultNoArchive_acs' = VaultNoArchive_142,
-                                                                                prev_Vault_acs' = Vault_acs,
-                                                                                prev_Share_acs' = Share_acs,
-                                                                                prev_Token_acs' = Token_acs,
-                                                                                prev_VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
-                                                                                prev_VaultNoArchive_acs' = VaultNoArchive_acs,
-                                                                                nextCid' = nextCid + 4,
-                                                                                lastActor' = actor,
-                                                                                lastActors' = Set(actor, coActor),
-                                                                                lastAction' = "VaultNoArchive.VaultNoArchive_Withdraw",
-                                                                              }
-                                                                            },
-                                                                          }
-                                                                        },
-                                                                      }
-                                                                    },
-                                                                  }
-                                                                },
-                                                              }
-                                                            },
-                                                          }
-                                                        },
-                                                      }
-                                                    },
-                                                  }
-                                                },
-                                              }
-                                            },
-                                          }
-                                        },
-                                      }
-                                    },
-                                  }
-                                },
-                              }
-                            },
-                          }
-                        },
-                      }
-                    },
-                  }
-                },
-              }
-            },
-          }
-        },
+    all {
+      (DISCLOSED or Set(actor, coActor).exists(p => Set(VaultNoArchive_acs.get(self).operator).contains(p))),
+      VaultNoArchive_acs.keys().contains(self),
+      {
+        val x114 = VaultNoArchive_acs.get(self)
+        all {
+          Set(a_withdrawer, x114.operator).subseteq(Set(actor, coActor)),
+          Share_acs.keys().contains(a_shareCid),
+          {
+            val f115 = Share_acs.get(a_shareCid)
+            all {
+              Set(f115.holder, f115.operator).exists(p => Set(x114.operator).union(Set(a_withdrawer, x114.operator)).contains(p)),
+              (DISCLOSED or a_shareCid >= nextCid or Set(f115.holder, f115.operator).exists(p => Set(actor, coActor).contains(p))),
+              (f115.operator == x114.operator),
+              (f115.holder == a_withdrawer),
+              Token_acs.keys().contains(a_poolCid),
+              {
+                val f116 = Token_acs.get(a_poolCid)
+                all {
+                  Set(f116.owner, f116.issuer).exists(p => Set(x114.operator).union(Set(a_withdrawer, x114.operator)).contains(p)),
+                  (DISCLOSED or a_poolCid >= nextCid or Set(f116.owner, f116.issuer).exists(p => Set(actor, coActor).contains(p))),
+                  (f116.owner == x114.operator),
+                  (f116.symbol == x114.symbol),
+                  (f116.issuer == x114.issuer),
+                  not((x114.shares == 0)),
+                  (f116.amount >= roundHalfEven(roundHalfEven(f115.units * x114.deposited, 10000000000) * 10000000000, x114.shares)),
+                  Share_acs.keys().contains(a_shareCid),
+                  {
+                    val x117 = Share_acs.get(a_shareCid)
+                    all {
+                      Set(x117.holder, x117.operator).subseteq(Set(x114.operator).union(Set(a_withdrawer, x114.operator))),
+                      {
+                        val Share_118 = Share_acs.keys().exclude(Set(a_shareCid)).mapBy(k => Share_acs.get(k))
+                        all {
+                          not((x114.shares == 0)),
+                          {
+                            val ok134 = if ((roundHalfEven(roundHalfEven(f115.units * x114.deposited, 10000000000) * 10000000000, x114.shares) == f116.amount)) (if (Token_acs.keys().contains(a_poolCid)) { val x119 = Token_acs.get(a_poolCid) (if (Set(x119.owner, a_withdrawer).subseteq(Set(x114.operator).union(Set(a_withdrawer, x114.operator)))) { val Token_120 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k)) val c121 = { ...x119, owner: a_withdrawer } (if (and { (c121.amount > 0), Set(c121.owner, c121.issuer).subseteq(Set(x119.owner, x119.issuer).union(Set(x119.owner, a_withdrawer))) }) { val Token_122 = Token_120.put((nextCid + 0), c121) true } else false) } else false) } else false) else (if (Token_acs.keys().contains(a_poolCid)) { val x123 = Token_acs.get(a_poolCid) (if (Set(x123.owner).subseteq(Set(x114.operator).union(Set(a_withdrawer, x114.operator)))) { val Token_124 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k)) (if (and { not((x114.shares == 0)), (roundHalfEven(roundHalfEven(f115.units * x114.deposited, 10000000000) * 10000000000, x114.shares) > 0), not((x114.shares == 0)), (roundHalfEven(roundHalfEven(f115.units * x114.deposited, 10000000000) * 10000000000, x114.shares) < x123.amount), not((x114.shares == 0)) }) { val c125 = { ...x123, amount: roundHalfEven(roundHalfEven(f115.units * x114.deposited, 10000000000) * 10000000000, x114.shares) } (if (and { (c125.amount > 0), Set(c125.owner, c125.issuer).subseteq(Set(x123.owner, x123.issuer).union(Set(x123.owner))) }) { val Token_126 = Token_124.put((nextCid + 0), c125) (if (not((x114.shares == 0))) { val c127 = { ...x123, amount: (x123.amount - roundHalfEven(roundHalfEven(f115.units * x114.deposited, 10000000000) * 10000000000, x114.shares)) } (if (and { (c127.amount > 0), Set(c127.owner, c127.issuer).subseteq(Set(x123.owner, x123.issuer).union(Set(x123.owner))) }) { val Token_128 = Token_126.put((nextCid + 1), c127) (if (Token_128.keys().contains((nextCid + 0))) { val x129 = Token_128.get((nextCid + 0)) (if (and { (DISCLOSED or (nextCid + 0) >= nextCid or Set(x129.owner, x129.issuer).exists(p => Set(actor, coActor).contains(p))), Set(x129.owner, a_withdrawer).subseteq(Set(x114.operator).union(Set(a_withdrawer, x114.operator))) }) { val Token_130 = Token_128.keys().exclude(Set((nextCid + 0))).mapBy(k => Token_128.get(k)) val c131 = { ...x129, owner: a_withdrawer } (if (and { (c131.amount > 0), Set(c131.owner, c131.issuer).subseteq(Set(x129.owner, x129.issuer).union(Set(x129.owner, a_withdrawer))) }) { val Token_132 = Token_130.put((nextCid + 2), c131) true } else false) } else false) } else false) } else false) } else false) } else false) } else false) } else false) } else false)
+                            all {
+                              ok134,
+                              {
+                                val j133 = if ((roundHalfEven(roundHalfEven(f115.units * x114.deposited, 10000000000) * 10000000000, x114.shares) == f116.amount)) { val x119 = Token_acs.get(a_poolCid) val Token_120 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k)) val c121 = { ...x119, owner: a_withdrawer } val Token_122 = Token_120.put((nextCid + 0), c121) (Token_122, 0) } else { val x123 = Token_acs.get(a_poolCid) val Token_124 = Token_acs.keys().exclude(Set(a_poolCid)).mapBy(k => Token_acs.get(k)) val c125 = { ...x123, amount: roundHalfEven(roundHalfEven(f115.units * x114.deposited, 10000000000) * 10000000000, x114.shares) } val Token_126 = Token_124.put((nextCid + 0), c125) val c127 = { ...x123, amount: (x123.amount - roundHalfEven(roundHalfEven(f115.units * x114.deposited, 10000000000) * 10000000000, x114.shares)) } val Token_128 = Token_126.put((nextCid + 1), c127) val x129 = Token_128.get((nextCid + 0)) val Token_130 = Token_128.keys().exclude(Set((nextCid + 0))).mapBy(k => Token_128.get(k)) val c131 = { ...x129, owner: a_withdrawer } val Token_132 = Token_130.put((nextCid + 2), c131) (Token_132, 0) }
+                                all {
+                                  VaultNoArchive_acs.keys().contains(self),
+                                  {
+                                    val x135 = VaultNoArchive_acs.get(self)
+                                    all {
+                                      Set(x135.operator).subseteq(Set(x114.operator).union(Set(a_withdrawer, x114.operator))),
+                                      {
+                                        val VaultNoArchive_136 = VaultNoArchive_acs.keys().exclude(Set(self)).mapBy(k => VaultNoArchive_acs.get(k))
+                                        all {
+                                          not((x114.shares == 0)),
+                                          {
+                                            val c137 = { ...{ ...x114, deposited: (x114.deposited - roundHalfEven(roundHalfEven(f115.units * x114.deposited, 10000000000) * 10000000000, x114.shares)) }, shares: (x114.shares - f115.units) }
+                                            all {
+                                              (c137.deposited >= 0),
+                                              (c137.shares >= 0),
+                                              Set(c137.operator).subseteq(Set(x114.operator).union(Set(a_withdrawer, x114.operator))),
+                                              {
+                                                val VaultNoArchive_138 = VaultNoArchive_136.put((nextCid + 3), c137)
+                                                all {
+                                                  Vault_acs' = Vault_acs,
+                                                  Share_acs' = Share_118,
+                                                  Token_acs' = j133._1,
+                                                  VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
+                                                  VaultNoArchive_acs' = VaultNoArchive_138,
+                                                  prev_Vault_acs' = Vault_acs,
+                                                  prev_Share_acs' = Share_acs,
+                                                  prev_Token_acs' = Token_acs,
+                                                  prev_VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
+                                                  prev_VaultNoArchive_acs' = VaultNoArchive_acs,
+                                                  nextCid' = nextCid + 4,
+                                                  lastActor' = actor,
+                                                  lastActors' = Set(actor, coActor),
+                                                  lastAction' = "VaultNoArchive.VaultNoArchive_Withdraw",
+                                                }
+                                              },
+                                            }
+                                          },
+                                        }
+                                      },
+                                    }
+                                  },
+                                }
+                              },
+                            }
+                          },
+                        }
+                      },
+                    }
+                  },
+                }
+              },
+            }
+          },
+        }
       },
     }
   }
@@ -1598,17 +1274,17 @@ module lfaudit_vault {
       (DISCLOSED or Set(actor, coActor).exists(p => Set(VaultNoArchive_acs.get(self).operator).contains(p))),
       VaultNoArchive_acs.keys().contains(self),
       {
-        val x143 = VaultNoArchive_acs.get(self)
+        val x139 = VaultNoArchive_acs.get(self)
         all {
-          Set(x143.operator).subseteq(Set(actor, coActor)),
+          Set(x139.operator).subseteq(Set(actor, coActor)),
           {
-            val VaultNoArchive_144 = VaultNoArchive_acs.keys().exclude(Set(self)).mapBy(k => VaultNoArchive_acs.get(k))
+            val VaultNoArchive_140 = VaultNoArchive_acs.keys().exclude(Set(self)).mapBy(k => VaultNoArchive_acs.get(k))
             all {
               Vault_acs' = Vault_acs,
               Share_acs' = Share_acs,
               Token_acs' = Token_acs,
               VaultAlwaysSplit_acs' = VaultAlwaysSplit_acs,
-              VaultNoArchive_acs' = VaultNoArchive_144,
+              VaultNoArchive_acs' = VaultNoArchive_140,
               prev_Vault_acs' = Vault_acs,
               prev_Share_acs' = Share_acs,
               prev_Token_acs' = Token_acs,

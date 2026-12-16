@@ -78,9 +78,10 @@ enum Cmd {
         #[arg(long)]
         any_value: bool,
         /// Keep both paths of every `if`/`case` in an update, instead of
-        /// merging the two when both branches only add checks (for
-        /// comparing models: for every choice both translate, both should
-        /// allow the same transactions).
+        /// merging the two where each branch is one path with no unknown
+        /// value and both return values of one shape (for comparing models:
+        /// for every choice both translate, both should allow the same
+        /// transactions, up to the ids of new contracts).
         #[arg(long)]
         no_merge: bool,
         /// Further DARs whose templates may implement the main package's

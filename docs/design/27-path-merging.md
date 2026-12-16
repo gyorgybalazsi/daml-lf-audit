@@ -164,6 +164,16 @@ typechecks and runs, an unused `val` and the branch not taken are never evaluate
 `get` on a missing key does raise QNT507. The Rust evaluator (#20, György's default) has not been
 checked; the stage-2 issue starts by checking it on the Mac.
 
+**Correction (2026-12-16, building #46).** The tuple above cannot carry the guard: Quint builds
+every element of a tuple, so `j._1` being false does not stop `m1`'s `get` on a missing key, and
+the run stops with QNT507 instead of disabling the action (checked on the TypeScript backend). The
+build uses two `val`s instead: `ok`, each branch's guards gating its `val`s
+(`if (g) rest else false`), checked on the path before `j`, the tuple of maps and value parts, is
+read. Both evaluators skip the untaken branch and an unused `val` (checked on György's Mac with the
+Rust evaluator of Quint 0.35). The build also lets branches create different numbers of contracts
+(the shorter one skips ids) and joins values part by part (records, `Some`, constructors, list
+cells). See #46's PR.
+
 Stage 2 is a larger change to how steps render, and its gain can only be measured after stage 1.
 Under the rule that scope never grows, it becomes its own issue, blocked by #27.
 

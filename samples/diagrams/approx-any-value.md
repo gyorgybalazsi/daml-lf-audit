@@ -17,7 +17,7 @@ flowchart LR
     T5["<b>Locker</b><br/>signatory: guardian<br/>observer: owner"]:::modelled
     C6(["ArchiveAny<br/>controller: guardian"]):::approx
     C7(["Prune<br/>controller: owner"]):::approx
-    C8(["Many<br/>controller: guardian"]):::dropped
+    C8(["Many<br/>controller: guardian"]):::modelled
     C9(["TakeSmallest<br/>controller: owner"]):::approx
     C10(["TakeSmallestFixed<br/>controller: guardian"]):::modelled
     C11(["Pack<br/>controller: guardian"]):::approx
@@ -54,8 +54,8 @@ Rectangles are templates (with their signatories), hexagons interfaces, rounded 
 | `Host` | create | signatory: guardian |  | in the model (1 path) |
 | `Locker` | create | signatory: guardian |  | in the model (1 path) |
 | `Locker` | `ArchiveAny` (consuming) | controller: guardian | create Approx:Payout<br/>exercise Approx:Payout/Archive | in the model with unknown values (2 paths): sorting or deduplicating a list of unknown length |
-| `Locker` | `Prune` (consuming) | controller: owner | create Approx:Payout | in the model with unknown values (2 paths): recursive data type Shape |
-| `Locker` | `Many` (consuming) | controller: guardian | create Approx:Payout | **left out**: more than 64 paths |
+| `Locker` | `Prune` (consuming) | controller: owner | create Approx:Payout | in the model with unknown values (1 path): recursive data type Shape |
+| `Locker` | `Many` (consuming) | controller: guardian | create Approx:Payout | in the model (1 path) |
 | `Locker` | `TakeSmallest` (consuming) | controller: owner | create Approx:Payout | in the model with unknown values (1 path): sorting or deduplicating a list of unknown length |
 | `Locker` | `TakeSmallestFixed` (consuming) | controller: guardian | create Approx:Payout | in the model (1 path) |
 | `Locker` | `Pack` (consuming) | controller: guardian | create Approx:Bag | in the model with unknown values (1 path): sorting or deduplicating a list of unknown length |
