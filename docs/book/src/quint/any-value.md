@@ -2,7 +2,11 @@
 
 With the `--any-value` flag, a value the evaluator cannot compute (a
 hash, text processing, a field of a recursive type such as `AnyValue`) no
-longer drops the choice. It becomes a nondeterministic value of the right type
+longer drops the choice. `show` on an `Int` gives its exact digits when the
+`Int` is known; on an unknown `Int`, and when text is joined to such a text,
+the result is an unknown text from `PARTIES` (without the flag, the choice is
+dropped with "text of an unknown Int"). A text that only a failure message
+uses, as in Splice's `require`, is never computed, so it costs nothing. It becomes a nondeterministic value of the right type
 (`nondet any12 = PARTIES.oneOf()`), an unknown condition becomes a
 nondeterministic boolean, and a `case` on an unknown value that decides which
 update runs may take any of its alternatives. A list of signatories,

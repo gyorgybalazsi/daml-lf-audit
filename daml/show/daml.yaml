@@ -1,0 +1,9 @@
+# Daml written for the lfaudit tests of issue #50: `show` on an Int
+# (Daml-LF's INT64_TO_TEXT) on known and unknown numbers.
+sdk-version: 3.7.1
+name: lfaudit-show
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib

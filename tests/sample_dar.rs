@@ -1362,3 +1362,96 @@ fn merging_effects_does_not_change_quint_verdicts() {
     assert_eq!(merged, unmerged, "{invs:?}");
     assert_eq!(merged, [true, true, false, false, false, false, false, false], "{invs:?}");
 }
+
+fn show_dar() -> PathBuf {
+    root().join("samples/show/lfaudit-show-1.0.0.dar")
+}
+
+/// Issue #50: `show` on an Int (INT64_TO_TEXT). On a known Int the text is
+/// exact, signs and digits included, also through an `if`; on an unknown
+/// Int the choice is dropped by default and approximated with --any-value,
+/// with an unknown text in each place the Daml shows the Int. A shown Int
+/// used only in a failure message is never computed, so Desk.Checked stays
+/// exact in both modes.
+#[test]
+fn show_on_an_int_is_exact_when_known() {
+    let dar = show_dar();
+    let dar = dar.to_str().unwrap();
+    let def = report(&["quint", "--report", dar]);
+    assert_eq!(
+        def["dropped"],
+        serde_json::json!([{"action": "Desk.Unknown", "reason": "text of an unknown Int"}])
+    );
+    for a in ["Desk.Known", "Desk.Checked"] {
+        assert_eq!(paths_of(&def, a), Some(1), "{a} {def}");
+    }
+    let any = report(&["quint", "--report", "--any-value", dar]);
+    assert_eq!(any["dropped"], serde_json::json!([]));
+    assert_eq!(
+        any["approximated"],
+        serde_json::json!([{"action": "Desk.Unknown", "why": [
+            "text of an unknown Int", "text concatenation of symbolic text"
+        ]}])
+    );
+    let (code, qnt) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    let known = action_block(&qnt, "Desk_Known");
+    assert!(
+        known.contains(r#"text: (if (a_flag) "k=7" else "k=-12"), meta: (if (a_flag) Map().put("k", "70") else Map().put("k", "-120"))"#),
+        "{known}"
+    );
+    let checked = action_block(&qnt, "Desk_Checked");
+    assert!(checked.contains("(a_n > 0),") && !checked.contains("anyt"), "{checked}");
+    let (code, qnt) = run(&["quint", "--any-value", dar]);
+    assert_eq!(code, 0);
+    let unknown = action_block(&qnt, "Desk_Unknown");
+    assert!(unknown.contains("nondet anyt_3 = PARTIES.oneOf()"), "{unknown}");
+    assert!(
+        unknown.contains(r#"text: anyt_3, meta: Map().put("n", anyt_4) }"#),
+        "{unknown}"
+    );
+    assert!(!action_block(&qnt, "Desk_Checked").contains("anyt"));
+}
+
+/// Issue #50: Quint's verdicts on the `show` fixture (samples/show/props.qnt)
+/// with and without --any-value: the known texts are exact (knownOk), the
+/// failure message does not stop Checked (checkedOk), and each witness is
+/// violated, except that Unknown is unreachable where it is dropped.
+#[test]
+fn show_verdicts_pin_the_known_texts() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let invs = ["knownOk", "checkedOk", "noKnown7", "noKnownMinus12", "noChecked", "noUnknown"];
+    for (tag, any) in [("default", false), ("any", true)] {
+        let dir = root().join("target/show-test").join(tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(root().join("samples/show/props.qnt"), dir.join("props.qnt")).unwrap();
+        let (dar, out) = (show_dar(), dir.join("show.qnt"));
+        let mut args = vec!["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
+        if any {
+            args.push("--any-value");
+        }
+        assert_eq!(run(&args).0, 0);
+        let held: Vec<bool> = invs
+            .iter()
+            .map(|inv| {
+                let out = Command::new(quint[0])
+                    .args(&quint[1..])
+                    .current_dir(&dir)
+                    .args(["run", "props.qnt", "--main=props"])
+                    .arg(format!("--invariant={inv}"))
+                    .args(["--max-steps=4", "--max-samples=5000", "--backend=typescript", "--seed=7"])
+                    .output()
+                    .unwrap();
+                let r = String::from_utf8_lossy(&out.stdout).into_owned();
+                let held = r.contains("[ok] No violation found");
+                assert!(held || r.contains(&format!("❌ {inv}")), "{inv}: {r}");
+                held
+            })
+            .collect();
+        assert_eq!(held, [true, true, false, false, false, !any], "{tag} {invs:?}");
+    }
+}
