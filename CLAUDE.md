@@ -175,7 +175,7 @@ npm only when Bun is missing.
   `just docs serve` previews it at http://localhost:3000. Both need `mdbook` 0.4 on PATH.
   `just check-links` (`scripts/check-doc-links.nu`) fails on a relative Markdown link, or a link
   to this repository's `main`, that names no tracked file. `.github/workflows/docs.yml` runs the
-  link check and builds the book on a pull request that touches Markdown, and publishes it to
+  link check and builds the book on every pull request, and publishes it to
   GitHub Pages from `main`. Its check is not required by the ruleset.
 
 ## Licensing and reference

@@ -11,6 +11,7 @@ create-missing = false
 [output.html]
 git-repository-url = "https://github.com/gyorgybalazsi/daml-lf-audit"
 edit-url-template = "https://github.com/gyorgybalazsi/daml-lf-audit/edit/main/docs/book/{path}"
+site-url = "/daml-lf-audit/"
 default-theme = "light"
 preferred-dark-theme = "navy"
 

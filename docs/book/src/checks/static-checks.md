@@ -24,7 +24,8 @@ Bank.Sloppy:SloppyIou/Merge  [consuming]  Bank/Sloppy.daml:34
 
 All five planted bugs are found at the right source lines, and the
 well-behaved `Iou` produces no findings. Every rule had to see through the
-compiler's restructuring described above.
+compiler's restructuring described in
+[What compilation does to your code](../daml-lf/inspect.md#what-compilation-does-to-your-code).
 
 | rule | what it checks in the compiled code |
 |---|---|

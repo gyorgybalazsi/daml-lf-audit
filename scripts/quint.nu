@@ -1,6 +1,7 @@
 # Generate the Quint model from the sample DAR, run every property, and
 # compare each result with what the book promises
-# (docs/book/src/quint/properties.md). Exits non-zero if a result differs. Full Quint output and ITF traces go to target/quint/.
+# (docs/book/src/quint/properties.md). Exits non-zero if a result differs.
+# Full Quint output and ITF traces go to target/quint/.
 use common.nu *
 
 const MODEL = "samples/quint/dar_audit_sample.qnt"

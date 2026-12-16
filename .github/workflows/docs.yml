@@ -3,21 +3,21 @@ name: docs
 # Builds the documentation book under docs/book and publishes it to GitHub Pages (issue #48).
 # A pull request only builds it, so a broken page fails before merge. Both also check that every
 # relative link in the repository's Markdown, and every link to this repository's main branch,
-# names a tracked file. Adapted from alt-canton's docs workflow.
+# names a tracked file. Adapted from alt-canton's docs workflow. It has no path filter: the book
+# links to source files, so renaming one in a code-only pull request can break a link too.
 on:
   push:
     branches: [main]
-    paths: ["docs/**", "**/*.md", "scripts/check-doc-links.nu", ".github/workflows/docs.yml"]
   pull_request:
-    paths: ["docs/**", "**/*.md", "scripts/check-doc-links.nu", ".github/workflows/docs.yml"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A superseded pull request run is cancelled; a Pages deploy from main is never cut off midway.
 concurrency:
   group: docs-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -28,7 +28,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Third-party actions are pinned by commit, and the tools by version, as in ci.yml.
+      # Third-party actions are pinned by commit, and the tools by version.
       - name: Install mdBook
         uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
@@ -45,14 +45,14 @@ jobs:
       - name: Build the book
         run: mdbook build docs/book
 
-      - if: github.event_name != 'pull_request'
+      - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: docs/book/book
 
   # Needs GitHub Pages switched on once, with "GitHub Actions" as its source.
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     permissions:

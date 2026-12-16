@@ -36,9 +36,9 @@ This is a research prototype, started in November 2026. In short:
 * `lfaudit check` finds all five planted bugs at the right source lines, with
   no finding on the safe `Iou`. On real code it maps the attack surface rather
   than deciding what is a bug.
-* The generated Quint models turn the planted bugs into concrete attack traces,
-  and tell the buggy variants of our own vault benchmark apart from the correct
-  one.
+* The generated Quint models turn three of the planted bugs into concrete
+  attack traces, and tell the buggy variants of our own vault benchmark apart
+  from the correct one.
 * On Canton Network's [Splice](https://github.com/canton-network/splice),
   235 of 355 business choices are translated into the model so far, and no
   properties have been checked on it yet.
