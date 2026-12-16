@@ -131,11 +131,14 @@ const MAX_LIST: usize = 4;
 /// --any-value: a `case` on an unknown value evaluates every alternative,
 /// with what the pattern binds unknown too. A recursive function over an
 /// unknown list (`DA.List.stripPrefix` under `DA.Text.splitOn`, `!!`, a
-/// fold) recurses on the unknown tail without end, until the evaluation
-/// budget or the stack runs out. Past this many nested `case`s on unknown
-/// values the evaluator stops and returns an unknown value: as a plain value
-/// that is what the `case` returns anyway, and an update it would have
-/// produced drops the choice with `ANY_TOO_DEEP`.
+/// hand-written fold; the FOLDL/FOLDR builtins never get here) recurses on
+/// the unknown tail without end, until the evaluation budget or the stack
+/// runs out. Past this many nested `case`s on unknown values the evaluator
+/// stops and returns an unknown value: as a plain value that is what the
+/// `case` returns anyway, and an update it would have produced drops the
+/// choice, with `ANY_TOO_DEEP` or with the reason of an enclosing `case` that
+/// returns the unknown value on. A legitimate nesting deeper than this, which
+/// decides updates, is dropped too.
 const MAX_ANY_DEPTH: usize = 32;
 const ANY_TOO_DEEP: &str = "case on an unknown value nested more than 32 deep";
 type Key = (String, String, String);

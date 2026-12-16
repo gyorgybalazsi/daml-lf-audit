@@ -458,7 +458,9 @@ again: `DA.Text.splitOn` on an unknown text, which strips prefixes one
 character at a time, is the common case in Splice's metadata. The evaluator
 stops after 32 nested `case`s on unknown values. As a plain value the result
 is unknown anyway, so nothing changes; an update decided that deep drops the
-choice with "case on an unknown value nested more than 32 deep". Limits of the translation itself still drop
+choice, usually with "case on an unknown value nested more than 32 deep". So
+would a legitimate nest of more than 32 such `case`s that decides updates;
+none of Splice's translated choices has one. Limits of the translation itself still drop
 the choice: the evaluation budget, more than 64 paths, an expression or list
 too large, code or a template that is not in the DAR or not modelled, an
 interface with no modelled implementation, and an unknown value of a generic

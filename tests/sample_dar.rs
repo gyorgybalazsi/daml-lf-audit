@@ -869,14 +869,21 @@ fn any_value_stops_recursion_over_an_unknown_text() {
     let rep = report(&["quint", "--report", dar]);
     assert_eq!(
         dropped(&rep),
-        vec![pair("Listing.Claim", "builtin EXPLODE_TEXT"), pair("Listing.Tag", "builtin EXPLODE_TEXT")]
+        vec![
+            pair("Listing.Claim", "builtin EXPLODE_TEXT"),
+            pair("Listing.Tag", "builtin EXPLODE_TEXT"),
+            pair("Listing.Pick", "builtin EXPLODE_TEXT")
+        ]
     );
     // --any-value: the number of tags is any amount, so Tag is kept and
     // listed as approximated.
     let rep = report(&["quint", "--any-value", "--report", dar]);
     assert_eq!(
         rep["approximated"],
-        serde_json::json!([{"action": "Listing.Tag", "why": ["builtin EXPLODE_TEXT"]}])
+        serde_json::json!([
+            {"action": "Listing.Tag", "why": ["builtin EXPLODE_TEXT"]},
+            {"action": "Listing.Pick", "why": ["builtin EXPLODE_TEXT"]}
+        ])
     );
     let (code, qnt) = run(&["quint", "--any-value", dar]);
     assert_eq!(code, 0);
@@ -892,4 +899,18 @@ fn any_value_stops_recursion_over_an_unknown_text() {
         vec![pair("Listing.Claim", "case on an unknown value nested more than 32 deep")]
     );
     assert!(!qnt.contains("action Listing_Claim"));
+    // Pick's update is decided by five nested cases on the unknown list: a
+    // finite nesting stays below the cut, so both updates are kept, on six
+    // paths (the list ends after 0 to 4 elements, or has 5 or more).
+    let paths = rep["translated"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["action"] == "Listing.Pick")
+        .unwrap()["paths"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(paths, 6);
+    let pick = action_block(&qnt, "Listing_Pick");
+    assert!(pick.contains("count: 5 }") && pick.contains("count: 0 }"), "{pick}");
 }

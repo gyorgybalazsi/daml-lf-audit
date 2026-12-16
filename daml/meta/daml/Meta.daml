@@ -27,6 +27,15 @@ template Listing
       do
         claim operator owner (splitOn "," meta)
 
+    -- Five nested cases on that unknown list decide the update: a finite
+    -- nesting, well within the evaluator's cut, so the choice is kept.
+    choice Pick : ContractId Tagged
+      controller owner
+      do
+        case splitOn "," meta of
+          _ :: _ :: _ :: _ :: _ :: _ -> create Tagged with operator; owner; count = 5
+          _ -> create Tagged with operator; owner; count = 0
+
 claim : Party -> Party -> [Text] -> Update (ContractId Tagged)
 claim operator owner tags = case tags of
   [] -> abort "no gold tag"
