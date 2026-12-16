@@ -21,16 +21,16 @@ flowchart LR
     X7["<b>Coin</b>"]:::external
     X8["<b>Pass</b>"]:::external
   end
-  T1 -.->|non-consuming| C2
-  I3 -.->|non-consuming| C4
-  I5 ==>|consumes| C6
+  C2 -.->|non-consuming| T1
+  C4 -.->|non-consuming| I3
+  C6 ==>|consumes| I5
   X7 -. implements .-> I5
   X8 -. implements .-> I3
   C2 -->|exercises| C6
   C2 -.->|fetches| I5
 ```
 
-Rectangles are templates (with their signatories), hexagons interfaces, rounded boxes choices (with their controllers). A thick arrow into a choice means it consumes the contract, a dotted one that it leaves it active. Arrows out of a choice show what it creates, exercises, archives or fetches, directly or through any function it calls. Green: in the Quint model. Yellow: in the model, with unknown values standing in for what `lfaudit quint` could not compute (`--any-value`). Red, dashed: left out of the model, so the model checker never runs it. Grey: defined in another package. Every template's `Archive` choice is left out of the drawing.
+Rectangles are templates (with their signatories), hexagons interfaces, rounded boxes choices (with their controllers). Every arrow starts at a choice. A thick `consumes` arrow points to the template whose contract the choice consumes, a dotted `non-consuming` one to the template whose contract it leaves active. The other arrows show what the choice creates, exercises, archives or fetches, directly or through any function it calls. Green: in the Quint model. Yellow: in the model, with unknown values standing in for what `lfaudit quint` could not compute (`--any-value`). Red, dashed: left out of the model, so the model checker never runs it. Grey: defined in another package. Every template's `Archive` choice is left out of the drawing.
 
 | Template | Action | Parties | Does | In the Quint model |
 |---|---|---|---|---|

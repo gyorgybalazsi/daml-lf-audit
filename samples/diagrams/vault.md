@@ -33,15 +33,15 @@ flowchart LR
     C7(["Token_Split<br/>controller: owner"]):::modelled
     C8(["Token_Merge<br/>controller: owner"]):::modelled
   end
-  T1 -.->|non-consuming| C2
-  T1 -.->|non-consuming| C3
-  T5 ==>|consumes| C6
-  T5 ==>|consumes| C7
-  T5 ==>|consumes| C8
-  T9 -.->|non-consuming| C10
-  T9 -.->|non-consuming| C11
-  T12 -.->|non-consuming| C13
-  T12 -.->|non-consuming| C14
+  C2 -.->|non-consuming| T1
+  C3 -.->|non-consuming| T1
+  C6 ==>|consumes| T5
+  C7 ==>|consumes| T5
+  C8 ==>|consumes| T5
+  C10 -.->|non-consuming| T9
+  C11 -.->|non-consuming| T9
+  C13 -.->|non-consuming| T12
+  C14 -.->|non-consuming| T12
   C2 -->|creates| T1
   C2 -->|creates| T4
   C2 -->|archives| T1
@@ -84,7 +84,7 @@ flowchart LR
   C14 -.->|fetches| T5
 ```
 
-Rectangles are templates (with their signatories), hexagons interfaces, rounded boxes choices (with their controllers). A thick arrow into a choice means it consumes the contract, a dotted one that it leaves it active. Arrows out of a choice show what it creates, exercises, archives or fetches, directly or through any function it calls. Green: in the Quint model. Yellow: in the model, with unknown values standing in for what `lfaudit quint` could not compute (`--any-value`). Red, dashed: left out of the model, so the model checker never runs it. Grey: defined in another package. Every template's `Archive` choice is left out of the drawing.
+Rectangles are templates (with their signatories), hexagons interfaces, rounded boxes choices (with their controllers). Every arrow starts at a choice. A thick `consumes` arrow points to the template whose contract the choice consumes, a dotted `non-consuming` one to the template whose contract it leaves active. The other arrows show what the choice creates, exercises, archives or fetches, directly or through any function it calls. Green: in the Quint model. Yellow: in the model, with unknown values standing in for what `lfaudit quint` could not compute (`--any-value`). Red, dashed: left out of the model, so the model checker never runs it. Grey: defined in another package. Every template's `Archive` choice is left out of the drawing.
 
 | Template | Action | Parties | Does | In the Quint model |
 |---|---|---|---|---|

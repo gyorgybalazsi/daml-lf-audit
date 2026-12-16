@@ -316,9 +316,9 @@ pub fn lifecycle(w: &World, main: &LoadedPackage, out: &quint::Output) -> String
                     ),
                 });
                 edges.push(if ch.consuming {
-                    format!("{tid} ==>|consumes| {cid}")
+                    format!("{cid} ==>|consumes| {tid}")
                 } else {
-                    format!("{tid} -.->|non-consuming| {cid}")
+                    format!("{cid} -.->|non-consuming| {tid}")
                 });
                 if let Some(u) = ch.update.as_ref() {
                     bodies.push((cid.clone(), main, u));
@@ -431,9 +431,9 @@ pub fn lifecycle(w: &World, main: &LoadedPackage, out: &quint::Output) -> String
                     ),
                 });
                 edges.push(if ch.consuming {
-                    format!("{iid} ==>|consumes| {cid}")
+                    format!("{cid} ==>|consumes| {iid}")
                 } else {
-                    format!("{iid} -.->|non-consuming| {cid}")
+                    format!("{cid} -.->|non-consuming| {iid}")
                 });
                 if let Some(u) = ch.update.as_ref() {
                     bodies.push((cid.clone(), ip, u));
@@ -563,9 +563,10 @@ pub fn lifecycle(w: &World, main: &LoadedPackage, out: &quint::Output) -> String
     let _ = writeln!(
         s,
         "Rectangles are templates (with their signatories), hexagons interfaces, rounded boxes choices \
-         (with their controllers). A thick arrow into a choice means it consumes the contract, a dotted one \
-         that it leaves it active. Arrows out of a choice show what it creates, exercises, archives or fetches, \
-         directly or through any function it calls. Green: in the Quint model. Yellow: in the model, with \
+         (with their controllers). Every arrow starts at a choice. A thick `consumes` arrow points to the template whose contract \
+         the choice consumes, a dotted `non-consuming` one to the template whose contract it leaves active. \
+         The other arrows show what the choice creates, exercises, archives or fetches, directly or through \
+         any function it calls. Green: in the Quint model. Yellow: in the model, with \
          unknown values standing in for what `lfaudit quint` could not compute (`--any-value`). Red, dashed: \
          left out of the model, so the model checker never runs it. Grey: defined in another package. Every \
          template's `Archive` choice is left out of the drawing.\n"

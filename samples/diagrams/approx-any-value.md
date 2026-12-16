@@ -26,14 +26,14 @@ flowchart LR
     T14["<b>Payout</b><br/>signatory: guardian, owner"]:::modelled
     T15["<b>Sealed</b><br/>signatory: guardian"]:::approx
   end
-  T5 ==>|consumes| C6
-  T5 ==>|consumes| C7
-  T5 ==>|consumes| C8
-  T5 ==>|consumes| C9
-  T5 ==>|consumes| C10
-  T5 ==>|consumes| C11
-  T5 ==>|consumes| C12
-  T5 ==>|consumes| C13
+  C6 ==>|consumes| T5
+  C7 ==>|consumes| T5
+  C8 ==>|consumes| T5
+  C9 ==>|consumes| T5
+  C10 ==>|consumes| T5
+  C11 ==>|consumes| T5
+  C12 ==>|consumes| T5
+  C13 ==>|consumes| T5
   C6 -->|creates| T14
   C6 -->|archives| T14
   C7 -->|creates| T14
@@ -44,7 +44,7 @@ flowchart LR
   C12 -->|creates| T14
 ```
 
-Rectangles are templates (with their signatories), hexagons interfaces, rounded boxes choices (with their controllers). A thick arrow into a choice means it consumes the contract, a dotted one that it leaves it active. Arrows out of a choice show what it creates, exercises, archives or fetches, directly or through any function it calls. Green: in the Quint model. Yellow: in the model, with unknown values standing in for what `lfaudit quint` could not compute (`--any-value`). Red, dashed: left out of the model, so the model checker never runs it. Grey: defined in another package. Every template's `Archive` choice is left out of the drawing.
+Rectangles are templates (with their signatories), hexagons interfaces, rounded boxes choices (with their controllers). Every arrow starts at a choice. A thick `consumes` arrow points to the template whose contract the choice consumes, a dotted `non-consuming` one to the template whose contract it leaves active. The other arrows show what the choice creates, exercises, archives or fetches, directly or through any function it calls. Green: in the Quint model. Yellow: in the model, with unknown values standing in for what `lfaudit quint` could not compute (`--any-value`). Red, dashed: left out of the model, so the model checker never runs it. Grey: defined in another package. Every template's `Archive` choice is left out of the drawing.
 
 | Template | Action | Parties | Does | In the Quint model |
 |---|---|---|---|---|

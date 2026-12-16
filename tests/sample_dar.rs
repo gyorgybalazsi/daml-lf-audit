@@ -1067,7 +1067,7 @@ fn diagram_draws_what_each_choice_does() {
     let (_, md) = run(&["diagram", sample_dar().to_str().unwrap()]);
     for needle in [
         // Duplicate leaves its contract active and creates another: the planted mint.
-        "T4 -.->|non-consuming| C5",
+        "C5 -.->|non-consuming| T4",
         "C5 -->|creates| T4",
         "C5([\"Duplicate<br/>controller: owner\"])",
         // Merge fetches and archives a second SloppyIou.

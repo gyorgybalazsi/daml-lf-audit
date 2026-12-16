@@ -748,10 +748,11 @@ Markdown that GitHub, Obsidian and most Markdown viewers render
 
 * **`lfaudit diagram <dar>`: the contract lifecycle.** A flowchart of the
   main package: one box per template (with its signatories and observers),
-  per interface, and per choice (with its controllers). A thick arrow into a
-  choice means it consumes its contract, a dotted one that it leaves it
-  active; arrows out of a choice show what it creates, exercises, archives
-  and fetches, directly or through any function it calls (the same effects
+  per interface, and per choice (with its controllers). Every arrow starts
+  at a choice: a thick `consumes` arrow to the template whose contract it
+  consumes, a dotted `non-consuming` one to the template whose contract it
+  leaves active, and arrows for what it creates, exercises, archives and
+  fetches, directly or through any function it calls (the same effects
   `lfaudit check` lists). Each box is coloured by what `lfaudit quint` does
   with it under the same options (`--multi-party`, `--any-value`, `--with`):
   green in the model, yellow in the model with unknown values, red and dashed
@@ -812,8 +813,8 @@ What the diagrams leave out:
   computed`, because it observes a function of `members`). `lfaudit check`
   prints the full expression.
 * **Pre- and post-consuming choices** are non-consuming choices that archive
-  their own contract, as Daml-LF compiles them: a dotted arrow in and an
-  `archives` arrow back. A `lookupByKey` shows as `looks up`, because it
+  their own contract, as Daml-LF compiles them: a dotted `non-consuming`
+  arrow and an `archives` arrow to the same template. A `lookupByKey` shows as `looks up`, because it
   also succeeds when no contract has the key.
 * **Arrows say what a choice can do, not when.** They come from every
   `create`, `exercise` and `fetch` reachable in the choice body, whatever

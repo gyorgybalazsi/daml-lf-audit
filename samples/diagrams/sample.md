@@ -25,13 +25,13 @@ flowchart LR
     C7(["Merge<br/>controller: owner"]):::modelled
     C8(["Reassign<br/>controller: owner"]):::modelled
   end
-  T1 ==>|consumes| C2
-  T1 ==>|consumes| C3
-  T4 -.->|non-consuming| C5
-  T4 ==>|consumes| C6
-  T4 ==>|consumes| C7
-  T4 ==>|consumes| C8
-  I9 ==>|consumes| C10
+  C2 ==>|consumes| T1
+  C3 ==>|consumes| T1
+  C5 -.->|non-consuming| T4
+  C6 ==>|consumes| T4
+  C7 ==>|consumes| T4
+  C8 ==>|consumes| T4
+  C10 ==>|consumes| I9
   T1 -. implements .-> I9
   C2 -->|creates| T1
   C3 -->|creates| T1
@@ -43,7 +43,7 @@ flowchart LR
   C10 -->|creates| I9
 ```
 
-Rectangles are templates (with their signatories), hexagons interfaces, rounded boxes choices (with their controllers). A thick arrow into a choice means it consumes the contract, a dotted one that it leaves it active. Arrows out of a choice show what it creates, exercises, archives or fetches, directly or through any function it calls. Green: in the Quint model. Yellow: in the model, with unknown values standing in for what `lfaudit quint` could not compute (`--any-value`). Red, dashed: left out of the model, so the model checker never runs it. Grey: defined in another package. Every template's `Archive` choice is left out of the drawing.
+Rectangles are templates (with their signatories), hexagons interfaces, rounded boxes choices (with their controllers). Every arrow starts at a choice. A thick `consumes` arrow points to the template whose contract the choice consumes, a dotted `non-consuming` one to the template whose contract it leaves active. The other arrows show what the choice creates, exercises, archives or fetches, directly or through any function it calls. Green: in the Quint model. Yellow: in the model, with unknown values standing in for what `lfaudit quint` could not compute (`--any-value`). Red, dashed: left out of the model, so the model checker never runs it. Grey: defined in another package. Every template's `Archive` choice is left out of the drawing.
 
 | Template | Action | Parties | Does | In the Quint model |
 |---|---|---|---|---|
