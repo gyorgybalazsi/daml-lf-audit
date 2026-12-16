@@ -1,0 +1,23 @@
+[book]
+title = "Auditing Daml from compiled DARs"
+description = "daml-lf-audit: decode Daml-LF from a DAR, re-implement damlc inspect, run security checks on the compiled code, and generate Quint models of its choices"
+authors = ["György Balázsi"]
+language = "en"
+src = "src"
+
+[build]
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/gyorgybalazsi/daml-lf-audit"
+edit-url-template = "https://github.com/gyorgybalazsi/daml-lf-audit/edit/main/docs/book/{path}"
+site-url = "/daml-lf-audit/"
+default-theme = "light"
+preferred-dark-theme = "navy"
+
+[output.html.search]
+limit-results = 30
+
+# The snippets are Daml-LF, Quint and shell output, not Rust the Playground could run.
+[output.html.playground]
+runnable = false

@@ -1,0 +1,37 @@
+# Approximating unknown values: `--any-value`
+
+With the `--any-value` flag, a value the evaluator cannot compute (a
+hash, text processing, a field of a recursive type such as `AnyValue`) no
+longer drops the choice. It becomes a nondeterministic value of the right type
+(`nondet any12 = PARTIES.oneOf()`), an unknown condition becomes a
+nondeterministic boolean, and a `case` on an unknown value that decides which
+update runs may take any of its alternatives. A list of signatories,
+observers or controllers whose rest is unknown, even in only one branch of an
+`if` (Splice reads extra executors from a metadata text this way), becomes the
+known parties plus any non-empty set of parties; so does a list whose
+translation fails for any other reason that is not a limit. Within the model's finite
+domains (`PARTIES`, `AMOUNTS`, `NUMS`, `TIMES`, any contract id so far,
+lists of at most 2 elements and maps of at most 1 entry) the model can then do
+everything the ledger can, and possibly more, so Quint may report false
+alarms there but no longer misses a violation that goes through such a value.
+A violation that needs a value outside those domains (an amount of 7 when
+`AMOUNTS` is `0, 10, 100`, a Text that is not a party name) is still missed;
+widen the domains with `--parties` and `--amounts`. The header states the mode,
+the affected actions are listed as "Approximated" at the top of the module,
+and `--report` has `"any_value"` and `"approximated"`. Sorting or deduplicating a list of unknown length
+(`DA.List.sort`, `dedup`, `unique` and their `By`/`On` forms) is treated the
+same way: unrolling the sort would exhaust the evaluation budget, so its
+result is an unknown value (a list of known length, up to 100 elements, is
+sorted for real in both modes). A recursion over an unknown list never ends on
+its own, because each `case` on the unknown tail takes both alternatives
+again: `DA.Text.splitOn` on an unknown text, which strips prefixes one
+character at a time, is the common case in Splice's metadata. The evaluator
+stops after 32 nested `case`s on unknown values. As a plain value the result
+is unknown anyway, so nothing changes; an update decided that deep drops the
+choice, usually with "case on an unknown value nested more than 32 deep". So
+would a legitimate nest of more than 32 such `case`s that decides updates;
+none of Splice's translated choices has one. Limits of the translation itself still drop
+the choice: the evaluation budget, more than 64 paths, an expression or list
+too large, code or a template that is not in the DAR or not modelled, an
+interface with no modelled implementation, and an unknown value of a generic
+type parameter.
