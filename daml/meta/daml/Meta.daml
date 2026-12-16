@@ -68,3 +68,20 @@ extraParties : Optional Text -> [Party]
 extraParties extra = case extra of
   None -> []
   Some txt -> map (\p -> fromSomeNote ("invalid party " <> p) (partyFromText p)) (splitOn "," txt)
+
+-- Observers that are a list field, which may be empty (issue #37): a
+-- contract with no observers is legal, so archiving it must stay possible.
+template Board
+  with
+    operator : Party
+    members : [Party]
+  where
+    signatory operator
+    observer members
+
+    -- Controllers from the same list: an empty controller list aborts in
+    -- Daml, so this choice must need at least one member.
+    choice Clear : ()
+      controller members
+      do
+        pure ()
