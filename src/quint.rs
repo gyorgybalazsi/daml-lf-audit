@@ -2872,7 +2872,9 @@ impl<'w, 'a> Gen<'w, 'a> {
     /// tuple of each branch's new contract maps and the parts of its value
     /// that name `val`s bound in the branch. The path guards `ok` before
     /// anything reads `j`, so `j` is only built for a branch whose guards all
-    /// hold, and its `get`s are those the unmerged path would make. A tuple
+    /// hold, so that every `get` it makes finds its key. `j` leaves out the
+    /// `ok`s of forks merged inside the branch, so nested merges repeat each
+    /// branch's `val`s once per enclosing fork, not twice. A tuple
     /// cannot carry the guard itself: Quint builds a tuple's every element,
     /// so a `get` on a missing key would fail instead of disabling the
     /// action. Needs one path per branch, no `nondet` in either, and values
@@ -2906,7 +2908,8 @@ impl<'w, 'a> Gen<'w, 'a> {
         let j = self.fresh("j");
         let mut elems: Vec<(String, String)> =
             keys.iter().map(|&ti| (self.map(ta, ti), self.map(tb, ti))).collect();
-        let v = self.join_val(c, &j, va, vb, &locals, &mut elems, 8)?;
+        let force = |t: &Th<'a>| self.ev.force(t);
+        let v = join_val(&force, c, &j, va, vb, &locals, &mut elems, 8)?;
         let guarded = |s: &[Step]| s.iter().any(|x| matches!(x, Step::Guard(_)));
         let mut m = base.clone();
         if guarded(sa) || guarded(sb) {
@@ -2924,7 +2927,13 @@ impl<'w, 'a> Gen<'w, 'a> {
             let leaf_a = tuple(elems.iter().map(|e| &e.0).collect());
             let leaf_b = tuple(elems.iter().map(|e| &e.1).collect());
             let lets = |s: &[Step], leaf: &str| {
-                let l: Vec<Step> = s.iter().filter(|x| matches!(x, Step::Let(..))).cloned().collect();
+                // Only the `val`s: the guards are `ok`'s, and so are the
+                // `ok` vals of forks merged inside the branch.
+                let l: Vec<Step> = s
+                    .iter()
+                    .filter(|x| matches!(x, Step::Let(v, _) if !is_ok_val(v)))
+                    .cloned()
+                    .collect();
                 render_branch(&l, leaf, "")
             };
             m.steps.push(Step::Let(j.clone(), format!("if ({c}) {} else {}", lets(sa, &leaf_a), lets(sb, &leaf_b))));
@@ -2935,85 +2944,6 @@ impl<'w, 'a> Gen<'w, 'a> {
         m.created = ta.created.max(tb.created);
         m.seen = ta.seen.iter().filter(|x| tb.seen.contains(x)).cloned().collect();
         Some((m, v))
-    }
-
-    /// The value of a merged fork: `if c then va else vb` where neither side
-    /// names a branch `val`; otherwise the two sides, of the same shape
-    /// (record, `Some`, variant constructor, list cell), are joined part by
-    /// part, and each pair of Quint expressions becomes an element of the
-    /// tuple `j`. `None` where the shapes differ.
-    #[allow(clippy::too_many_arguments)]
-    fn join_val(
-        &self,
-        c: &str,
-        j: &str,
-        va: &V<'a>,
-        vb: &V<'a>,
-        locals: &[String],
-        elems: &mut Vec<(String, String)>,
-        depth: u32,
-    ) -> Option<V<'a>> {
-        if self.local_free(va, locals, 8) && self.local_free(vb, locals, 8) {
-            return Some(V::Ite(c.to_string(), Th::done(va.clone()), Th::done(vb.clone())));
-        }
-        if depth == 0 {
-            return None;
-        }
-        let sub = |a: &Th<'a>, b: &Th<'a>, elems: &mut Vec<(String, String)>| {
-            self.join_val(c, j, &self.ev.force(a), &self.ev.force(b), locals, elems, depth - 1)
-                .map(Th::done)
-        };
-        let lit = |v: &V<'a>| match v {
-            V::Q(s) => Some(s.clone()),
-            V::Int(i) => Some(i.to_string()),
-            V::Bool(b) => Some(b.to_string()),
-            _ => None,
-        };
-        Some(match (va, vb) {
-            (V::Rec(fa), V::Rec(fb)) => {
-                if fa.len() != fb.len() || fa.iter().zip(fb.iter()).any(|(x, y)| x.0 != y.0) {
-                    return None;
-                }
-                let mut fs = Vec::new();
-                for ((n, a), (_, b)) in fa.iter().zip(fb.iter()) {
-                    fs.push((n.clone(), sub(a, b, elems)?));
-                }
-                V::Rec(Rc::new(fs))
-            }
-            (V::Some_(a), V::Some_(b)) => V::Some_(sub(a, b, elems)?),
-            (V::Variant(k, x, a), V::Variant(_, y, b)) if x == y => {
-                V::Variant(k.clone(), x.clone(), sub(a, b, elems)?)
-            }
-            (V::Cons(h1, t1), V::Cons(h2, t2)) => {
-                let h = sub(h1, h2, elems)?;
-                V::Cons(h, sub(t1, t2, elems)?)
-            }
-            _ => {
-                let (a, b) = (lit(va)?, lit(vb)?);
-                elems.push((a, b));
-                V::Q(format!("{j}._{}", elems.len()))
-            }
-        })
-    }
-
-    /// Whether `v` names none of `locals` (bound in a branch, out of scope
-    /// after the fork). Conservative: a closure or an unevaluated update
-    /// counts as naming them.
-    fn local_free(&self, v: &V<'a>, locals: &[String], depth: u32) -> bool {
-        if depth == 0 {
-            return false;
-        }
-        let th = |t: &Th<'a>| self.local_free(&self.ev.force(t), locals, depth - 1);
-        match v {
-            V::Q(s) => !locals.iter().any(|l| names(s, l)),
-            V::Int(_) | V::Num(..) | V::Text(_) | V::Bool(_) | V::Unit | V::Enum(..) | V::Nil
-            | V::None_ => true,
-            V::Rec(fs) => fs.iter().all(|(_, t)| th(t)),
-            V::Variant(_, _, t) | V::Some_(t) | V::Iface(_, t) => th(t),
-            V::Cons(a, b) => th(a) && th(b),
-            V::Ite(c, a, b) => !locals.iter().any(|l| names(c, l)) && th(a) && th(b),
-            _ => false,
-        }
     }
 
     fn run(&self, mut tx: Tx, v: V<'a>, auth: &str) -> Result<Vec<(Tx, V<'a>)>, String> {
@@ -3271,6 +3201,91 @@ fn merge_guard_only<'a>(
         m.guard(format!("(if ({c}) {} else {})", conj(ga), conj(gb)));
     }
     Some((m, V::Ite(c.to_string(), Th::done(va.clone()), Th::done(vb.clone()))))
+}
+
+/// The value of a merged fork: `if c then va else vb` where neither side
+/// names a branch `val`; otherwise the two sides, of the same shape
+/// (record, `Some`, variant constructor, list cell), are joined part by
+/// part, and each pair of Quint expressions becomes an element of the
+/// tuple `j`. `None` where the shapes differ.
+#[allow(clippy::too_many_arguments)]
+fn join_val<'a>(
+    force: &dyn Fn(&Th<'a>) -> V<'a>,
+    c: &str,
+    j: &str,
+    va: &V<'a>,
+    vb: &V<'a>,
+    locals: &[String],
+    elems: &mut Vec<(String, String)>,
+    depth: u32,
+) -> Option<V<'a>> {
+    if local_free(force, va, locals, 8) && local_free(force, vb, locals, 8) {
+        return Some(V::Ite(c.to_string(), Th::done(va.clone()), Th::done(vb.clone())));
+    }
+    if depth == 0 {
+        return None;
+    }
+    let sub = |a: &Th<'a>, b: &Th<'a>, elems: &mut Vec<(String, String)>| {
+        join_val(force, c, j, &force(a), &force(b), locals, elems, depth - 1)
+            .map(Th::done)
+    };
+    let lit = |v: &V<'a>| match v {
+        V::Q(s) => Some(s.clone()),
+        V::Int(i) => Some(i.to_string()),
+        V::Bool(b) => Some(b.to_string()),
+        _ => None,
+    };
+    Some(match (va, vb) {
+        (V::Rec(fa), V::Rec(fb)) => {
+            if fa.len() != fb.len() || fa.iter().zip(fb.iter()).any(|(x, y)| x.0 != y.0) {
+                return None;
+            }
+            let mut fs = Vec::new();
+            for ((n, a), (_, b)) in fa.iter().zip(fb.iter()) {
+                fs.push((n.clone(), sub(a, b, elems)?));
+            }
+            V::Rec(Rc::new(fs))
+        }
+        (V::Some_(a), V::Some_(b)) => V::Some_(sub(a, b, elems)?),
+        (V::Variant(k, x, a), V::Variant(_, y, b)) if x == y => {
+            V::Variant(k.clone(), x.clone(), sub(a, b, elems)?)
+        }
+        (V::Cons(h1, t1), V::Cons(h2, t2)) => {
+            let h = sub(h1, h2, elems)?;
+            V::Cons(h, sub(t1, t2, elems)?)
+        }
+        _ => {
+            let (a, b) = (lit(va)?, lit(vb)?);
+            elems.push((a, b));
+            V::Q(format!("{j}._{}", elems.len()))
+        }
+    })
+}
+
+/// Whether `v` names none of `locals` (bound in a branch, out of scope
+/// after the fork). Conservative: a closure or an unevaluated update
+/// counts as naming them.
+fn local_free<'a>(force: &dyn Fn(&Th<'a>) -> V<'a>, v: &V<'a>, locals: &[String], depth: u32) -> bool {
+    if depth == 0 {
+        return false;
+    }
+    let th = |t: &Th<'a>| local_free(force, &force(t), locals, depth - 1);
+    match v {
+        V::Q(s) => !locals.iter().any(|l| names(s, l)),
+        V::Int(_) | V::Num(..) | V::Text(_) | V::Bool(_) | V::Unit | V::Enum(..) | V::Nil
+        | V::None_ => true,
+        V::Rec(fs) => fs.iter().all(|(_, t)| th(t)),
+        V::Variant(_, _, t) | V::Some_(t) | V::Iface(_, t) => th(t),
+        V::Cons(a, b) => th(a) && th(b),
+        V::Ite(c, a, b) => !locals.iter().any(|l| names(c, l)) && th(a) && th(b),
+        _ => false,
+    }
+}
+
+/// Whether `v` is the name of a merged fork's `ok` val (`ok` and a number,
+/// from `fresh("ok")`; no other val is named so).
+fn is_ok_val(v: &str) -> bool {
+    v.strip_prefix("ok").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether the Quint expression `s` mentions the name `n` as a whole word.
@@ -4519,8 +4534,94 @@ mod tests {
         assert_eq!(guards(&m), ["pre", "(if (true) and { ga } else and { gb })"]);
     }
 
-    /// No merge when a branch has a `val` (a fetch, create or archive) or
-    /// more than one path.
+    fn forced<'a>(t: &Th<'a>) -> V<'a> {
+        match &*t.0.borrow() {
+            TS::Done(v) => v.clone(),
+            _ => panic!("not evaluated"),
+        }
+    }
+
+    fn q(s: &str) -> V<'static> {
+        V::Q(s.into())
+    }
+
+    fn qtext(v: &V) -> String {
+        match v {
+            V::Q(s) => s.clone(),
+            _ => panic!("not a Quint expression"),
+        }
+    }
+
+    /// The value of a merged fork (#46): parts that name a branch `val` go
+    /// into the tuple `j`, part by part, only where both sides have the
+    /// same shape.
+    #[test]
+    fn join_val_joins_values_of_the_same_shape_only() {
+        let locals = vec!["f1".to_string(), "f2".to_string()];
+        let join = |a: V<'static>, b: V<'static>| {
+            let mut elems = vec![("m1".to_string(), "m2".to_string())];
+            let v = join_val(&forced, "c", "j", &a, &b, &locals, &mut elems, 8);
+            (v, elems)
+        };
+        let left = |v| V::Variant(None, "Left".into(), Th::done(v));
+        // Same constructor: the argument goes into the tuple, after the map.
+        let (v, elems) = join(left(q("f1.x")), left(q("f2.y")));
+        match v {
+            Some(V::Variant(_, c, a)) => {
+                assert_eq!(c, "Left");
+                assert_eq!(qtext(&forced(&a)), "j._2");
+            }
+            _ => panic!("no join"),
+        }
+        assert_eq!(elems[1], ("f1.x".to_string(), "f2.y".to_string()));
+        // Different constructors, or Some against None, do not join.
+        let right = V::Variant(None, "Right".into(), Th::done(q("f2.y")));
+        assert!(join(left(q("f1.x")), right).0.is_none());
+        assert!(join(V::Some_(Th::done(q("f1.x"))), V::None_).0.is_none());
+        // Some and a list cell join part by part; a literal joins a Quint
+        // expression.
+        let (v, elems) = join(V::Some_(Th::done(q("f1.x"))), V::Some_(Th::done(V::Int(0))));
+        assert!(matches!(v, Some(V::Some_(_))));
+        assert_eq!(elems[1], ("f1.x".to_string(), "0".to_string()));
+        let cell = |h, t| V::Cons(Th::done(h), Th::done(t));
+        let (v, elems) = join(cell(q("f1.x"), V::Nil), cell(q("f2.y"), V::Nil));
+        assert!(matches!(v, Some(V::Cons(..))));
+        assert_eq!(elems.len(), 2);
+        // A list cell against an empty list does not join.
+        assert!(join(cell(q("f1.x"), V::Nil), V::Nil).0.is_none());
+        // Records join field by field, only with the same fields.
+        let rec = |fs: Vec<(&str, V<'static>)>| {
+            V::Rec(Rc::new(fs.into_iter().map(|(n, v)| (n.to_string(), Th::done(v))).collect()))
+        };
+        let (v, elems) = join(rec(vec![("a", q("f1.a")), ("b", V::Int(1))]), rec(vec![("a", q("f2.a")), ("b", V::Int(2))]));
+        assert!(matches!(v, Some(V::Rec(_))));
+        assert_eq!(elems.len(), 2, "b names no branch val, so it stays out of j");
+        assert!(join(rec(vec![("a", q("f1.a"))]), rec(vec![("z", q("f2.a"))])).0.is_none());
+        // Values free of branch vals become `if c then va else vb`.
+        let (v, elems) = join(q("nextCid + 0"), V::Int(3));
+        assert!(matches!(v, Some(V::Ite(c, ..)) if c == "c"));
+        assert_eq!(elems.len(), 1);
+    }
+
+    /// A conditional value whose condition reads a branch `val` names it.
+    #[test]
+    fn local_free_looks_into_conditions() {
+        let locals = vec!["f1".to_string()];
+        let ite = |c: &str| V::Ite(c.into(), Th::done(V::Int(1)), Th::done(V::Int(2)));
+        assert!(!local_free(&forced, &ite("(f1.tag > 0)"), &locals, 8));
+        assert!(local_free(&forced, &ite("(f12.tag > 0)"), &locals, 8));
+        assert!(!local_free(&forced, &ite("c"), &locals, 0), "out of depth counts as naming");
+    }
+
+    #[test]
+    fn is_ok_val_matches_ok_and_digits_only() {
+        assert!(is_ok_val("ok12"));
+        assert!(!is_ok_val("ok"));
+        assert!(!is_ok_val("ok_12"));
+        assert!(!is_ok_val("okay1"));
+        assert!(!is_ok_val("j12"));
+    }
+
     #[test]
     fn names_matches_whole_words_only() {
         assert!(names("f12.tag", "f12"));
@@ -4549,6 +4650,8 @@ mod tests {
         assert_eq!(render_branch(&[], "L", "F"), "L");
     }
 
+    /// No guard-only merge when a branch has a `val` (a fetch, create or
+    /// archive) or more than one path.
     #[test]
     fn forks_with_effects_or_several_paths_do_not_merge() {
         let mut a = tx(&["pre", "c"]);

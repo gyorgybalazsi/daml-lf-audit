@@ -929,6 +929,13 @@ fn any_value_stops_recursion_over_an_unknown_text() {
     assert_eq!(paths, 6);
     let pick = action_block(&qnt, "Listing_Pick");
     assert!(pick.contains("count: 5 }") && pick.contains("count: 0 }"), "{pick}");
+    // The five merges nest, and each `ok` is written once: a fork's tuple
+    // `j` leaves out the `ok`s of the forks inside its branches, so the
+    // text does not double with each level.
+    let oks: Vec<&str> = pick.split("val ok").skip(1).map(|r| r.split(' ').next().unwrap()).collect();
+    let mut once = oks.clone();
+    once.dedup();
+    assert_eq!((oks.len(), once.len()), (5, 5), "{pick}");
 }
 
 /// Issue #33: a party list with an unknown branch, `if c then [] else
