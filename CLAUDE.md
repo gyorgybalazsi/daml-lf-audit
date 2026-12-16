@@ -165,6 +165,9 @@ npm only when Bun is missing.
   its check, `just test`, so renaming the job blocks every merge until the ruleset follows.
 - Demo: `just demo` runs setup, build, `check` and `quint`. It runs neither the tests nor
   `just vault`.
+- Diagrams: `just diagrams` rewrites `samples/diagrams/` (Mermaid lifecycles and counterexample
+  traces). A test compares them with `lfaudit`'s output, so a change to `diagram`, `trace` or to
+  what `quint` translates needs `just diagrams` and the updated files in the same PR.
 
 ## Licensing and reference
 

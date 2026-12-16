@@ -947,3 +947,164 @@ fn any_value_approximates_a_party_list_with_an_unknown_branch() {
         "{arch}"
     );
 }
+
+// ---- Mermaid diagrams (issue #41) ----
+
+/// `lfaudit` with these arguments must print exactly the checked-in file.
+fn assert_diagram(args: &[&str], file: &str) {
+    let (code, out) = run(args);
+    assert_eq!(code, 0, "lfaudit {args:?} failed");
+    let path = root().join(file);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(!out.is_empty(), "lfaudit {args:?} printed nothing");
+    assert_eq!(out, saved, "{file} differs from the generator's output: run `just diagrams`");
+}
+
+#[test]
+fn checked_in_diagrams_match_the_generator() {
+    let s = |p: PathBuf| p.to_string_lossy().into_owned();
+    let (sample, vault, approx) = (s(sample_dar()), s(vault_dar()), s(approx_dar()));
+    let (iface, imp) = (s(iface_dar()), s(impl_dar()));
+    assert_diagram(&["diagram", &sample], "samples/diagrams/sample.md");
+    assert_diagram(&["diagram", &vault, "--multi-party"], "samples/diagrams/vault.md");
+    assert_diagram(&["diagram", &approx], "samples/diagrams/approx.md");
+    assert_diagram(&["diagram", &approx, "--any-value"], "samples/diagrams/approx-any-value.md");
+    assert_diagram(&["diagram", &iface, "--with", &imp], "samples/diagrams/iface.md");
+    let traces = [
+        ("samples/quint/out", "noMintSloppyIou", "noMintSloppyIou", "sample", &sample),
+        ("samples/quint/out", "noMintSloppyIouBesidesDuplicate", "noMintSloppyIouBesidesDuplicate", "sample", &sample),
+        ("samples/quint/out", "noTheftSloppyIou-disclosed", "noTheftSloppyIou", "sample", &sample),
+        ("samples/vault/out", "Correct-neverEmptied", "neverEmptied", "vault", &vault),
+        ("samples/vault/out", "NoArchive-singleVault", "singleVault", "vault", &vault),
+    ];
+    for (dir, name, prop, model, dar) in traces {
+        let itf = s(root().join(format!("{dir}/{name}.itf.json")));
+        let title = format!("{model}: {name}");
+        assert_diagram(
+            &["trace", &itf, "--dar", dar, "--violation", prop, "--title", &title],
+            &format!("samples/diagrams/traces/{name}.md"),
+        );
+    }
+}
+
+/// The Mermaid class of each choice node: choice name -> class.
+fn choice_classes(md: &str) -> std::collections::BTreeMap<String, String> {
+    md.lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            let rest = l.split_once("([\"")?.1;
+            let name = rest.split("<br/>").next()?.to_string();
+            let class = l.rsplit_once(":::")?.1.to_string();
+            Some((name, class))
+        })
+        .collect()
+}
+
+#[test]
+fn diagram_colours_each_choice_as_the_quint_report_does() {
+    let approx = approx_dar();
+    let approx = approx.to_str().unwrap();
+    let sample = sample_dar();
+    let sample = sample.to_str().unwrap();
+    for args in [vec![sample], vec![approx], vec![approx, "--any-value"]] {
+        let mut d = vec!["diagram"];
+        d.extend(&args);
+        let (_, md) = run(&d);
+        let classes = choice_classes(&md);
+        let mut q = vec!["quint", "--report"];
+        q.extend(&args);
+        let rep = report(&q);
+        let approximated = actions(&rep, "approximated");
+        let mut checked = 0;
+        for (key, class) in [("translated", "modelled"), ("dropped", "dropped")] {
+            for a in actions(&rep, key) {
+                // Template choices only (`T.C`); `T.I.C` and creates are checked elsewhere.
+                let parts: Vec<&str> = a.split('.').collect();
+                if parts.len() != 2 || parts[1] == "Archive" || a.starts_with("create ") {
+                    continue;
+                }
+                let want = if approximated.contains(&a) { "approx" } else { class };
+                assert_eq!(
+                    classes.get(parts[1]).map(String::as_str),
+                    Some(want),
+                    "{a} in {args:?}:\n{md}"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 3, "too few choices checked for {args:?}");
+    }
+}
+
+#[test]
+fn diagram_shows_why_a_choice_is_left_out() {
+    let (_, md) = run(&["diagram", approx_dar().to_str().unwrap()]);
+    // `Many` has more than 64 paths, so `lfaudit quint` drops it even with --any-value.
+    assert!(md.contains("C8([\"Many<br/>controller: guardian\"]):::dropped"), "{md}");
+    assert!(
+        md.contains("| `Locker` | `Many` (consuming) | controller: guardian | create Approx:Payout | **left out**: more than 64 paths |"),
+        "{md}"
+    );
+    let (_, md) = run(&["diagram", approx_dar().to_str().unwrap(), "--any-value"]);
+    assert!(md.contains("C8([\"Many<br/>controller: guardian\"]):::dropped"), "{md}");
+    assert!(md.contains("Prune<br/>controller: owner\"]):::approx"), "{md}");
+    assert!(md.contains("in the model with unknown values"), "{md}");
+}
+
+#[test]
+fn diagram_draws_what_each_choice_does() {
+    let (_, md) = run(&["diagram", sample_dar().to_str().unwrap()]);
+    for needle in [
+        // Duplicate leaves its contract active and creates another: the planted mint.
+        "T4 -.->|non-consuming| C5",
+        "C5 -->|creates| T4",
+        "C5([\"Duplicate<br/>controller: owner\"])",
+        // Merge fetches and archives a second SloppyIou.
+        "C7 -->|archives| T4",
+        "C7 -.->|fetches| T4",
+        "T1 -. implements .-> I9",
+        "Redeem<br/>controller: arg.actor",
+        "<b>Iou</b><br/>signatory: issuer<br/>observer: owner",
+    ] {
+        assert!(md.contains(needle), "missing {needle}:\n{md}");
+    }
+    assert!(!md.contains("([\"Archive<br/>"), "Archive choices are drawn:\n{md}");
+}
+
+#[test]
+fn trace_shows_submitters_actions_and_contracts() {
+    let itf = root().join("samples/quint/out/noMintSloppyIou.itf.json");
+    let (code, md) = run(&["trace", itf.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    // Without the DAR, Numeric amounts stay fixed-point ints of the model.
+    assert!(md.contains("P_bank->>L: 2. SloppyIou.Duplicate"), "{md}");
+    assert!(md.contains("amount: 100000000000"), "{md}");
+    assert!(!md.contains("violated"), "{md}");
+    let (_, md) = run(&[
+        "trace",
+        itf.to_str().unwrap(),
+        "--dar",
+        sample_dar().to_str().unwrap(),
+        "--violation",
+        "noMintSloppyIou",
+    ]);
+    assert!(md.contains("+ SloppyIou #35;1 {issuer: bob, owner: bank, amount: 10}"), "{md}");
+    assert!(md.contains("❌ noMintSloppyIou is violated in this state"), "{md}");
+    // Multi-party: both submitters of the vault deposit.
+    let itf = root().join("samples/vault/out/Correct-neverEmptied.itf.json");
+    let (_, md) = run(&["trace", itf.to_str().unwrap()]);
+    assert!(md.contains("P_alice->>L: 1. Vault.Vault_Deposit (with bank)"), "{md}");
+    assert!(md.contains("its submitters and the action"), "{md}");
+}
+
+#[test]
+fn trace_of_something_else_is_an_error() {
+    let (code, _) = run(&["trace", root().join("Cargo.toml").to_str().unwrap()]);
+    assert_ne!(code, 0);
+    // JSON, but not a trace.
+    let json = std::env::temp_dir().join(format!("lfaudit-not-a-trace-{}.json", std::process::id()));
+    std::fs::write(&json, r#"{"vars": []}"#).unwrap();
+    let (code, out) = run(&["trace", json.to_str().unwrap()]);
+    std::fs::remove_file(&json).unwrap();
+    assert_ne!(code, 0, "{out}");
+}

@@ -6,11 +6,14 @@
 //! * [`ctx`]: undoing string/type/expression interning
 //! * [`pretty`]: a re-implementation of `damlc inspect`
 //! * [`audit`]: security checks
+//! * [`quint`]: the Quint model generator
+//! * [`diagram`]: Mermaid diagrams of the model and of Quint traces
 
 pub mod archive;
 pub mod audit;
 pub mod ctx;
 pub mod dar;
+pub mod diagram;
 pub mod pretty;
 pub mod quint;
 

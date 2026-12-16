@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use archive::LoadedPackage;
 use clap::{Parser, Subcommand};
-use daml_lf_audit::{archive, audit, dar, pretty, quint};
+use daml_lf_audit::{archive, audit, dar, diagram, pretty, quint};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
@@ -90,6 +90,108 @@ enum Cmd {
         #[arg(long)]
         report: bool,
     },
+    /// Draw the main package's contract lifecycle as a Mermaid flowchart
+    /// (Markdown), coloured by what `quint` with the same options models.
+    Diagram {
+        file: PathBuf,
+        #[arg(long, value_delimiter = ',', default_value = "alice,bob,bank")]
+        parties: Vec<String>,
+        #[arg(
+            long,
+            value_delimiter = ',',
+            allow_hyphen_values = true,
+            default_value = "0,10,100"
+        )]
+        amounts: Vec<String>,
+        /// As for `quint`.
+        #[arg(long)]
+        multi_party: bool,
+        /// As for `quint`: colour the choices by the `--any-value` model.
+        #[arg(long)]
+        any_value: bool,
+        /// As for `quint`.
+        #[arg(long = "with", value_name = "DAR", value_delimiter = ',')]
+        with: Vec<PathBuf>,
+        /// Write the Markdown here instead of stdout.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// Draw an ITF trace of a model `quint` generated (`quint run
+    /// --out-itf`) as a Mermaid sequence diagram (Markdown).
+    Trace {
+        itf: PathBuf,
+        /// The DAR the model came from (with the same `--with` DARs), to
+        /// show Numeric fields as decimals.
+        #[arg(long)]
+        dar: Option<PathBuf>,
+        #[arg(long = "with", value_name = "DAR", value_delimiter = ',')]
+        with: Vec<PathBuf>,
+        /// The property the trace's last state violates, to mark it.
+        #[arg(long)]
+        violation: Option<String>,
+        /// A heading for the document.
+        #[arg(long)]
+        title: Option<String>,
+        /// Write the Markdown here instead of stdout.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+}
+
+/// Loads `file` and the `--with` DARs, generates the Quint model on a
+/// thread with a big stack (the evaluator recurses through daml-stdlib),
+/// and hands the world, the main package and the model to `f`.
+fn with_model<T: Send + 'static>(
+    file: &Path,
+    with: &[PathBuf],
+    mut opts: quint::Options,
+    f: impl for<'a> FnOnce(&audit::World<'a>, &'a LoadedPackage, Result<quint::Output, String>) -> T
+        + Send
+        + 'static,
+) -> Result<T> {
+    let mut l = load(file)?;
+    for w in with {
+        let extra = load(w)?;
+        for p in extra.pkgs {
+            if !l.pkgs.iter().any(|q| q.id == p.id) {
+                l.pkgs.push(p);
+            }
+        }
+        opts.with.push(
+            w.file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        );
+    }
+    opts.source = file
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    std::thread::Builder::new()
+        .stack_size(512 << 20)
+        .spawn(move || {
+            let world = audit::World::new(&l.pkgs, &l.main_id);
+            let main = l
+                .pkgs
+                .iter()
+                .find(|p| p.id == l.main_id)
+                .expect("main package");
+            let o = quint::generate(&world, main, &opts);
+            f(&world, main, o)
+        })?
+        .join()
+        .map_err(|_| anyhow::anyhow!("quint generator panicked"))
+}
+
+fn write_or_print(out: &Option<PathBuf>, text: &str) -> Result<()> {
+    match out {
+        Some(path) => {
+            std::fs::write(path, text)?;
+            eprintln!("wrote {}", path.display());
+        }
+        None => print!("{text}"),
+    }
+    Ok(())
 }
 
 struct Loaded {
@@ -406,6 +508,74 @@ fn main() -> Result<()> {
             for (what, why) in &skipped {
                 eprintln!("not translated: {what}: {why}");
             }
+        }
+        Cmd::Diagram {
+            file,
+            parties,
+            amounts,
+            multi_party,
+            any_value,
+            with,
+            out,
+        } => {
+            let opts = quint::Options {
+                parties,
+                amounts,
+                source: String::new(),
+                multi_party,
+                any_value,
+                with: vec![],
+            };
+            let text = with_model(&file, &with, opts, |w, main, o| {
+                o.map(|o| diagram::lifecycle(w, main, &o))
+            })?
+            .map_err(|e| anyhow::anyhow!(e))?;
+            write_or_print(&out, &text)?;
+        }
+        Cmd::Trace {
+            itf,
+            dar,
+            with,
+            violation,
+            title,
+            out,
+        } => {
+            let trace: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(&itf).with_context(|| format!("reading {}", itf.display()))?,
+            )
+            .with_context(|| format!("{} is not JSON", itf.display()))?;
+            let templates = match &dar {
+                None => Default::default(),
+                Some(d) => {
+                    let opts = quint::Options {
+                        parties: vec!["alice".into()],
+                        amounts: vec!["0".into()],
+                        source: String::new(),
+                        multi_party: false,
+                        any_value: false,
+                        with: vec![],
+                    };
+                    with_model(d, &with, opts, |_, _, o| {
+                        o.map(|o| {
+                            o.templates
+                                .iter()
+                                .map(|t| (t.name.clone(), diagram::TemplateInfo::from(t)))
+                                .collect::<std::collections::BTreeMap<_, _>>()
+                        })
+                    })?
+                    .map_err(|e| anyhow::anyhow!(e))?
+                }
+            };
+            let text = diagram::trace(
+                &trace,
+                &diagram::TraceOptions {
+                    templates,
+                    violation,
+                    title,
+                },
+            )
+            .map_err(|e| anyhow::anyhow!(e))?;
+            write_or_print(&out, &text)?;
         }
     }
     Ok(())

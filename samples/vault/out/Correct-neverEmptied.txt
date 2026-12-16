@@ -1,0 +1,172 @@
+An example execution:
+
+[State 0]
+{
+  Share_acs: Map(),
+  Token_acs:
+    Map(
+      1 ->
+        {
+          amount: 1000000000000,
+          issuer: "bank",
+          owner: "alice",
+          symbol: "USD"
+        },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "bob", symbol: "USD" }
+    ),
+  VaultAlwaysSplit_acs: Map(),
+  VaultNoArchive_acs: Map(),
+  Vault_acs:
+    Map(
+      0 ->
+        {
+          deposited: 0,
+          issuer: "bank",
+          operator: "bank",
+          shares: 0,
+          symbol: "USD"
+        }
+    ),
+  lastAction: "init",
+  lastActor: "",
+  lastActors: Set(),
+  nextCid: 10,
+  prev_Share_acs: Map(),
+  prev_Token_acs:
+    Map(
+      1 ->
+        {
+          amount: 1000000000000,
+          issuer: "bank",
+          owner: "alice",
+          symbol: "USD"
+        },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "bob", symbol: "USD" }
+    ),
+  prev_VaultAlwaysSplit_acs: Map(),
+  prev_VaultNoArchive_acs: Map(),
+  prev_Vault_acs:
+    Map(
+      0 ->
+        {
+          deposited: 0,
+          issuer: "bank",
+          operator: "bank",
+          shares: 0,
+          symbol: "USD"
+        }
+    )
+}
+
+[State 1]
+{
+  Share_acs:
+    Map(12 -> { holder: "alice", operator: "bank", units: 1000000000000 }),
+  Token_acs:
+    Map(
+      10 ->
+        { amount: 1000000000000, issuer: "bank", owner: "bank", symbol: "USD" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "bob", symbol: "USD" }
+    ),
+  VaultAlwaysSplit_acs: Map(),
+  VaultNoArchive_acs: Map(),
+  Vault_acs:
+    Map(
+      11 ->
+        {
+          deposited: 1000000000000,
+          issuer: "bank",
+          operator: "bank",
+          shares: 1000000000000,
+          symbol: "USD"
+        }
+    ),
+  lastAction: "Vault.Vault_Deposit",
+  lastActor: "alice",
+  lastActors: Set("alice", "bank"),
+  nextCid: 13,
+  prev_Share_acs: Map(),
+  prev_Token_acs:
+    Map(
+      1 ->
+        {
+          amount: 1000000000000,
+          issuer: "bank",
+          owner: "alice",
+          symbol: "USD"
+        },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "bob", symbol: "USD" }
+    ),
+  prev_VaultAlwaysSplit_acs: Map(),
+  prev_VaultNoArchive_acs: Map(),
+  prev_Vault_acs:
+    Map(
+      0 ->
+        {
+          deposited: 0,
+          issuer: "bank",
+          operator: "bank",
+          shares: 0,
+          symbol: "USD"
+        }
+    )
+}
+
+[State 2]
+{
+  Share_acs: Map(),
+  Token_acs:
+    Map(
+      13 ->
+        {
+          amount: 1000000000000,
+          issuer: "bank",
+          owner: "alice",
+          symbol: "USD"
+        },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "bob", symbol: "USD" }
+    ),
+  VaultAlwaysSplit_acs: Map(),
+  VaultNoArchive_acs: Map(),
+  Vault_acs:
+    Map(
+      14 ->
+        {
+          deposited: 0,
+          issuer: "bank",
+          operator: "bank",
+          shares: 0,
+          symbol: "USD"
+        }
+    ),
+  lastAction: "Vault.Vault_Withdraw",
+  lastActor: "bank",
+  lastActors: Set("alice", "bank"),
+  nextCid: 15,
+  prev_Share_acs:
+    Map(12 -> { holder: "alice", operator: "bank", units: 1000000000000 }),
+  prev_Token_acs:
+    Map(
+      10 ->
+        { amount: 1000000000000, issuer: "bank", owner: "bank", symbol: "USD" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "bob", symbol: "USD" }
+    ),
+  prev_VaultAlwaysSplit_acs: Map(),
+  prev_VaultNoArchive_acs: Map(),
+  prev_Vault_acs:
+    Map(
+      11 ->
+        {
+          deposited: 1000000000000,
+          issuer: "bank",
+          operator: "bank",
+          shares: 1000000000000,
+          symbol: "USD"
+        }
+    )
+}
+
+[violation] Found an issue (40ms at 25 traces/second).
+  ❌ neverEmptied
+Use --verbosity=3 to show executions.
+error: Invariant violated

@@ -19,7 +19,9 @@ This repo shows it with:
   - runs security checks on the compiled code, with no access to source,
   - generates a **Quint state machine** from the compiled choices, so a model
     checker can look for counterexamples to properties such as "no party but
-    the issuer can increase the issuer's supply" (section 5).
+    the issuer can increase the issuer's supply" (section 5),
+  - draws the contract lifecycle and Quint's counterexamples as Mermaid
+    diagrams (section 6).
 * **`samples/sdk-3.7.1`**: the DAR built with Daml SDK 3.7.1 (`dpm` 1.1.1) and
   the real `damlc inspect` / `inspect-dar` output captured on the same machine,
   used by the tests.
@@ -738,7 +740,84 @@ fixing them helps both modes. Interface choices (48 of 101 translated) and
 archives have the same reasons, with `AnyValue` the largest group among
 interface choices (23).
 
-## 6. Reproducing the sample
+## 6. Diagrams of the model and its counterexamples
+
+`lfaudit` draws two kinds of [Mermaid](https://mermaid.js.org) diagram, as
+Markdown that GitHub, Obsidian and most Markdown viewers render
+([#41](https://github.com/gyorgybalazsi/daml-lf-audit/issues/41)):
+
+* **`lfaudit diagram <dar>`: the contract lifecycle.** A flowchart of the
+  main package: one box per template (with its signatories and observers),
+  per interface, and per choice (with its controllers). A thick arrow into a
+  choice means it consumes its contract, a dotted one that it leaves it
+  active; arrows out of a choice show what it creates, exercises, archives
+  and fetches, directly or through any function it calls (the same effects
+  `lfaudit check` lists). Each box is coloured by what `lfaudit quint` does
+  with it under the same options (`--multi-party`, `--any-value`, `--with`):
+  green in the model, yellow in the model with unknown values, red and dashed
+  left out, so the model checker never runs it. A table under the diagram
+  gives each left-out choice's reason.
+* **`lfaudit trace <itf.json> [--dar <dar>]`: one Quint run.** A sequence
+  diagram of an ITF trace (the JSON trace `quint run --out-itf` writes): each
+  step is a transaction from its submitters to the ledger, with a note of the
+  contracts it archived (`−`) and created (`+`). With `--dar`, Numeric fields
+  show as decimals instead of the model's fixed-point ints, and
+  `--violation <property>` marks the state that breaks the property.
+
+The lifecycle is a flowchart, not a Mermaid state diagram: a state diagram
+moves one thing from one state to one state, so it cannot draw `Split`, which
+consumes one IOU and creates two, or `Duplicate`, which keeps its IOU and
+creates another, which is the bug.
+
+`just diagrams` ([`scripts/diagrams.nu`](scripts/diagrams.nu)) writes the
+lifecycle of every sample DAR and a sequence diagram of every checked-in
+counterexample to [`samples/diagrams/`](samples/diagrams), and of every
+counterexample `just quint` and `just vault` left in `target/` to
+`target/diagrams/`. The tests fail when the checked-in diagrams differ from
+what the tool writes. The lifecycles:
+[sample](samples/diagrams/sample.md), [vault](samples/diagrams/vault.md),
+[interfaces](samples/diagrams/iface.md), and the approximation fixture
+[without](samples/diagrams/approx.md) and
+[with `--any-value`](samples/diagrams/approx-any-value.md), which shows
+left-out choices.
+
+The redemption by a party that was only shown the contract (section 5), as
+`lfaudit trace` draws it:
+
+```mermaid
+sequenceDiagram
+  participant P_alice as alice
+  participant P_bank as bank
+  participant L as Ledger
+  Note over P_alice,L: start: no contracts
+  P_alice->>L: 1. create SloppyIou
+  Note over L: + SloppyIou #35;0 {issuer: alice, owner: bank, amount: 100}
+  P_bank->>L: 2. SloppyIou.Reassign
+  Note over L: − SloppyIou #35;0 {issuer: alice, owner: bank, amount: 100}<br/>+ SloppyIou #35;1 {issuer: alice, owner: alice, amount: 100}
+  rect rgb(253, 231, 233)
+  P_bank->>L: 3. SloppyIou.Redeem
+  Note over L: − SloppyIou #35;1 {issuer: alice, owner: alice, amount: 100}
+  Note over P_alice,L: ❌ noTheftSloppyIou is violated in this state
+  end
+```
+
+What the diagrams leave out:
+
+* **Parties are read, not computed.** A box names the payload fields
+  (`owner`), choice argument fields (`arg.actor`), interface view fields
+  (`view.holder`) and interface methods (`getOwner(this)`) its party
+  expression reads. Anything else, such as a literal or a list the code
+  builds, shows as `computed`; `lfaudit check` prints the full expression.
+* **Arrows say what a choice can do, not when.** They come from every
+  `create`, `exercise` and `fetch` reachable in the choice body, whatever
+  branch it sits in. The Quint model holds the conditions.
+* **Every template's `Archive` choice** is left out of the drawing.
+* **Large packages do not fit yet.** Mermaid refuses a diagram past its size
+  limits (by default 500 edges and 50,000 characters), so a package with a
+  few hundred choices needs splitting
+  ([#42](https://github.com/gyorgybalazsi/daml-lf-audit/issues/42)).
+
+## 7. Reproducing the sample
 
 On a machine with `dpm` (SDK 3.7.1):
 
@@ -768,6 +847,8 @@ lfaudit inspect  <dar|dalf> [--package NAME|ID] [--detail -2..1] [--width N]
 lfaudit raw      <dar|dalf> [--package NAME|ID] [--envelope]
 lfaudit check    <dar|dalf> [--all] [--json] [--fail-on SEVERITY]
 lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--with DAR,...] [--report] [-o FILE]
+lfaudit diagram  <dar|dalf> [the same model options as quint] [-o FILE]
+lfaudit trace    <itf.json> [--dar DAR] [--with DAR,...] [--violation PROPERTY] [--title TEXT] [-o FILE]
 ```
 
 The protos are compiled at build time by [`protox`](https://crates.io/crates/protox)

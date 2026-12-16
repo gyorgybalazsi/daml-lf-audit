@@ -1,0 +1,126 @@
+An example execution:
+
+[State 0]
+{
+  Share_acs: Map(),
+  Token_acs:
+    Map(
+      1 ->
+        {
+          amount: 1000000000000,
+          issuer: "bank",
+          owner: "alice",
+          symbol: "USD"
+        },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "bob", symbol: "USD" }
+    ),
+  VaultAlwaysSplit_acs: Map(),
+  VaultNoArchive_acs:
+    Map(
+      0 ->
+        {
+          deposited: 0,
+          issuer: "bank",
+          operator: "bank",
+          shares: 0,
+          symbol: "USD"
+        }
+    ),
+  Vault_acs: Map(),
+  lastAction: "init",
+  lastActor: "",
+  lastActors: Set(),
+  nextCid: 10,
+  prev_Share_acs: Map(),
+  prev_Token_acs:
+    Map(
+      1 ->
+        {
+          amount: 1000000000000,
+          issuer: "bank",
+          owner: "alice",
+          symbol: "USD"
+        },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "bob", symbol: "USD" }
+    ),
+  prev_VaultAlwaysSplit_acs: Map(),
+  prev_VaultNoArchive_acs:
+    Map(
+      0 ->
+        {
+          deposited: 0,
+          issuer: "bank",
+          operator: "bank",
+          shares: 0,
+          symbol: "USD"
+        }
+    ),
+  prev_Vault_acs: Map()
+}
+
+[State 1]
+{
+  Share_acs:
+    Map(12 -> { holder: "alice", operator: "bank", units: 1000000000000 }),
+  Token_acs:
+    Map(
+      10 ->
+        { amount: 1000000000000, issuer: "bank", owner: "bank", symbol: "USD" },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "bob", symbol: "USD" }
+    ),
+  VaultAlwaysSplit_acs: Map(),
+  VaultNoArchive_acs:
+    Map(
+      0 ->
+        {
+          deposited: 0,
+          issuer: "bank",
+          operator: "bank",
+          shares: 0,
+          symbol: "USD"
+        },
+      11 ->
+        {
+          deposited: 1000000000000,
+          issuer: "bank",
+          operator: "bank",
+          shares: 1000000000000,
+          symbol: "USD"
+        }
+    ),
+  Vault_acs: Map(),
+  lastAction: "VaultNoArchive.VaultNoArchive_Deposit",
+  lastActor: "alice",
+  lastActors: Set("alice", "bank"),
+  nextCid: 13,
+  prev_Share_acs: Map(),
+  prev_Token_acs:
+    Map(
+      1 ->
+        {
+          amount: 1000000000000,
+          issuer: "bank",
+          owner: "alice",
+          symbol: "USD"
+        },
+      2 -> { amount: 100000000000, issuer: "bank", owner: "bob", symbol: "USD" }
+    ),
+  prev_VaultAlwaysSplit_acs: Map(),
+  prev_VaultNoArchive_acs:
+    Map(
+      0 ->
+        {
+          deposited: 0,
+          issuer: "bank",
+          operator: "bank",
+          shares: 0,
+          symbol: "USD"
+        }
+    ),
+  prev_Vault_acs: Map()
+}
+
+[violation] Found an issue (33ms at 30 traces/second).
+  ❌ singleVault
+Use --verbosity=3 to show executions.
+error: Invariant violated
