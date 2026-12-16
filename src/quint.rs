@@ -2584,6 +2584,8 @@ impl<'w, 'a> Gen<'w, 'a> {
                         // A conditional list with an unknown branch, such as
                         // `if c then [] else <unknown>` (Splice's parties
                         // read from metadata): the whole rest is unknown.
+                        // Any other reason that is not a limit is treated
+                        // the same way, as `to_q_or_any` does for values.
                         Err(r) => {
                             tx.steps.truncate(mark);
                             return self.any_parties(tx, out, r);
@@ -2608,10 +2610,12 @@ impl<'w, 'a> Gen<'w, 'a> {
     }
 
     /// The parties `out` and an unknown rest: with --any-value, any
-    /// non-empty set of parties joins them. The rest may really be empty,
-    /// but `out` united with one of its own parties covers that, and an
-    /// empty party list with no `out` (no signatory or controller) aborts
-    /// in Daml anyway.
+    /// non-empty set of parties joins them. The rest may really be empty:
+    /// with a non-empty `out`, a set of one of its own parties covers that.
+    /// With an empty `out`, an empty list of signatories or controllers
+    /// aborts in Daml anyway, and empty observers are covered because
+    /// `stakeholders` unites the observers with the non-empty signatories,
+    /// so the set may be one of the signatories.
     fn any_parties(&self, tx: &mut Tx, out: Vec<String>, r: String) -> R<String> {
         let any = "PARTIES.powerset().exclude(Set(Set()))".to_string();
         let Some(ps) = self.any_of(tx, any, &r) else {

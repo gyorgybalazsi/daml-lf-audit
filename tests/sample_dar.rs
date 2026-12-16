@@ -931,8 +931,8 @@ fn any_value_approximates_a_party_list_with_an_unknown_branch() {
     let dropped: Vec<&str> =
         rep["dropped"].as_array().unwrap().iter().map(|d| d["action"].as_str().unwrap()).collect();
     assert!(dropped.contains(&"Shared.Archive"), "{rep}");
-    // --any-value: kept, with the observers as the signatory and any
-    // non-empty set of parties.
+    // --any-value: kept, with the stakeholders as the signatory united with
+    // any non-empty set of parties.
     let (code, qnt) = run(&["quint", "--any-value", dar]);
     assert_eq!(code, 0);
     let arch = action_block(&qnt, "Shared_Archive");

@@ -444,7 +444,8 @@ nondeterministic boolean, and a `case` on an unknown value that decides which
 update runs may take any of its alternatives. A list of signatories,
 observers or controllers whose rest is unknown, even in only one branch of an
 `if` (Splice reads extra executors from a metadata text this way), becomes the
-known parties plus any non-empty set of parties. Within the model's finite
+known parties plus any non-empty set of parties; so does a list whose
+translation fails for any other reason that is not a limit. Within the model's finite
 domains (`PARTIES`, `AMOUNTS`, `NUMS`, `TIMES`, any contract id so far,
 lists of at most 2 elements and maps of at most 1 entry) the model can then do
 everything the ledger can, and possibly more, so Quint may report false
