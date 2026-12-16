@@ -85,3 +85,11 @@ template Board
       controller members
       do
         pure ()
+
+-- Signatories from a list field: an empty signatory list aborts in Daml, so
+-- creating a Crew needs at least one member (issue #37).
+template Crew
+  with
+    members : [Party]
+  where
+    signatory members

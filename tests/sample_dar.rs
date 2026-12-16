@@ -950,18 +950,29 @@ fn any_value_approximates_a_party_list_with_an_unknown_branch() {
 
 /// Issue #37: observers may be an empty list, so a symbolic observer list
 /// must not make the action require a non-empty set. Signatories and
-/// controllers may not be empty, so a symbolic controller list keeps that
-/// guard.
+/// controllers may not be empty, so symbolic signatory and controller lists
+/// keep that guard. Checked as model text, in both modes.
 #[test]
 fn an_empty_observer_list_does_not_disable_the_action() {
     let dar = meta_dar();
-    let (code, qnt) = run(&["quint", dar.to_str().unwrap()]);
-    assert_eq!(code, 0);
-    let members = "Board_acs.get(self).members.foldl(Set(), (ps_";
-    let arch = action_block(&qnt, "Board_Archive");
-    assert!(arch.contains(members), "{arch}");
-    assert!(!arch.contains("!= Set())"), "{arch}");
-    let clear = action_block(&qnt, "Board_Clear");
-    let guard = clear.lines().find(|l| l.contains("!= Set())")).unwrap_or_else(|| panic!("{clear}"));
-    assert!(guard.contains(".members.foldl(Set(), "), "{clear}");
+    for mode in [None, Some("--any-value")] {
+        let mut args = vec!["quint"];
+        args.extend(mode);
+        args.push(dar.to_str().unwrap());
+        let (code, qnt) = run(&args);
+        assert_eq!(code, 0);
+        let members = "Board_acs.get(self).members.foldl(Set(), (ps_";
+        let arch = action_block(&qnt, "Board_Archive");
+        assert!(arch.contains(members), "{arch}");
+        assert!(!arch.contains("!= Set())"), "{arch}");
+        let guarded = |name: &str| {
+            let block = action_block(&qnt, name);
+            let guard =
+                block.lines().find(|l| l.contains("!= Set())")).unwrap_or_else(|| panic!("{block}"));
+            assert!(guard.contains(".members.foldl(Set(), "), "{block}");
+        };
+        // Controllers (Board.Clear) and signatories (create Crew).
+        guarded("Board_Clear");
+        guarded("create_Crew");
+    }
 }
