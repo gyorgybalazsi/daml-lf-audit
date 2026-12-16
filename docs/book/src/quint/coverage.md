@@ -1,0 +1,42 @@
+# Splice coverage: the plan to 355 choices
+
+With `--any-value`, and every other Splice DAR given with `--with`, 120 of
+Splice's 355 business choices are still dropped. An interface choice of an
+interface package counts as translated when at least one implementer's copy
+of it is; the model then has those copies only, not every implementer's.
+Each reason has an issue:
+
+| Business choices | Why they are dropped | Plan |
+|---|---|---|
+| 38 | More than 64 paths: forks that #46 cannot merge, mostly an `if` that builds lists of different lengths, and forks inside a branch with several paths | Not yet planned: needs typed Quint values for a merged list |
+| 24 | The evaluator's step budget runs out, mostly in `DA.Map` code and long lambdas | Summarise the expensive functions ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)) |
+| 20 | A value of the recursive type `AnyValue` | Approximate it with a placeholder ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) |
+| 9 | The builtin `INT64_TO_TEXT` (`show` on an `Int`) | Translate it ([#50](https://github.com/gyorgybalazsi/daml-lf-audit/issues/50)) |
+| 3 | `if c then x else error ...` inside an expression | Translate exactly, as a guard on `c` ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)) |
+| 24 | Smaller gaps: expressions too large, templates whose payload is not a record, comparing text, sorting a list of unknown length, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
+| 2 | An interface no Splice DAR implements (`splice-api-token-burn-mint-v1`) | None: there is nothing to model |
+
+Reading implementers from other DARs
+([#26](https://github.com/gyorgybalazsi/daml-lf-audit/issues/26)) unblocked 64
+choices, but most of them then met the next limit: it added 21, and lost 2
+that were translated before (`WalletAppInstall_TransferInstruction_Reject` and
+`_Withdraw` in `splice-wallet`, now dropped for `AnyValue` in a newly loaded
+implementer), a net 19. Stopping recursion over unknown lists
+([#28](https://github.com/gyorgybalazsi/daml-lf-audit/issues/28)) took 16
+choices off the budget, but all 16 then met the next gap (13 in #33, 3 in
+#29), so the count stayed at 229. Party lists with an unknown branch
+([#33](https://github.com/gyorgybalazsi/daml-lf-audit/issues/33), Splice's
+extra executors read from metadata) then took 13 off the list: one is
+translated, and the other 12 meet the next gap, which also reorders the
+reasons of a few others, so the count is 230. Merging paths whose branches
+only check something ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27))
+took 8 off the path limit and translated 5 more (235); of the other 3, 2 now
+exhaust the budget and 1 is too large. Merging branches that change the
+ledger ([#46](https://github.com/gyorgybalazsi/daml-lf-audit/issues/46)) took
+10 more off the path limit, but none is translated yet: 7 stop at
+`INT64_TO_TEXT`, 2 at sorting a list of unknown length and 1 at the budget. It also cut the paths of the choices already
+translated with `--any-value` by a fifth (6,933 to 5,476). Paths and budget are now 62 of the 120, so they decide
+how far coverage gets. They are limits of the translator itself, so
+fixing them helps both modes. Interface choices (55 of 101 translated) and
+archives have the same reasons, with `AnyValue` the largest group among
+interface choices (25).

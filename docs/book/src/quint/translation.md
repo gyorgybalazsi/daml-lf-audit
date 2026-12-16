@@ -1,0 +1,100 @@
+# From the DAR to a Quint model
+
+`lfaudit check` says what a choice *may* do. `lfaudit quint` turns the compiled
+choices into a [Quint](https://quint-lang.org) state machine. A model checker
+can then search for a sequence of transactions that breaks a property you
+write.
+
+```
+lfaudit quint samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar -o samples/quint/dar_audit_sample.qnt
+```
+
+## How it works
+
+Choice bodies are not translated statement by statement,
+because damlc 3.x lifts them into `$$sc_…` helpers and type-class dictionaries
+([What compilation does to your code](../daml-lf/inspect.md#what-compilation-does-to-your-code)). Instead, a small **symbolic evaluator** runs the Daml-LF:
+
+* The contract and the choice argument are Quint expressions
+  (`SloppyIou_acs.get(self)`, `a_other`).
+* Every call is followed into the lifted helpers and into `daml-stdlib`,
+  which damlc compiles into the DAR. That covers `assertMsg` and its
+  dictionaries, `fromSomeNote`, `debug`, `archive`, `+` on `Numeric` and the
+  rest.
+* What comes out is one or more *paths* per choice. Each path is a list of
+  guards plus the final contract maps:
+  * the controllers authorized,
+  * `ensure` holding,
+  * each `assert` holding,
+  * every fetched or exercised contract being active,
+  * every created contract's signatories being among the authorizers.
+* A path that ends in an exception is dropped, because the ledger would
+  reject the transaction.
+
+The generated module has:
+
+* one record type and one `int -> T` contract map per template,
+* a `create_T` action per template,
+* one action per choice, with `self`, the submitting `actor` and every
+  argument field chosen nondeterministically,
+* `prev_…` copies of the maps and `lastActor` / `lastAction`, so a state
+  invariant can talk about a single transaction.
+
+## Types
+
+Payloads and choice arguments can use any serializable Daml type
+except interfaces:
+
+| Daml | Quint |
+|---|---|
+| `Party`, `Text` | `str` |
+| `Int` | `int` |
+| `Numeric n` (`Decimal` is `Numeric 10`) | `int` in fixed point: `n` stands for `n / SCALE`, `SCALE` = 10^10. `*`, `/` and rounding round half to even, like Daml. Nondeterministic values range over `NUMS`: every `--amounts` value, which may have decimals. A type or literal with more than 10 decimals is not translated |
+| `Time`, `Date` | `int`; `getTime` is a nondeterministic `now` from `TIMES` |
+| records (also nested, generic, tuples) | Quint records |
+| `Optional a` | `Set[a]` with at most one element |
+| `[a]`, `Map k v`, `TextMap v` | `List[a]`, `k -> v` |
+| variants, enums | Quint sum types, declared at the top of the module |
+| recursive types (such as `AnyValue`) | an opaque `str`: a choice that inspects one is not translated |
+
+Pattern matches on symbolic values become `if` chains over Quint operators
+(`size()`, `length()`, `match`), and `foldl`/`foldr` on a symbolic list become
+Quint `foldl`. Nondeterministic arguments are drawn from small domains: lists
+of up to 2 elements and maps of up to 1 entry.
+
+## What is left out
+
+Anything the evaluator can't model is listed at the top of the module as "not
+translated". That covers contract keys, caught exceptions, text building,
+numerics with more than 10 decimals and listing a map's keys
+([#4](https://github.com/gyorgybalazsi/daml-lf-audit/issues/4)).
+**The whole choice is then left out of the model.** Quint can't take a
+dropped choice, so it can miss a violation that goes through one. A clean
+result only covers the translated choices; always read the "not translated"
+list. [`--any-value`](any-value.md) approximates such values instead of
+dropping the choice.
+
+## An example: Merge
+
+The modelling assumptions are written out in the module's header comment.
+
+The SloppyIou Merge choice comes out like this (lightly trimmed):
+
+```
+action SloppyIou_Merge = {
+  nondet self = SloppyIou_acs.keys().oneOf()
+  nondet actor = PARTIES.oneOf()
+  nondet a_other = SloppyIou_acs.keys().oneOf()
+  all {
+    (DISCLOSED or Set(..issuer).union(Set(..owner)).contains(actor)),   // actor sees it
+    { val x22 = SloppyIou_acs.get(self)
+      all { Set(x22.owner).subseteq(Set(actor)),                          // controller owner
+      { val SloppyIou_23 = <SloppyIou_acs without self>                    // consuming
+        all { SloppyIou_23.keys().contains(a_other),                       // fetch other
+        { val f24 = SloppyIou_23.get(a_other)
+          all { <a stakeholder of f24 among {x22.issuer, x22.owner}>,
+                (DISCLOSED or <actor is a stakeholder of f24>),             // actor sees other
+          ...                                                              // archive other
+          { val c27 = { ...x22, amount: (x22.amount + f24.amount) }        // create merged
+            ... SloppyIou_acs' = SloppyIou_26.put(nextCid, c27) ...
+```
