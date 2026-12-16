@@ -419,6 +419,7 @@ fn arity(b: BF) -> Option<usize> {
         | BF::TextmapToList
         | BF::TextToParty
         | BF::PartyToText
+        | BF::Int64ToText
         | BF::NumericToInt64
         | BF::TimestampToUnixMicroseconds
         | BF::UnixMicrosecondsToTimestamp
@@ -1702,6 +1703,19 @@ impl<'w, 'a> Ev<'w, 'a> {
                     }
                 }
                 _ => V::Opaque("ROUND_NUMERIC to a symbolic or out-of-range scale".into()),
+            },
+            // INT64_TO_TEXT (`show` on an Int): "the decimal representation
+            // of the integer" (digital-asset/canton,
+            // community/daml-lf/spec/daml-lf-2.rst, INT64_TO_TEXT, read
+            // 2026-12-16), with a leading `-` when negative. Quint has no
+            // int-to-string, so the text of an unknown Int is unknown: an
+            // unknown value, which --any-value approximates where it is used
+            // (a `case` on it takes either way, a value of it any value of
+            // its type), never a placeholder text that a comparison could
+            // decide.
+            BF::Int64ToText => match &vs[0] {
+                Int(x) => Text(x.to_string()),
+                _ => V::Opaque("text of an unknown Int".into()),
             },
             BF::TimestampToUnixMicroseconds
             | BF::UnixMicrosecondsToTimestamp

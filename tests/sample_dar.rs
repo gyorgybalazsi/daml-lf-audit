@@ -1362,3 +1362,98 @@ fn merging_effects_does_not_change_quint_verdicts() {
     assert_eq!(merged, unmerged, "{invs:?}");
     assert_eq!(merged, [true, true, false, false, false, false, false, false], "{invs:?}");
 }
+
+fn show_dar() -> PathBuf {
+    root().join("samples/show/lfaudit-show-1.0.0.dar")
+}
+
+/// Issue #50: `show` on an Int (INT64_TO_TEXT). On a known Int the text is
+/// exact, signs and digits included, also through an `if`; on an unknown
+/// Int (Unknown, Compare, and Mixed, whose `if` has one known side) the
+/// choice is dropped by default and approximated with --any-value, where a
+/// decision on the text (Compare) takes either branch. A shown Int used only
+/// in a failure message is never computed, so Desk.Checked stays exact.
+#[test]
+fn show_on_an_int_is_exact_when_known() {
+    let dar = show_dar();
+    let dar = dar.to_str().unwrap();
+    let def = report(&["quint", "--report", dar]);
+    let unknown = |a: &str| serde_json::json!({"action": a, "reason": "text of an unknown Int"});
+    assert_eq!(
+        def["dropped"],
+        serde_json::json!([unknown("Desk.Unknown"), unknown("Desk.Compare"), unknown("Desk.Mixed")])
+    );
+    for a in ["Desk.Known", "Desk.Checked"] {
+        assert_eq!(paths_of(&def, a), Some(1), "{a} {def}");
+    }
+    let any = report(&["quint", "--report", "--any-value", dar]);
+    assert_eq!(any["dropped"], serde_json::json!([]));
+    let why = |a: &str| serde_json::json!({"action": a, "why": ["text of an unknown Int"]});
+    assert_eq!(
+        any["approximated"],
+        serde_json::json!([why("Desk.Unknown"), why("Desk.Compare"), why("Desk.Mixed")])
+    );
+    let (code, qnt) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    let known = action_block(&qnt, "Desk_Known");
+    assert!(
+        known.contains(r#"text: (if (a_flag) "k=7" else "k=-12"), meta: (if (a_flag) Map().put("k", "70") else Map().put("k", "-120"))"#),
+        "{known}"
+    );
+    let checked = action_block(&qnt, "Desk_Checked");
+    assert!(checked.contains("(a_n > 0),") && !checked.contains("any"), "{checked}");
+    let (code, qnt) = run(&["quint", "--any-value", dar]);
+    assert_eq!(code, 0);
+    // Compare's `if` on the unknown text is a nondeterministic boolean, not
+    // a comparison of a placeholder text that could decide it one way.
+    let compare = action_block(&qnt, "Desk_Compare");
+    assert!(compare.contains("if (anyb_") && !compare.contains("\"10\""), "{compare}");
+    assert!(!action_block(&qnt, "Desk_Checked").contains("any"));
+}
+
+/// Issue #50: Quint's verdicts on the `show` fixture (samples/show/props.qnt)
+/// with and without --any-value: the known texts are exact (knownOk), the
+/// failure message does not stop Checked (checkedOk), and each witness is
+/// violated, except that Unknown and Compare are unreachable where they are
+/// dropped. Both of Compare's branches are reachable with --any-value.
+#[test]
+fn show_verdicts_pin_the_known_texts() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let invs = [
+        "knownOk", "checkedOk", "noKnown7", "noKnownMinus12", "noChecked", "noUnknown", "noTen",
+        "noOther",
+    ];
+    for (tag, any) in [("default", false), ("any", true)] {
+        let dir = root().join("target/show-test").join(tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(root().join("samples/show/props.qnt"), dir.join("props.qnt")).unwrap();
+        let (dar, out) = (show_dar(), dir.join("show.qnt"));
+        let mut args = vec!["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
+        if any {
+            args.push("--any-value");
+        }
+        assert_eq!(run(&args).0, 0);
+        let held: Vec<bool> = invs
+            .iter()
+            .map(|inv| {
+                let out = Command::new(quint[0])
+                    .args(&quint[1..])
+                    .current_dir(&dir)
+                    .args(["run", "props.qnt", "--main=props"])
+                    .arg(format!("--invariant={inv}"))
+                    .args(["--max-steps=4", "--max-samples=5000", "--backend=typescript", "--seed=7"])
+                    .output()
+                    .unwrap();
+                let r = String::from_utf8_lossy(&out.stdout).into_owned();
+                let held = r.contains("[ok] No violation found");
+                assert!(held || r.contains(&format!("❌ {inv}")), "{inv}: {r}");
+                held
+            })
+            .collect();
+        assert_eq!(held, [true, true, false, false, false, !any, !any, !any], "{tag} {invs:?}");
+    }
+}

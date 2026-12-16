@@ -33,7 +33,8 @@ This is a research prototype, started in November 2026. What it shows so far:
   Merging the branches that change the ledger too
   ([#46](https://github.com/gyorgybalazsi/daml-lf-audit/issues/46)) takes 10
   more choices past the path limit, but each then stops at another gap, so the
-  count stays at 235.
+  count stays at 235, as it does once `show` on an `Int` translates
+  ([#50](https://github.com/gyorgybalazsi/daml-lf-audit/issues/50)).
   No properties have been checked on Splice yet.
 
 Still open:

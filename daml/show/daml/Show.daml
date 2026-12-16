@@ -1,0 +1,79 @@
+module Show where
+
+import DA.TextMap qualified as TextMap
+import DA.TextMap (TextMap)
+
+template Desk
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+    -- `show` on a known Int, negative on one branch: the texts are exact,
+    -- "k=7" with "70" or "k=-12" with "-120".
+    nonconsuming choice Known : ContractId Label
+      with
+        flag : Bool
+      controller clerk
+      do
+        let k = if flag then 7 else -12
+        create Label with
+          clerk
+          text = "k=" <> show k
+          meta = TextMap.insert "k" (show (k * 10)) TextMap.empty
+
+    -- `show` on an unknown Int (the argument): the text is unknown, so
+    -- the choice is approximated with --any-value and dropped without.
+    nonconsuming choice Unknown : ContractId Label
+      with
+        n : Int
+      controller clerk
+      do
+        create Label with
+          clerk
+          text = "n=" <> show n
+          meta = TextMap.insert "n" (show n) TextMap.empty
+
+    -- The text of an unknown Int only in a failure message, as in Splice's
+    -- `require`: it never reaches the ledger, so the choice is exact.
+    nonconsuming choice Checked : ContractId Label
+      with
+        n : Int
+      controller clerk
+      do
+        assertMsg ("n is " <> show n <> ", not positive") (n > 0)
+        create Label with
+          clerk
+          text = "checked"
+          meta = TextMap.empty
+
+    -- A decision on the text of an unknown Int: with --any-value either
+    -- branch can run (on the ledger, n = 10 takes the first).
+    nonconsuming choice Compare : ContractId Label
+      with
+        n : Int
+      controller clerk
+      do
+        if show n == "10"
+          then create Label with clerk; text = "ten"; meta = TextMap.empty
+          else create Label with clerk; text = "other"; meta = TextMap.empty
+
+    -- One known and one unknown Int behind an `if`: the text is unknown.
+    nonconsuming choice Mixed : ContractId Label
+      with
+        flag : Bool
+        n : Int
+      controller clerk
+      do
+        create Label with
+          clerk
+          text = show (if flag then 7 else n)
+          meta = TextMap.empty
+
+template Label
+  with
+    clerk : Party
+    text : Text
+    meta : TextMap Text
+  where
+    signatory clerk

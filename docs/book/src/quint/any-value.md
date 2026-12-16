@@ -35,3 +35,14 @@ the choice: the evaluation budget, more than 64 paths, an expression or list
 too large, code or a template that is not in the DAR or not modelled, an
 interface with no modelled implementation, and an unknown value of a generic
 type parameter.
+
+`show` on an `Int` (`INT64_TO_TEXT`) gives the exact digits, sign included,
+when the `Int` is known, also on each side of an `if`. The text of an unknown
+`Int` is an unknown value like any other: without the flag the choice is
+dropped with "text of an unknown Int", and with it a decision on the text
+takes either way and a field holding it takes any value of its domain. It is
+never a placeholder text, because a comparison with a literal would then
+decide the branch one way and lose the other. Daml computes a function's
+arguments first, so the message of an `assertMsg` (Splice's `require`) is
+computed even when the check passes; the evaluator skips it, which changes
+nothing because `show` and joining texts never fail.
