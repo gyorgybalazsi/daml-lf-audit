@@ -2556,6 +2556,12 @@ impl<'w, 'a> Gen<'w, 'a> {
     /// A `List Party` value as a Quint `Set(...)`. Empty lists make the
     /// path infeasible (Daml rejects empty signatories and controllers).
     fn parties(&self, tx: &mut Tx, v: V<'a>) -> R<String> {
+        self.parties_of(tx, v, false)
+    }
+
+    /// `parties`, where `may_be_empty` says that an empty list is legal
+    /// (observers): a symbolic list then gets no non-empty guard.
+    fn parties_of(&self, tx: &mut Tx, v: V<'a>, may_be_empty: bool) -> R<String> {
         let mut out = Vec::new();
         let mut cur = v;
         loop {
@@ -2598,7 +2604,9 @@ impl<'w, 'a> Gen<'w, 'a> {
                     } else {
                         format!("Set({}).union({rest})", out.join(", "))
                     };
-                    tx.guard(format!("({set} != Set())"));
+                    if !may_be_empty {
+                        tx.guard(format!("({set} != Set())"));
+                    }
                     return Ok(Some(set));
                 }
             }
@@ -2677,7 +2685,7 @@ impl<'w, 'a> Gen<'w, 'a> {
         if matches!(o, V::Nil) {
             return Ok(Some(s));
         }
-        let Some(o) = self.parties(tx, o)? else {
+        let Some(o) = self.parties_of(tx, o, true)? else {
             return Ok(Some(s));
         };
         Ok(Some(format!("{s}.union({o})")))
