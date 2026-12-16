@@ -1,0 +1,66 @@
+name: docs
+
+# Builds the documentation book under docs/book and publishes it to GitHub Pages (issue #48).
+# A pull request only builds it, so a broken page fails before merge. Both also check that every
+# relative link in the repository's Markdown, and every link to this repository's main branch,
+# names a tracked file. Adapted from alt-canton's docs workflow.
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**", "**/*.md", "scripts/check-doc-links.nu", ".github/workflows/docs.yml"]
+  pull_request:
+    paths: ["docs/**", "**/*.md", "scripts/check-doc-links.nu", ".github/workflows/docs.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Third-party actions are pinned by commit, and the tools by version, as in ci.yml.
+      - name: Install mdBook
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+        with:
+          tool: mdbook@0.4.52
+
+      - name: Install Nushell
+        uses: hustcer/setup-nu@1b8faed9a8ff673c8ce0beae243e0b72d0787241 # v3
+        with:
+          version: "0.117.0"
+
+      - name: Check the links
+        run: nu --no-config-file scripts/check-doc-links.nu
+
+      - name: Build the book
+        run: mdbook build docs/book
+
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/book/book
+
+  # Needs GitHub Pages switched on once, with "GitHub Actions" as its source.
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
