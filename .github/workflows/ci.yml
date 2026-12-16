@@ -38,7 +38,8 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
 
-      # Third-party actions are pinned by commit, and the tools by version.
+      # These actions are pinned by commit, and the tools by version (rust-cache is not, as in
+      # alt-canton).
       - name: Install just
         uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
