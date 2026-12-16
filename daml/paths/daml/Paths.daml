@@ -1,0 +1,105 @@
+module Paths where
+
+import DA.Action (when)
+
+template Desk
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+    -- Seven forks in a row whose branches only check and pick a value:
+    -- 2^7 = 128 paths unless they are merged (issue #27). The receipt
+    -- records the inputs, so a lost check or a swapped value shows up as a
+    -- receipt that the ledger never creates.
+    nonconsuming choice Settle : ContractId Receipt
+      with
+        amount : Int
+        feeOverride : Optional Int
+        express : Bool
+        a : Bool; b : Bool; c : Bool; d : Bool; e : Bool
+      controller clerk
+      do
+        fee <- pickFee amount feeOverride
+        rate <- pickRate amount express
+        check a 0 amount; check b 10 amount; check c 100 amount
+        check d 0 amount; check e 10 amount
+        create Receipt with clerk; amount; feeOverride; express; a; b; c; d; e; fee; rate
+
+    -- The first three forks of Settle (8 paths), which translate with and
+    -- without merging: the differential test compares the two models.
+    nonconsuming choice SettleSmall : ContractId SmallReceipt
+      with
+        amount : Int
+        feeOverride : Optional Int
+        express : Bool
+        a : Bool
+      controller clerk
+      do
+        fee <- pickFee amount feeOverride
+        rate <- pickRate amount express
+        check a 10 amount
+        create SmallReceipt with clerk; amount; feeOverride; express; a; fee; rate
+
+    -- A fork with a create on one side only: its two paths change the
+    -- ledger differently, so they stay two paths.
+    nonconsuming choice Stamp : ()
+      with
+        stamp : Bool
+      controller clerk
+      do
+        when stamp do
+          _ <- create Receipt with
+            clerk; amount = 0; feeOverride = None; express = False
+            a = False; b = False; c = False; d = False; e = False; fee = 0; rate = 0
+          pure ()
+
+template Receipt
+  with
+    clerk : Party
+    amount : Int
+    feeOverride : Optional Int
+    express : Bool
+    a : Bool; b : Bool; c : Bool; d : Bool; e : Bool
+    fee : Int
+    rate : Int
+  where
+    signatory clerk
+
+template SmallReceipt
+  with
+    clerk : Party
+    amount : Int
+    feeOverride : Optional Int
+    express : Bool
+    a : Bool
+    fee : Int
+    rate : Int
+  where
+    signatory clerk
+
+-- Fee 1 without an override (only for amounts up to 10), else the override
+-- (at most 10).
+pickFee : Int -> Optional Int -> Update Int
+pickFee amount feeOverride = case feeOverride of
+  None -> do
+    assertMsg "no override above 10" (amount <= 10)
+    pure 1
+  Some f -> do
+    assertMsg "override at most 10" (f <= 10)
+    pure f
+
+-- Rate 2 for express (needs a positive amount), else 1 (below 100).
+pickRate : Int -> Bool -> Update Int
+pickRate amount express =
+  if express
+    then do
+      assertMsg "express needs an amount" (amount > 0)
+      pure 2
+    else do
+      assertMsg "standard below 100" (amount < 100)
+      pure 1
+
+-- With the flag set, the amount must not be n.
+check : Bool -> Int -> Int -> Update ()
+check flag n amount = when flag (assertMsg "flagged amount" (amount /= n))
