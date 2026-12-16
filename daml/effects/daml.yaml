@@ -1,0 +1,10 @@
+# Daml written for the lfaudit tests of issue #46: `if`s whose branches
+# create, fetch or archive contracts, so their paths can only merge with
+# both branches' effects.
+sdk-version: 3.7.1
+name: lfaudit-effects
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib
