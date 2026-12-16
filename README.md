@@ -56,6 +56,10 @@ This is a research prototype, started in November 2026. What it shows so far:
   ([#33](https://github.com/gyorgybalazsi/daml-lf-audit/issues/33)), and 235
   when an `if` whose branches only check something becomes one path
   ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27)).
+  Merging the branches that change the ledger too
+  ([#46](https://github.com/gyorgybalazsi/daml-lf-audit/issues/46)) takes 11
+  more choices past the path limit, but each then stops at another gap, so the
+  count stays at 235.
   No properties have been checked on Splice yet.
 
 Still open:
@@ -81,7 +85,7 @@ The open work is tracked in the
 **Try it yourself:** install [`just`](https://github.com/casey/just), [Nushell](https://www.nushell.sh), [Bun](https://bun.sh) and Rust (on a Mac: `brew install just nushell oven-sh/bun/bun` plus [rustup](https://rustup.rs)), then run `just demo`. It installs Quint with Bun if it's missing and runs it on Bun (without Bun it falls back to npm and Node.js), builds the tool and runs the checks. It then generates the Quint model, runs every property and confirms each result matches the table in section 5. `just` on its own lists the smaller recipes.
 
 ```
-just test                                    # 35 tests; plain `cargo test` skips the Quint ones
+just test                                    # 40 tests; plain `cargo test` skips the Quint ones
 cargo run --release -- check samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar
 cargo run --release -- quint samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar -o model.qnt
 ```
@@ -485,8 +489,27 @@ value becomes `if (c) a else b`
 ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27); the design
 is [docs/design/27-path-merging.md](docs/design/27-path-merging.md)). Both
 paths allowed the same transactions as this one guard, so the model does not
-change what it allows. A branch that reads or changes the ledger still makes
-its own path ([#46](https://github.com/gyorgybalazsi/daml-lf-audit/issues/46)).
+change what it allows.
+
+When a branch reads or changes the ledger (fetch, create, archive, exercise),
+the two branches still become one path when each is one path without a
+`nondet`
+([#46](https://github.com/gyorgybalazsi/daml-lf-audit/issues/46)). Two `val`s
+replace the fork: `ok`, which checks the taken branch's guards in order, each
+guarding the reads after it, and `j`, a tuple of the contract maps the taken
+branch leaves and the parts of its value that name things the branch read.
+The path checks `ok` before it reads `j`, so `j` is built only when the
+branch's checks hold, and reads only what the unmerged path would read.
+(A tuple cannot carry the check itself: Quint builds every element of a
+tuple, so a read of a missing contract would stop the run with an error
+instead of disabling the action.) The branch with fewer creates skips the
+contract ids the other one uses: ids only need to be new, but a merged model's
+ids can differ from an unmerged one's. The two values must have the same
+shape (a record, `Some`, a constructor, a list cell) wherever they name
+something a branch read; an `if` that builds lists of different lengths keeps
+two paths. A merged action repeats each branch's reads in `ok` and in `j`, so
+a model can have fewer paths and still more text: of the 16 Splice packages
+whose default model changes, 10 grow (by up to 68%) and 6 shrink.
 A merged value is handled less exactly in a few places that the design
 lists (sorting a merged list, creating through an interface from a merged
 value, a merged record payload under `--any-value`, a failing side, very
@@ -736,11 +759,12 @@ Each reason has an issue:
 
 | Business choices | Why they are dropped | Plan |
 |---|---|---|
-| 48 | More than 64 paths: each `if` or `case` whose branches read or change the ledger forks a path, so sequential branches multiply | Merge branches with effects too ([#46](https://github.com/gyorgybalazsi/daml-lf-audit/issues/46)) |
-| 23 | The evaluator's step budget runs out, mostly in `DA.Map` code and long lambdas | Summarise the expensive functions ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)) |
+| 37 | More than 64 paths: forks that #46 cannot merge, mostly an `if` that builds lists of different lengths, and forks inside a branch with several paths | Not yet planned: needs typed Quint values for a merged list |
+| 24 | The evaluator's step budget runs out, mostly in `DA.Map` code and long lambdas | Summarise the expensive functions ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)) |
 | 20 | A value of the recursive type `AnyValue` | Approximate it with a placeholder ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) |
+| 9 | The builtin `INT64_TO_TEXT` (`show` on an `Int`) | Translate it ([#50](https://github.com/gyorgybalazsi/daml-lf-audit/issues/50)) |
 | 3 | `if c then x else error ...` inside an expression | Translate exactly, as a guard on `c` ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)) |
-| 24 | Smaller gaps: expressions too large, templates whose payload is not a record, comparing text, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
+| 25 | Smaller gaps: expressions too large, templates whose payload is not a record, comparing text, sorting a list of unknown length, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
 | 2 | An interface no Splice DAR implements (`splice-api-token-burn-mint-v1`) | None: there is nothing to model |
 
 Reading implementers from other DARs
@@ -758,7 +782,12 @@ translated, and the other 12 meet the next gap, which also reorders the
 reasons of a few others, so the count is 230. Merging paths whose branches
 only check something ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27))
 took 8 off the path limit and translated 5 more (235); of the other 3, 2 now
-exhaust the budget and 1 is too large. Paths and budget are now 71 of the 120, so they decide
+exhaust the budget and 1 is too large. Merging branches that change the
+ledger ([#46](https://github.com/gyorgybalazsi/daml-lf-audit/issues/46)) took
+11 more off the path limit, but none is translated yet: 7 stop at
+`INT64_TO_TEXT`, 2 at sorting a list of unknown length, 1 at the budget and 1
+at a translation too large. It also cut the paths of the choices already
+translated with `--any-value` by a fifth (6,933 to 5,476). Paths and budget are now 61 of the 120, so they decide
 how far coverage gets. They are limits of the translator itself, so
 fixing them helps both modes. Interface choices (55 of 101 translated) and
 archives have the same reasons, with `AnyValue` the largest group among

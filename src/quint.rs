@@ -2866,6 +2866,156 @@ impl<'w, 'a> Gen<'w, 'a> {
             .collect()
     }
 
+    /// Merges the two paths of a fork on `c` whose branches change the ledger
+    /// (issue #46). Two `val`s replace the fork: `ok`, each branch's guards
+    /// gating its `val`s as on a path (`if (g) rest else false`), and `j`, a
+    /// tuple of each branch's new contract maps and the parts of its value
+    /// that name `val`s bound in the branch. The path guards `ok` before
+    /// anything reads `j`, so `j` is only built for a branch whose guards all
+    /// hold, and its `get`s are those the unmerged path would make. A tuple
+    /// cannot carry the guard itself: Quint builds a tuple's every element,
+    /// so a `get` on a missing key would fail instead of disabling the
+    /// action. Needs one path per branch, no `nondet` in either, and values
+    /// of the same shape where they name branch `val`s (see `join_val`).
+    /// Contract ids only need to be fresh, so the branch with fewer creates
+    /// skips the ids the other one used; `seen` keeps the contracts both
+    /// branches have seen.
+    fn merge_effects(
+        &self,
+        c: &str,
+        base: &Tx,
+        (ra, ma): (&[(Tx, V<'a>)], usize),
+        (rb, mb): (&[(Tx, V<'a>)], usize),
+    ) -> Option<(Tx, V<'a>)> {
+        let ([(ta, va)], [(tb, vb)]) = (ra, rb) else {
+            return None;
+        };
+        let (sa, sb) = (&ta.steps[ma..], &tb.steps[mb..]);
+        let mut locals = Vec::new();
+        for s in sa.iter().chain(sb) {
+            match s {
+                Step::Nondet(..) => return None,
+                Step::Let(v, _) => locals.push(v.clone()),
+                Step::Guard(_) => {}
+            }
+        }
+        let mut keys: Vec<usize> = ta.maps.keys().chain(tb.maps.keys()).copied().collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys.retain(|ti| ta.maps.get(ti) != base.maps.get(ti) || tb.maps.get(ti) != base.maps.get(ti));
+        let j = self.fresh("j");
+        let mut elems: Vec<(String, String)> =
+            keys.iter().map(|&ti| (self.map(ta, ti), self.map(tb, ti))).collect();
+        let v = self.join_val(c, &j, va, vb, &locals, &mut elems, 8)?;
+        let guarded = |s: &[Step]| s.iter().any(|x| matches!(x, Step::Guard(_)));
+        let mut m = base.clone();
+        if guarded(sa) || guarded(sb) {
+            let ok = self.fresh("ok");
+            let side = |s: &[Step]| if guarded(s) { render_branch(s, "true", "false") } else { "true".into() };
+            m.steps.push(Step::Let(ok.clone(), format!("if ({c}) {} else {}", side(sa), side(sb))));
+            m.guard(ok);
+        }
+        if !elems.is_empty() {
+            if elems.len() == 1 {
+                // Quint has no one-element tuple.
+                elems.push(("0".into(), "0".into()));
+            }
+            let tuple = |x: Vec<&String>| format!("({})", x.into_iter().cloned().collect::<Vec<_>>().join(", "));
+            let leaf_a = tuple(elems.iter().map(|e| &e.0).collect());
+            let leaf_b = tuple(elems.iter().map(|e| &e.1).collect());
+            let lets = |s: &[Step], leaf: &str| {
+                let l: Vec<Step> = s.iter().filter(|x| matches!(x, Step::Let(..))).cloned().collect();
+                render_branch(&l, leaf, "")
+            };
+            m.steps.push(Step::Let(j.clone(), format!("if ({c}) {} else {}", lets(sa, &leaf_a), lets(sb, &leaf_b))));
+        }
+        for (i, &ti) in keys.iter().enumerate() {
+            m.maps.insert(ti, format!("{j}._{}", i + 1));
+        }
+        m.created = ta.created.max(tb.created);
+        m.seen = ta.seen.iter().filter(|x| tb.seen.contains(x)).cloned().collect();
+        Some((m, v))
+    }
+
+    /// The value of a merged fork: `if c then va else vb` where neither side
+    /// names a branch `val`; otherwise the two sides, of the same shape
+    /// (record, `Some`, variant constructor, list cell), are joined part by
+    /// part, and each pair of Quint expressions becomes an element of the
+    /// tuple `j`. `None` where the shapes differ.
+    #[allow(clippy::too_many_arguments)]
+    fn join_val(
+        &self,
+        c: &str,
+        j: &str,
+        va: &V<'a>,
+        vb: &V<'a>,
+        locals: &[String],
+        elems: &mut Vec<(String, String)>,
+        depth: u32,
+    ) -> Option<V<'a>> {
+        if self.local_free(va, locals, 8) && self.local_free(vb, locals, 8) {
+            return Some(V::Ite(c.to_string(), Th::done(va.clone()), Th::done(vb.clone())));
+        }
+        if depth == 0 {
+            return None;
+        }
+        let sub = |a: &Th<'a>, b: &Th<'a>, elems: &mut Vec<(String, String)>| {
+            self.join_val(c, j, &self.ev.force(a), &self.ev.force(b), locals, elems, depth - 1)
+                .map(Th::done)
+        };
+        let lit = |v: &V<'a>| match v {
+            V::Q(s) => Some(s.clone()),
+            V::Int(i) => Some(i.to_string()),
+            V::Bool(b) => Some(b.to_string()),
+            _ => None,
+        };
+        Some(match (va, vb) {
+            (V::Rec(fa), V::Rec(fb)) => {
+                if fa.len() != fb.len() || fa.iter().zip(fb.iter()).any(|(x, y)| x.0 != y.0) {
+                    return None;
+                }
+                let mut fs = Vec::new();
+                for ((n, a), (_, b)) in fa.iter().zip(fb.iter()) {
+                    fs.push((n.clone(), sub(a, b, elems)?));
+                }
+                V::Rec(Rc::new(fs))
+            }
+            (V::Some_(a), V::Some_(b)) => V::Some_(sub(a, b, elems)?),
+            (V::Variant(k, x, a), V::Variant(_, y, b)) if x == y => {
+                V::Variant(k.clone(), x.clone(), sub(a, b, elems)?)
+            }
+            (V::Cons(h1, t1), V::Cons(h2, t2)) => {
+                let h = sub(h1, h2, elems)?;
+                V::Cons(h, sub(t1, t2, elems)?)
+            }
+            _ => {
+                let (a, b) = (lit(va)?, lit(vb)?);
+                elems.push((a, b));
+                V::Q(format!("{j}._{}", elems.len()))
+            }
+        })
+    }
+
+    /// Whether `v` names none of `locals` (bound in a branch, out of scope
+    /// after the fork). Conservative: a closure or an unevaluated update
+    /// counts as naming them.
+    fn local_free(&self, v: &V<'a>, locals: &[String], depth: u32) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        let th = |t: &Th<'a>| self.local_free(&self.ev.force(t), locals, depth - 1);
+        match v {
+            V::Q(s) => !locals.iter().any(|l| names(s, l)),
+            V::Int(_) | V::Num(..) | V::Text(_) | V::Bool(_) | V::Unit | V::Enum(..) | V::Nil
+            | V::None_ => true,
+            V::Rec(fs) => fs.iter().all(|(_, t)| th(t)),
+            V::Variant(_, _, t) | V::Some_(t) | V::Iface(_, t) => th(t),
+            V::Cons(a, b) => th(a) && th(b),
+            V::Ite(c, a, b) => !locals.iter().any(|l| names(c, l)) && th(a) && th(b),
+            _ => false,
+        }
+    }
+
     fn run(&self, mut tx: Tx, v: V<'a>, auth: &str) -> Result<Vec<(Tx, V<'a>)>, String> {
         use lf::update::Sum as U;
         match v {
@@ -2889,6 +3039,7 @@ impl<'w, 'a> Gen<'w, 'a> {
                     return Err("translation too large".into());
                 }
                 let pre = tx.steps.len();
+                let base = tx.clone();
                 let mut t2 = tx.clone();
                 tx.guard(c.clone());
                 t2.guard(format!("not({c})"));
@@ -2897,6 +3048,9 @@ impl<'w, 'a> Gen<'w, 'a> {
                 let rb = self.run(t2, self.ev.force(&b), auth)?;
                 if self.merge_paths {
                     if let Some(m) = merge_guard_only(&c, pre, (&ra, ma), (&rb, mb)) {
+                        return Ok(vec![m]);
+                    }
+                    if let Some(m) = self.merge_effects(&c, &base, (&ra, ma), (&rb, mb)) {
                         return Ok(vec![m]);
                     }
                 }
@@ -3117,6 +3271,59 @@ fn merge_guard_only<'a>(
         m.guard(format!("(if ({c}) {} else {})", conj(ga), conj(gb)));
     }
     Some((m, V::Ite(c.to_string(), Th::done(va.clone()), Th::done(vb.clone()))))
+}
+
+/// Whether the Quint expression `s` mentions the name `n` as a whole word.
+fn names(s: &str, n: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    s.match_indices(n).any(|(i, _)| {
+        !s[..i].chars().next_back().is_some_and(word)
+            && !s[i + n.len()..].chars().next().is_some_and(word)
+    })
+}
+
+/// One branch of a merged fork (issue #46) as a Quint expression: each run
+/// of guards gates the rest as `if (..) rest else fail`, each run of `val`s
+/// opens a block, and `leaf` ends it.
+fn render_branch(steps: &[Step], leaf: &str, fail: &str) -> String {
+    match steps.first() {
+        None => leaf.to_string(),
+        Some(Step::Guard(_)) => {
+            let gs: Vec<&str> = steps
+                .iter()
+                .map_while(|s| match s {
+                    Step::Guard(g) => Some(g.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let cond = match gs.as_slice() {
+                [g] => g.to_string(),
+                _ => format!("and {{ {} }}", gs.join(", ")),
+            };
+            format!(
+                "(if ({cond}) {} else {fail})",
+                render_branch(&steps[gs.len()..], leaf, fail)
+            )
+        }
+        Some(_) => {
+            let mut s = String::from("{ ");
+            let mut n = 0;
+            for st in steps {
+                match st {
+                    Step::Let(v, e) => {
+                        let _ = write!(s, "val {v} = {e} ");
+                    }
+                    Step::Nondet(v, e) => {
+                        let _ = write!(s, "nondet {v} = {e}.oneOf() ");
+                    }
+                    Step::Guard(_) => break,
+                }
+                n += 1;
+            }
+            let _ = write!(s, "{} }}", render_branch(&steps[n..], leaf, fail));
+            s
+        }
+    }
 }
 
 fn update_kind(u: &lf::update::Sum) -> &'static str {
@@ -4314,6 +4521,34 @@ mod tests {
 
     /// No merge when a branch has a `val` (a fetch, create or archive) or
     /// more than one path.
+    #[test]
+    fn names_matches_whole_words_only() {
+        assert!(names("f12.tag", "f12"));
+        assert!(names("(f12)", "f12"));
+        assert!(names("f12", "f12"));
+        assert!(!names("f123.tag", "f12"));
+        assert!(!names("xf12", "f12"));
+        assert!(!names("a_f12", "f12"));
+        assert!(names("f1 + f12", "f12"));
+    }
+
+    /// A merged branch (#46): guards gate the rest, `val`s open a block.
+    #[test]
+    fn render_branch_gates_vals_behind_guards() {
+        let steps = vec![
+            Step::Guard("m.keys().contains(k)".into()),
+            Step::Let("x".into(), "m.get(k)".into()),
+            Step::Guard("x > 0".into()),
+            Step::Guard("y".into()),
+            Step::Let("n".into(), "m.put(k, x)".into()),
+        ];
+        assert_eq!(
+            render_branch(&steps, "(n, x)", "F"),
+            "(if (m.keys().contains(k)) { val x = m.get(k) (if (and { x > 0, y }) { val n = m.put(k, x) (n, x) } else F) } else F)"
+        );
+        assert_eq!(render_branch(&[], "L", "F"), "L");
+    }
+
     #[test]
     fn forks_with_effects_or_several_paths_do_not_merge() {
         let mut a = tx(&["pre", "c"]);
