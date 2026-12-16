@@ -77,6 +77,11 @@ enum Cmd {
         /// than the ledger, never less.
         #[arg(long)]
         any_value: bool,
+        /// Further DARs whose templates may implement the main package's
+        /// interfaces (or interfaces it uses). Their templates join the
+        /// model only as implementers and as templates those choices use.
+        #[arg(long = "with", value_name = "DAR", value_delimiter = ',')]
+        with: Vec<PathBuf>,
         /// Write the module here instead of stdout.
         #[arg(short, long)]
         out: Option<PathBuf>,
@@ -312,10 +317,25 @@ fn main() -> Result<()> {
             amounts,
             multi_party,
             any_value,
+            with,
             out,
             report,
         } => {
-            let l = load(&file)?;
+            let mut l = load(&file)?;
+            let mut with_names = Vec::new();
+            for f in &with {
+                let extra = load(f)?;
+                for p in extra.pkgs {
+                    if !l.pkgs.iter().any(|q| q.id == p.id) {
+                        l.pkgs.push(p);
+                    }
+                }
+                with_names.push(
+                    f.file_name()
+                        .map(|f| f.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                );
+            }
             let source = file
                 .file_name()
                 .map(|f| f.to_string_lossy().into_owned())
@@ -339,6 +359,7 @@ fn main() -> Result<()> {
                             source,
                             multi_party,
                             any_value,
+                            with: with_names.clone(),
                         },
                     )
                     .map(|o| {
@@ -347,6 +368,7 @@ fn main() -> Result<()> {
                             "version": main.version(),
                             "package_id": main.id,
                             "any_value": any_value,
+                            "with": with_names,
                             "imported_templates": o.imported,
                             "bounded": o.bounded,
                             "approximated": o.approximated.iter()

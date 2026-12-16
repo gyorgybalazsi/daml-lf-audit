@@ -448,9 +448,16 @@ impl<'a> World<'a> {
         Some((owner, t))
     }
 
-    /// Templates in non-SDK packages that implement the interface.
+    /// Templates in non-SDK packages that implement the interface. Where
+    /// several versions of one package name carry the same template, only
+    /// the highest version is returned: with smart contract upgrades they are
+    /// one template, and every `--with` DAR brings its own copy of its
+    /// dependencies.
     pub fn implementers_of(&self, i: &(String, String, String)) -> Vec<(String, String, String)> {
-        let mut out = Vec::new();
+        let mut out: Vec<(String, String, String)> = Vec::new();
+        // (package name, module, template) -> (version, index in `out`)
+        let mut seen: HashMap<(String, String, String), (Vec<u64>, usize)> = HashMap::new();
+        let ver = |s: &str| -> Vec<u64> { s.split('.').map(|x| x.parse().unwrap_or(0)).collect() };
         for p in &self.pkgs {
             if is_sdk_package(&p.name()) {
                 continue;
@@ -461,11 +468,25 @@ impl<'a> World<'a> {
                         .iter()
                         .any(|x| p.tycon(x.interface.as_ref()).absolute(&p.id) == *i)
                     {
-                        out.push((
+                        let key = (
                             p.id.clone(),
                             p.dname(m.name_interned_dname),
                             p.dname(t.tycon_interned_dname),
-                        ));
+                        );
+                        let by_name = (p.name(), key.1.clone(), key.2.clone());
+                        let v = ver(&p.version());
+                        match seen.get(&by_name) {
+                            Some((old, _)) if *old >= v => {}
+                            Some((_, idx)) => {
+                                let idx = *idx;
+                                out[idx] = key;
+                                seen.insert(by_name, (v, idx));
+                            }
+                            None => {
+                                seen.insert(by_name, (v, out.len()));
+                                out.push(key);
+                            }
+                        }
                     }
                 }
             }

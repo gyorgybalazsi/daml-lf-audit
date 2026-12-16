@@ -1,0 +1,35 @@
+-- Version 1.1.0 of daml/impl: Coin now needs an amount of at least 1.0.
+-- A coin that implements daml/iface's Token interface, and a pass that
+-- implements its Badge interface.
+module Coin where
+
+import Token
+
+template Coin
+  with
+    issuer : Party
+    owner : Party
+    amount : Decimal
+  where
+    signatory issuer
+    observer owner
+    ensure amount >= 1.0
+
+    interface instance Token for Coin where
+      view = TokenView with owner; amount
+      getOwner = owner
+      transferImpl newOwner = toInterfaceContractId <$> create this with owner = newOwner
+
+-- Nothing in daml/iface or in Coin refers to Pass: it reaches the model only
+-- as an implementer of Badge.
+template Pass
+  with
+    issuer : Party
+    holder : Party
+  where
+    signatory issuer
+    observer holder
+
+    interface instance Badge for Pass where
+      view = BadgeView with holder
+      badgeHolder = holder

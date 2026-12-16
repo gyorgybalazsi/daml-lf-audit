@@ -1,0 +1,11 @@
+# Daml written for the lfaudit tests of `lfaudit quint --with` (issue #26): an
+# implementer of daml/iface's interface, in a package of its own.
+sdk-version: 3.7.1
+name: lfaudit-impl
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib
+data-dependencies:
+  - ../iface/.daml/dist/lfaudit-iface-1.0.0.dar
