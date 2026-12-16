@@ -77,7 +77,7 @@ The open work is tracked in the
 **Try it yourself:** install [`just`](https://github.com/casey/just), [Nushell](https://www.nushell.sh), [Bun](https://bun.sh) and Rust (on a Mac: `brew install just nushell oven-sh/bun/bun` plus [rustup](https://rustup.rs)), then run `just demo`. It installs Quint with Bun if it's missing and runs it on Bun (without Bun it falls back to npm and Node.js), builds the tool and runs the checks. It then generates the Quint model, runs every property and confirms each result matches the table in section 5. `just` on its own lists the smaller recipes.
 
 ```
-just test                                    # 26 tests; plain `cargo test` skips the Quint ones
+just test                                    # 27 tests; plain `cargo test` skips the Quint ones
 cargo run --release -- check samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar
 cargo run --release -- quint samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar -o model.qnt
 ```
@@ -439,7 +439,10 @@ hash, text processing, a field of a recursive type such as `AnyValue`) no
 longer drops the choice. It becomes a nondeterministic value of the right type
 (`nondet any12 = PARTIES.oneOf()`), an unknown condition becomes a
 nondeterministic boolean, and a `case` on an unknown value that decides which
-update runs may take any of its alternatives. Within the model's finite
+update runs may take any of its alternatives. A list of signatories,
+observers or controllers whose rest is unknown, even in only one branch of an
+`if` (Splice reads extra executors from a metadata text this way), becomes the
+known parties plus any non-empty set of parties. Within the model's finite
 domains (`PARTIES`, `AMOUNTS`, `NUMS`, `TIMES`, any contract id so far,
 lists of at most 2 elements and maps of at most 1 entry) the model can then do
 everything the ledger can, and possibly more, so Quint may report false

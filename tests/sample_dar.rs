@@ -872,7 +872,8 @@ fn any_value_stops_recursion_over_an_unknown_text() {
         vec![
             pair("Listing.Claim", "builtin EXPLODE_TEXT"),
             pair("Listing.Tag", "builtin EXPLODE_TEXT"),
-            pair("Listing.Pick", "builtin EXPLODE_TEXT")
+            pair("Listing.Pick", "builtin EXPLODE_TEXT"),
+            pair("Shared.Archive", "builtin EXPLODE_TEXT")
         ]
     );
     // --any-value: the number of tags is any amount, so Tag is kept and
@@ -882,7 +883,8 @@ fn any_value_stops_recursion_over_an_unknown_text() {
         rep["approximated"],
         serde_json::json!([
             {"action": "Listing.Tag", "why": ["builtin EXPLODE_TEXT"]},
-            {"action": "Listing.Pick", "why": ["builtin EXPLODE_TEXT"]}
+            {"action": "Listing.Pick", "why": ["builtin EXPLODE_TEXT"]},
+            {"action": "Shared.Archive", "why": ["builtin EXPLODE_TEXT"]}
         ])
     );
     let (code, qnt) = run(&["quint", "--any-value", dar]);
@@ -913,4 +915,35 @@ fn any_value_stops_recursion_over_an_unknown_text() {
     assert_eq!(paths, 6);
     let pick = action_block(&qnt, "Listing_Pick");
     assert!(pick.contains("count: 5 }") && pick.contains("count: 0 }"), "{pick}");
+}
+
+/// Issue #33: a party list with an unknown branch, `if c then [] else
+/// <unknown>`, as Splice builds extra executors from metadata. With
+/// --any-value the unknown rest becomes any non-empty set of parties beside
+/// the known ones, instead of dropping every action that needs the
+/// stakeholders.
+#[test]
+fn any_value_approximates_a_party_list_with_an_unknown_branch() {
+    let dar = meta_dar();
+    let dar = dar.to_str().unwrap();
+    // Default: Shared.Archive needs the stakeholders, so it is dropped.
+    let rep = report(&["quint", "--report", dar]);
+    let dropped: Vec<&str> =
+        rep["dropped"].as_array().unwrap().iter().map(|d| d["action"].as_str().unwrap()).collect();
+    assert!(dropped.contains(&"Shared.Archive"), "{rep}");
+    // --any-value: kept, with the observers as the signatory and any
+    // non-empty set of parties.
+    let (code, qnt) = run(&["quint", "--any-value", dar]);
+    assert_eq!(code, 0);
+    let arch = action_block(&qnt, "Shared_Archive");
+    let decl = arch
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("nondet "))
+        .find(|l| l.ends_with(" = PARTIES.powerset().exclude(Set(Set())).oneOf()"))
+        .unwrap_or_else(|| panic!("{arch}"));
+    let any = decl.split(' ').next().unwrap();
+    assert!(
+        arch.contains(&format!("Set(Shared_acs.get(self).operator).union({any}).contains(actor)")),
+        "{arch}"
+    );
 }

@@ -1,5 +1,6 @@
 module Meta where
 
+import DA.Optional (fromSomeNote)
 import DA.Text (splitOn)
 
 -- A listing carries metadata as a comma-separated text, the way Splice keeps
@@ -52,3 +53,18 @@ template Tagged
   where
     signatory operator
     observer owner
+
+-- Observers read from an optional comma-separated text, the way Splice reads
+-- extra executors from metadata: no text means no extra observers.
+template Shared
+  with
+    operator : Party
+    extra : Optional Text
+  where
+    signatory operator
+    observer extraParties extra
+
+extraParties : Optional Text -> [Party]
+extraParties extra = case extra of
+  None -> []
+  Some txt -> map (\p -> fromSomeNote ("invalid party " <> p) (partyFromText p)) (splitOn "," txt)
