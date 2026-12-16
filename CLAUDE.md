@@ -8,7 +8,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 `.dar` instead of, or beside, the source. Its tool, `lfaudit` (crate `daml-lf-audit`), decodes
 DARs and `.dalf`s straight from the Daml-LF protos, re-implements `damlc inspect`, runs static
 security checks on the compiled code, and generates a Quint model of the choices for a model
-checker. `README.md` holds the findings; this file holds the rules for working here.
+checker. The documentation book under `docs/book/` holds the findings, `README.md` is a short
+front page that links to it, and this file holds the rules for working here.
 
 ## How we work
 
@@ -82,8 +83,13 @@ shift cadence. The Bun, Nushell, own-Daml and NOTICE rules below are this projec
   at first use.
 - Watch each PR's CI, where the repository has CI, until it passes, and fix failures. Where it has
   none, the body pastes the result lines of a local `just test` run.
-- `README.md` describes the tool as it behaves, including expected results such as the number of
-  `check` findings and the Quint property table. Change it in the PR that changes the behaviour.
+- The book (`docs/book/src/`) describes the tool as it behaves, including expected results such
+  as the number of `check` findings, the Quint property table and the Splice coverage numbers.
+  Change the chapter in the PR that changes the behaviour, and `README.md`'s short status where a
+  headline number moves. A new subject gets a chapter of its own, listed in `SUMMARY.md`.
+  Link between chapters with plain relative Markdown links, and to source files with absolute
+  GitHub URLs (`https://github.com/gyorgybalazsi/daml-lf-audit/blob/main/...`), so a link works
+  on GitHub Pages, on GitHub and in an editor.
 - A public interface is not gated here: nothing outside this repo consumes the code. Change a
   signature and fix every in-repo caller. Ask György about scope, not about interfaces.
 - `cargo fmt --all --check` is not a gate. Never reformat an existing line, and write a new line in
@@ -168,6 +174,12 @@ npm only when Bun is missing.
 - Diagrams: `just diagrams` rewrites `samples/diagrams/` (Mermaid lifecycles and counterexample
   traces). A test compares them with `lfaudit`'s output, so a change to `diagram`, `trace` or to
   what `quint` translates needs `just diagrams` and the updated files in the same PR.
+- Docs: `just docs` builds the mdBook under `docs/book/` into `docs/book/book/` (gitignored), and
+  `just docs serve` previews it at http://localhost:3000. Both need `mdbook` 0.4 on PATH.
+  `just check-links` (`scripts/check-doc-links.nu`) fails on a relative Markdown link, or a link
+  to this repository's `main`, that names no tracked file. `.github/workflows/docs.yml` runs the
+  link check and builds the book on every pull request, and publishes it to
+  GitHub Pages from `main`. Its check is not required by the ruleset.
 
 ## Licensing and reference
 

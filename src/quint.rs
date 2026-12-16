@@ -2304,6 +2304,8 @@ struct Gen<'w, 'a> {
     /// --any-value: replace values the evaluator cannot compute by a
     /// nondeterministic value instead of leaving the action out.
     any_value: bool,
+    /// Merge forks whose branches add only guards (off with --no-merge).
+    merge_paths: bool,
     /// Sizes of PARTIES and AMOUNTS, to estimate domain sizes.
     n_parties: u64,
     n_amounts: u64,
@@ -2886,11 +2888,20 @@ impl<'w, 'a> Gen<'w, 'a> {
                 {
                     return Err("translation too large".into());
                 }
+                let pre = tx.steps.len();
                 let mut t2 = tx.clone();
                 tx.guard(c.clone());
                 t2.guard(format!("not({c})"));
-                let mut out = self.run(tx, self.ev.force(&a), auth)?;
-                out.extend(self.run(t2, self.ev.force(&b), auth)?);
+                let (ma, mb) = (tx.steps.len(), t2.steps.len());
+                let ra = self.run(tx, self.ev.force(&a), auth)?;
+                let rb = self.run(t2, self.ev.force(&b), auth)?;
+                if self.merge_paths {
+                    if let Some(m) = merge_guard_only(&c, pre, (&ra, ma), (&rb, mb)) {
+                        return Ok(vec![m]);
+                    }
+                }
+                let mut out = ra;
+                out.extend(rb);
                 Ok(out)
             }
             V::Upd(p, env, u) => {
@@ -3066,6 +3077,48 @@ impl<'w, 'a> Gen<'w, 'a> {
     }
 }
 
+/// Merges the two paths of a fork on `c` into one when each branch returns
+/// one path and added only guards after its own fork guard (issue #27): the
+/// guard `if (c) Ga else Gb` and the value `if c then va else vb`. `pre` is
+/// the path length before the fork, `ma`/`mb` each branch's length after its
+/// fork guard. Exact: a guards-only branch leaves `maps`, `created` and `seen`
+/// as they were, since each of those changes comes with a `Step::Let`; the
+/// merge still checks that they agree, so a future effect without a `Let`
+/// keeps two paths instead of losing one branch's effect.
+fn merge_guard_only<'a>(
+    c: &str,
+    pre: usize,
+    (ra, ma): (&[(Tx, V<'a>)], usize),
+    (rb, mb): (&[(Tx, V<'a>)], usize),
+) -> Option<(Tx, V<'a>)> {
+    let ([(ta, va)], [(tb, vb)]) = (ra, rb) else {
+        return None;
+    };
+    let guards = |t: &Tx, m: usize| -> Option<Vec<String>> {
+        t.steps[m..]
+            .iter()
+            .map(|s| match s {
+                Step::Guard(g) => Some(g.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let (ga, gb) = (guards(ta, ma)?, guards(tb, mb)?);
+    if ta.maps != tb.maps || ta.created != tb.created || ta.seen != tb.seen {
+        return None;
+    }
+    let conj = |g: Vec<String>| match g.len() {
+        0 => "true".to_string(),
+        _ => format!("and {{ {} }}", g.join(", ")),
+    };
+    let mut m = ta.clone();
+    m.steps.truncate(pre);
+    if !(ga.is_empty() && gb.is_empty()) {
+        m.guard(format!("(if ({c}) {} else {})", conj(ga), conj(gb)));
+    }
+    Some((m, V::Ite(c.to_string(), Th::done(va.clone()), Th::done(vb.clone()))))
+}
+
 fn update_kind(u: &lf::update::Sum) -> &'static str {
     use lf::update::Sum as U;
     match u {
@@ -3094,6 +3147,9 @@ pub struct Options {
     pub any_value: bool,
     /// File names of the further DARs given for implementers (`--with`).
     pub with: Vec<String>,
+    /// Merge the two paths of a fork whose branches add only guards
+    /// (issue #27); false is `--no-merge`.
+    pub merge_paths: bool,
 }
 
 pub struct Output {
@@ -3513,6 +3569,7 @@ fn generate_with<'a>(
             "Set(actor)"
         },
         any_value: opts.any_value,
+        merge_paths: opts.merge_paths,
         approx: RefCell::new(Vec::new()),
         n_parties: opts.parties.len() as u64,
         n_amounts: opts.amounts.len() as u64,
@@ -4255,5 +4312,104 @@ mod tests {
         }
         assert_eq!(num_round(dec("125"), -1), dec("120"));
         assert_eq!(num_round(dec("1.23"), 10), dec("1.23"));
+    }
+
+    fn tx(guards: &[&str]) -> Tx {
+        Tx {
+            steps: guards.iter().map(|g| Step::Guard(g.to_string())).collect(),
+            maps: BTreeMap::new(),
+            created: 0,
+            seen: vec![],
+        }
+    }
+
+    fn guards(t: &Tx) -> Vec<&str> {
+        t.steps
+            .iter()
+            .map(|s| match s {
+                Step::Guard(g) => g.as_str(),
+                Step::Let(v, _) | Step::Nondet(v, _) => v.as_str(),
+            })
+            .collect()
+    }
+
+    /// Issue #27: a fork whose branches add only guards becomes one path
+    /// guarded by `if (c) Ga else Gb`. The prefix before the fork stays,
+    /// the fork guards `c` and `not(c)` do not.
+    #[test]
+    fn guard_only_forks_merge_into_one_conditional_guard() {
+        let a = tx(&["pre", "c", "ga1", "ga2"]);
+        let b = tx(&["pre", "not(c)", "gb"]);
+        let ra = [(a, V::Q("va".into()))];
+        let rb = [(b, V::Q("vb".into()))];
+        let (m, v) = merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).unwrap();
+        assert_eq!(guards(&m), ["pre", "(if (c) and { ga1, ga2 } else and { gb })"]);
+        // The value is `if c then va else vb`, in that order.
+        let side = |t: &Th| match &*t.0.borrow() {
+            TS::Done(V::Q(s)) => s.clone(),
+            _ => panic!("not a done value"),
+        };
+        let V::Ite(c, x, y) = v else { panic!("not an Ite") };
+        assert_eq!((c.as_str(), side(&x), side(&y)), ("c", "va".into(), "vb".into()));
+        // An empty side is `true`; two empty sides leave no guard at all.
+        let ra = [(tx(&["pre", "c", "ga"]), V::Unit)];
+        let rb = [(tx(&["pre", "not(c)"]), V::Unit)];
+        let (m, _) = merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).unwrap();
+        assert_eq!(guards(&m), ["pre", "(if (c) and { ga } else true)"]);
+        let ra = [(tx(&["pre", "c"]), V::Unit)];
+        let rb = [(tx(&["pre", "not(c)"]), V::Unit)];
+        let (m, _) = merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).unwrap();
+        assert_eq!(guards(&m), ["pre"]);
+    }
+
+    /// `Tx::guard` drops a guard that is literally `true`, so a branch's
+    /// mark is taken after its own fork guard, not at the fork plus one.
+    #[test]
+    fn merge_reads_each_branch_from_its_own_mark() {
+        let mut a = tx(&["pre"]);
+        a.guard("true".into());
+        let ma = a.steps.len();
+        a.guard("ga".into());
+        let mut b = tx(&["pre"]);
+        b.guard("not(true)".into());
+        let mb = b.steps.len();
+        b.guard("gb".into());
+        let (m, _) = merge_guard_only("true", 1, (&[(a, V::Unit)], ma), (&[(b, V::Unit)], mb)).unwrap();
+        assert_eq!(guards(&m), ["pre", "(if (true) and { ga } else and { gb })"]);
+    }
+
+    /// No merge when a branch has a `val` (a fetch, create or archive) or
+    /// more than one path.
+    #[test]
+    fn forks_with_effects_or_several_paths_do_not_merge() {
+        let mut a = tx(&["pre", "c"]);
+        a.steps.push(Step::Let("x".into(), "m.get(k)".into()));
+        let ra = [(a, V::Unit)];
+        let rb = [(tx(&["pre", "not(c)"]), V::Unit)];
+        assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());
+        // A `nondet` (--any-value) is not a guard either.
+        let mut a = tx(&["pre", "c"]);
+        a.steps.push(Step::Nondet("any1".into(), "PARTIES".into()));
+        let ra = [(a, V::Unit)];
+        assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());
+        // Nor when the branches disagree on the contract maps, the creates or
+        // the contracts seen, although they added only guards.
+        let mut a = tx(&["pre", "c"]);
+        a.maps.insert(0, "T_1".into());
+        let ra = [(a, V::Unit)];
+        assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());
+        let mut a = tx(&["pre", "c"]);
+        a.created = 1;
+        let ra = [(a, V::Unit)];
+        assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());
+        let mut a = tx(&["pre", "c"]);
+        a.seen.push("cid".into());
+        let ra = [(a, V::Unit)];
+        assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());
+        let ra = [(tx(&["pre", "c", "g1"]), V::Unit), (tx(&["pre", "c", "g2"]), V::Unit)];
+        assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());
+        let rb: [(Tx, V); 0] = [];
+        let ra = [(tx(&["pre", "c"]), V::Unit)];
+        assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());
     }
 }

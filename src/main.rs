@@ -77,6 +77,12 @@ enum Cmd {
         /// than the ledger, never less.
         #[arg(long)]
         any_value: bool,
+        /// Keep both paths of every `if`/`case` in an update, instead of
+        /// merging the two when both branches only add checks (for
+        /// comparing models: for every choice both translate, both should
+        /// allow the same transactions).
+        #[arg(long)]
+        no_merge: bool,
         /// Further DARs whose templates may implement the main package's
         /// interfaces (or interfaces it uses). Their templates join the
         /// model only as implementers and as templates those choices use.
@@ -109,6 +115,9 @@ enum Cmd {
         /// As for `quint`: colour the choices by the `--any-value` model.
         #[arg(long)]
         any_value: bool,
+        /// As for `quint`.
+        #[arg(long)]
+        no_merge: bool,
         /// As for `quint`.
         #[arg(long = "with", value_name = "DAR", value_delimiter = ',')]
         with: Vec<PathBuf>,
@@ -419,6 +428,7 @@ fn main() -> Result<()> {
             amounts,
             multi_party,
             any_value,
+            no_merge,
             with,
             out,
             report,
@@ -462,6 +472,7 @@ fn main() -> Result<()> {
                             multi_party,
                             any_value,
                             with: with_names.clone(),
+                            merge_paths: !no_merge,
                         },
                     )
                     .map(|o| {
@@ -470,6 +481,7 @@ fn main() -> Result<()> {
                             "version": main.version(),
                             "package_id": main.id,
                             "any_value": any_value,
+                            "merge_paths": !no_merge,
                             "with": with_names,
                             "imported_templates": o.imported,
                             "bounded": o.bounded,
@@ -515,6 +527,7 @@ fn main() -> Result<()> {
             amounts,
             multi_party,
             any_value,
+            no_merge,
             with,
             out,
         } => {
@@ -524,6 +537,7 @@ fn main() -> Result<()> {
                 source: String::new(),
                 multi_party,
                 any_value,
+                merge_paths: !no_merge,
                 with: vec![],
             };
             let text = with_model(&file, &with, opts, |w, main, o| {
@@ -553,6 +567,7 @@ fn main() -> Result<()> {
                         source: String::new(),
                         multi_party: false,
                         any_value: false,
+                        merge_paths: true,
                         with: vec![],
                     };
                     with_model(d, &with, opts, |_, _, o| {

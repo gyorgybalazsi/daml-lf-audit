@@ -1,7 +1,7 @@
 # Vault benchmark (issue #10): generate the Quint model from the vault DAR,
 # run each property on each vault variant, and compare the results with what
-# the README promises. Exits non-zero if a result differs. Full Quint output
-# and ITF traces go to target/vault/.
+# the book promises (docs/book/src/quint/vault.md). Exits non-zero if a
+# result differs. Full Quint output and ITF traces go to target/vault/.
 use common.nu *
 
 const VAULT_DAR = "samples/vault/lfaudit-vault-1.0.0.dar"
