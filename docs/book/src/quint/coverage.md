@@ -198,3 +198,26 @@ translate or stop elsewhere.
 The budget row of the table above counts 43, from this measurement; it said
 40 before, one fewer than #34's own count of 41, so the rows now add up to
 121.
+
+`DA.Text` on text from the ledger
+([#71](https://github.com/gyorgybalazsi/daml-lf-audit/issues/71)): 36 business
+choices were dropped by default at `EXPLODE_TEXT`, which every `DA.Text`
+function that reads a text's characters calls. In Splice's own code these are
+length limits (`requireTextLength` in `TextLimits`, the validator license's
+metadata, CometBFT node limits, a vote reason's URL and body, the wallet's
+tracking ids and transfer offer descriptions), an `isPred` check of a
+governance lock's subject, and parsing (`splitOn` and `stripPrefix` of a
+traffic purchase memo and of a governance lock request, `isPrefixOf` of the
+token standard's memo prefix, ISO 8601 timestamps). Now `explode` of an
+unknown text reads the model's table of code points, and text compares by
+rank everywhere. 8 of the 36 are translated: 239 of 369 business choices by
+default (231 before), among the main packages' own 210 of 319 (202) and 115
+creates (112). The other 28 meet the next gap: 20 build a new text
+(`IMPLODE_TEXT`, from `splitOn`, `stripPrefix` and the like), 5 exhaust the
+budget, 2 need `VoteRequest`, and 1 converts text to code points. With
+`--any-value` the count stays at 252, where `explode` was already an unknown
+value, but fewer actions are approximated: 28, down from 39 (each action name
+once over the 34 runs). No choice translated before is lost in either mode.
+`AnsRules_RequestEntry` exhausted the budget with the table under
+`--any-value`; like a sort's helpers, the table is then left out and the
+action translated again as before #71, approximated.

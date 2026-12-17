@@ -1873,3 +1873,55 @@ fn text_with_quotes_parses() {
         }
     }
 }
+
+fn text_dar() -> PathBuf {
+    root().join("samples/text/lfaudit-text-1.0.0.dar")
+}
+
+/// Issue #71: DA.Text's functions built on EXPLODE_TEXT (`length`,
+/// `isDigit`, `isAlphaNum`, `isPred`, `explode` itself) and text ordering
+/// translate, on text from the ledger and on literals, in both modes and
+/// without approximation; Quint computes Daml's results for every text of
+/// the model (samples/text/props.qnt), a non-ASCII one included, whose
+/// length in code points differs from its length in bytes.
+#[test]
+fn text_functions_translate() {
+    let dar = text_dar();
+    for opts in [&[][..], &["--any-value"][..]] {
+        let mut args = vec!["quint", "--report", "-o", "/dev/null", dar.to_str().unwrap()];
+        args.extend(opts);
+        let rep = report(&args);
+        assert_eq!(rep["dropped"], serde_json::json!([]), "{opts:?} {rep}");
+        assert_eq!(rep["approximated"], serde_json::json!([]), "{opts:?} {rep}");
+        for c in ["Measure", "Fixed", "Limit"] {
+            assert_eq!(paths_of(&rep, &format!("Word.{c}")), Some(1), "{opts:?} Word.{c}: {rep}");
+        }
+    }
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    for (mode, opts) in [("default", &[][..]), ("any", &["--any-value"][..])] {
+        let dir = root().join("target/text-test").join(mode);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(root().join("samples/text/props.qnt"), dir.join("props.qnt")).unwrap();
+        let out = dir.join("text.qnt");
+        // Rewrite's `n` must reach every text of `pick`.
+        let mut args = vec!["quint", dar.to_str().unwrap(), "--amounts", "0,1,2,3,4,5", "-o", out.to_str().unwrap()];
+        args.extend(opts);
+        assert_eq!(run(&args).0, 0);
+        for (inv, holds) in [("asDaml", true), ("noHello", false), ("noFixed", false), ("noLimit", false)] {
+            let out = Command::new(quint[0])
+                .args(&quint[1..])
+                .current_dir(&dir)
+                .args(["run", "props.qnt", "--main=props", "--step=wordStep"])
+                .arg(format!("--invariant={inv}"))
+                .args(["--max-samples=300", "--max-steps=8", "--backend=typescript", "--seed=7"])
+                .output()
+                .unwrap();
+            let r = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(r.contains("[ok] No violation found"), holds, "{mode} {inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+}

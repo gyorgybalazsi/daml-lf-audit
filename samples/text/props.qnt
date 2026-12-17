@@ -2,7 +2,9 @@
 // imports "./text": put a copy of it and the model, named text.qnt, in one
 // directory (the tests use target/text-test/<mode>/):
 //
-//   lfaudit quint lfaudit-text-1.0.0.dar -o text.qnt
+//   lfaudit quint lfaudit-text-1.0.0.dar --amounts 0,1,2,3,4,5 -o text.qnt
+//
+// (`--amounts` lets Rewrite's `n` reach every text of `pick`.)
 //   quint run props.qnt --main=props --step=wordStep --invariant=asDaml --backend=typescript
 //
 // A Word holds a party's name or one of `pick`'s texts. DAML is what Daml
