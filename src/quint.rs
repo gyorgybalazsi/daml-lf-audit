@@ -204,13 +204,17 @@ enum V<'a> {
     Clo(Rc<Clo<'a>>),
     Prim(BF, Rc<Vec<Th<'a>>>),
     /// `<`, `<=`, `>`, `>=` at a type Quint cannot order (text, parties,
-    /// records, ...): computed on concrete values, untranslatable otherwise.
-    OrdPrim(BF, Rc<Vec<Th<'a>>>),
+    /// records, ...), and whether that type is Party or Text: computed on
+    /// concrete values, ranked by `STR_RANK` inside a sort comparator
+    /// (issue #70), untranslatable otherwise.
+    OrdPrim(BF, Rc<Vec<Th<'a>>>, bool),
     /// A DA.List sort or dedup function (the value, its arity, the
-    /// arguments so far): run on a list of known length (at most 100, the
-    /// list literal limit, with no conditional tail), unknown otherwise.
-    /// Unrolling a merge sort over a symbolic list exhausts any budget.
-    Sorting(Rc<V<'a>>, usize, Rc<Vec<Th<'a>>>),
+    /// arguments so far, its name). A fully concrete list (at most 100
+    /// elements, the list literal limit) runs the Daml definition; any other
+    /// list becomes a call of a Quint helper that ports Daml's algorithm
+    /// (`Ev::sort_q`), because unrolling a merge sort over a symbolic list
+    /// exhausts any budget.
+    Sorting(Rc<V<'a>>, usize, Rc<Vec<Th<'a>>>, Rc<str>),
     /// An update (not yet run) and the environment it closes over.
     Upd(P<'a>, Env<'a>, &'a lf::Update),
     /// `if cond then a else b` on a symbolic condition.
@@ -329,6 +333,120 @@ fn fname(s: &str) -> String {
     } else {
         s
     }
+}
+
+/// The Quint helpers for DA.List's sort and dedup functions (issue #70),
+/// given the Quint constructors of Daml's `Ordering` (LT, EQ, GT). Each
+/// ports the algorithm in `DA/List.daml` (digital-asset/daml,
+/// sdk/compiler/damlc/daml-stdlib-src/DA/List.daml, read 2026-12-17), not
+/// only its result, so that the output is Daml's for any comparator, also
+/// one that is not a total preorder:
+/// - `daMergeBy` is `mergeBy`: take from the right only on GT;
+/// - `daSortBy` is `sortBy`: singleton lists, then `combinePairs` rounds
+///   until one list is left (`foldBalanced1`); |xs| rounds always suffice;
+/// - `daGroupHeads` is `map head . groupBy eq`, where `groupBy` compares each
+///   element with the head of its group.
+///
+/// `Ev::sort_q` builds `dedupSortBy`, `dedupBy` and `uniqueBy` from these.
+/// They are `def`s, not `pure def`s: their arguments read the state.
+fn sort_helpers(ord: &[String; 3]) -> String {
+    let [_, eq, gt] = ord;
+    format!(
+        "  // DA.List's sort and dedup algorithms, for lists of unknown length.\n  \
+         def daMergeBy(cmp, xs, ys) =\n    \
+         range(0, xs.length() + ys.length()).foldl({{ out: [], i: 0, j: 0 }}, (s, k) =>\n      \
+         if (s.i >= xs.length()) {{ out: s.out.append(ys[s.j]), i: s.i, j: s.j + 1 }}\n      \
+         else if (s.j >= ys.length()) {{ out: s.out.append(xs[s.i]), i: s.i + 1, j: s.j }}\n      \
+         else if (cmp(xs[s.i], ys[s.j]) == {gt}) {{ out: s.out.append(ys[s.j]), i: s.i, j: s.j + 1 }}\n      \
+         else {{ out: s.out.append(xs[s.i]), i: s.i + 1, j: s.j }}).out\n  \
+         def daSortBy(xs, cmp) =\n    \
+         if (xs.length() == 0) xs\n    \
+         else range(0, xs.length()).foldl(xs.foldl([], (acc, x) => acc.append([x])), (xss, r) =>\n      \
+         if (xss.length() <= 1) xss\n      \
+         else range(0, (xss.length() + 1) / 2).foldl([], (acc, k) =>\n        \
+         if (2 * k + 1 < xss.length()) acc.append(daMergeBy(cmp, xss[2 * k], xss[2 * k + 1]))\n        \
+         else acc.append(xss[2 * k])))[0]\n  \
+         def daGroupHeads(xs, cmp) =\n    \
+         xs.foldl([], (out, x) =>\n      \
+         if (out.length() == 0) out.append(x)\n      \
+         else if (cmp(out[out.length() - 1], x) == {eq}) out\n      \
+         else out.append(x))\n\n"
+    )
+}
+
+/// `STR_RANK`: every string literal of the module (`PARTIES` among them),
+/// numbered in Daml's order (issue #70). Quint cannot order strings, but a
+/// model holds no string that is not one of its literals: Quint builds none,
+/// and the evaluator drops text built from symbolic values. Daml orders Text
+/// by code point (`Utf8.Ordering`, digital-asset/canton,
+/// community/daml-lf/data/src/main/scala/com/digitalasset/daml/lf/data/Utf8.scala,
+/// read 2026-12-17), as Rust orders `str` (by UTF-8 bytes), and Party by
+/// UTF-16 unit (`SParty` in speedy/svalue/Ordering.scala, same date), which
+/// is the same on ASCII party ids.
+fn str_rank(module: &str) -> String {
+    let strs = string_literals(module);
+    let entries: Vec<String> = strs.iter().enumerate().map(|(i, t)| format!("{} -> {i}", quote(t))).collect();
+    format!(
+        "  // Every string of the model, ranked in Daml's order, for sorting.\n  \
+         pure val STR_RANK: str -> int = Map({})\n\n",
+        entries.join(", ")
+    )
+}
+
+/// The string literals of Quint text, unescaped, sorted and without
+/// duplicates; `//` and `/* */` comments are skipped.
+fn string_literals(text: &str) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut cs = text.chars().peekable();
+    while let Some(c) = cs.next() {
+        match c {
+            '/' if cs.peek() == Some(&'/') => {
+                for c in cs.by_ref() {
+                    if c == '\n' {
+                        break;
+                    }
+                }
+            }
+            '/' if cs.peek() == Some(&'*') => {
+                cs.next();
+                let mut star = false;
+                for c in cs.by_ref() {
+                    if star && c == '/' {
+                        break;
+                    }
+                    star = c == '*';
+                }
+            }
+            '"' => {
+                let mut lit = String::new();
+                while let Some(c) = cs.next() {
+                    match c {
+                        '\\' => {
+                            if let Some(e) = cs.next() {
+                                lit.push(e);
+                            }
+                        }
+                        '"' => break,
+                        c => lit.push(c),
+                    }
+                }
+                out.insert(lit);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether a Daml-LF type is Party or Text, which the model holds as Quint
+/// strings.
+fn is_text(p: P, t: &lf::Type) -> bool {
+    use lf::r#type::Sum as T;
+    use lf::BuiltinType as B;
+    matches!(
+        p.ty(t).sum.as_ref(),
+        Some(T::Builtin(b)) if matches!(B::try_from(b.builtin), Ok(B::Party | B::Text))
+    )
 }
 
 /// Whether values of this type are Quint ints that `<` can compare:
@@ -947,6 +1065,18 @@ struct Ev<'w, 'a> {
     /// The reasons of the unknown lists `fold_unknown` is folding right
     /// now, one inside another.
     unknown_folds: RefCell<Vec<String>>,
+    /// How many sort comparators `sort_q` is translating right now, one
+    /// inside another: an ordering of parties or text uses `STR_RANK` there.
+    in_cmp: Cell<u32>,
+    /// The Quint constructors of Daml's `Ordering` (LT, EQ, GT), once a
+    /// sort helper is used: the helpers are written into the module then.
+    ordering: RefCell<Option<[String; 3]>>,
+    /// Set when the current action called a sort helper.
+    sorted: Cell<bool>,
+    /// Set while an action is translated again without the sort helpers,
+    /// after the helpers' larger expressions met a limit: sorting then
+    /// works as before issue #70.
+    no_sort: Cell<bool>,
 }
 
 impl<'w, 'a> Ev<'w, 'a> {
@@ -1183,7 +1313,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                             let t = if n == 0 {
                                 Th::done(f)
                             } else {
-                                Th::done(V::Sorting(Rc::new(f), n, Rc::new(vec![])))
+                                Th::done(V::Sorting(Rc::new(f), n, Rc::new(vec![]), key.2.as_str().into()))
                             };
                             self.globals.borrow_mut().insert(key.clone(), t.clone());
                             t
@@ -1311,7 +1441,8 @@ impl<'w, 'a> Ev<'w, 'a> {
                     });
                 match ord {
                     Some(bf) if a.types.first().is_some_and(|t| !orders_as_int(p, t)) => {
-                        V::OrdPrim(bf, Rc::new(vec![]))
+                        let text = a.types.first().is_some_and(|t| is_text(p, t));
+                        V::OrdPrim(bf, Rc::new(vec![]), text)
                     }
                     _ => ev(&a.expr),
                 }
@@ -1509,29 +1640,46 @@ impl<'w, 'a> Ev<'w, 'a> {
                     }
                 }
             }
-            V::Sorting(f, n, have) => {
+            V::Sorting(f, n, have, name) => {
                 let mut all = (*have).clone();
                 all.extend(args);
                 if all.len() < n {
-                    return V::Sorting(f, n, Rc::new(all));
+                    return V::Sorting(f, n, Rc::new(all), name);
                 }
                 let rest = all.split_off(n);
-                let r = if self.known_length(self.force(&all[n - 1]), 100) {
+                let list = self.force(&all[n - 1]);
+                let known = self.known_length(list.clone(), 100);
+                let r = if self.no_sort.get() {
+                    if known {
+                        self.apply((*f).clone(), all)
+                    } else {
+                        V::Opaque("sorting or deduplicating a list of unknown length".into())
+                    }
+                } else if known && self.concrete(&list, 0) {
                     self.apply((*f).clone(), all)
                 } else {
-                    V::Opaque("sorting or deduplicating a list of unknown length".into())
+                    match self.sort_q(&name, &all) {
+                        // A known-length list keeps the Daml definition when
+                        // the helper cannot be written.
+                        V::Opaque(_) if known => self.apply((*f).clone(), all),
+                        r => r,
+                    }
                 };
                 self.apply(r, rest)
             }
-            V::OrdPrim(b, have) => {
+            V::OrdPrim(b, have, text) => {
                 let mut all = (*have).clone();
                 all.extend(args);
                 if all.len() < 2 {
-                    return V::OrdPrim(b, Rc::new(all));
+                    return V::OrdPrim(b, Rc::new(all), text);
                 }
                 let rest = all.split_off(2);
                 let r = match self.builtin(b, &all) {
-                    v @ (V::Bool(_) | V::Fail(_) | V::Opaque(_)) => v,
+                    v @ (V::Bool(_) | V::Fail(_)) => v,
+                    // Inside a sort comparator, parties and text compare by
+                    // their rank in Daml's order (issue #70).
+                    _ if text && self.in_cmp.get() > 0 => self.rank_cmp(b, &all),
+                    v @ V::Opaque(_) => v,
                     _ => V::Opaque(format!(
                         "{} on text, parties or structured values",
                         b.as_str_name()
@@ -2109,6 +2257,142 @@ impl<'w, 'a> Ev<'w, 'a> {
     }
 
     /// Whether `v` is a list whose length is known (at most `max`).
+    /// Whether a value holds no symbolic part: every list in it known to
+    /// the end, every element concrete.
+    fn concrete(&self, v: &V<'a>, depth: usize) -> bool {
+        if depth > 200 {
+            return false;
+        }
+        match v {
+            V::Int(_) | V::Num(..) | V::Text(_) | V::Bool(_) | V::Unit | V::Enum(..) => true,
+            V::Nil | V::None_ => true,
+            V::Rec(fs) => fs.iter().all(|(_, t)| self.concrete(&self.force(t), depth + 1)),
+            V::Variant(_, _, t) | V::Some_(t) => self.concrete(&self.force(t), depth + 1),
+            V::Cons(h, t) => {
+                self.concrete(&self.force(h), depth + 1) && self.concrete(&self.force(t), depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    /// `<`, `<=`, `>`, `>=` on parties or text inside a sort comparator:
+    /// their ranks in `STR_RANK`, which orders every string of the model as
+    /// Daml does (see `str_rank`).
+    fn rank_cmp(&self, b: BF, args: &[Th<'a>]) -> V<'a> {
+        let op = match b {
+            BF::Less => "<",
+            BF::LessEq => "<=",
+            BF::Greater => ">",
+            BF::GreaterEq => ">=",
+            _ => return V::Opaque(format!("builtin {}", b.as_str_name())),
+        };
+        let x = self.qv(self.force(&args[0]));
+        let y = self.qv(self.force(&args[1]));
+        match (x, y) {
+            (Ok(Some(x)), Ok(Some(y))) => V::Q(format!("(STR_RANK.get({x}) {op} STR_RANK.get({y}))")),
+            (Err(e), _) | (_, Err(e)) => V::Opaque(e),
+            _ => V::Opaque("a comparison of a failing value".into()),
+        }
+    }
+
+    /// A DA.List sort or dedup function on a list that is not fully
+    /// concrete: a call of the Quint helper that ports its algorithm
+    /// (`SORT_HELPERS`), with the Daml comparator run on two fresh symbolic
+    /// values as a Quint lambda. Issue #70; the definitions are in
+    /// `DA/List.daml` (digital-asset/daml, read 2026-12-17). `all` holds the
+    /// function's arguments: the `Ord` dictionary or the comparator, the key
+    /// function of the `On` forms, and the list.
+    fn sort_q(&self, name: &str, all: &[Th<'a>]) -> V<'a> {
+        let kind = match name {
+            "sort" | "sortBy" | "sortOn" => 0,
+            "dedupSort" | "dedupSortBy" => 1,
+            "dedup" | "dedupBy" | "dedupOn" => 2,
+            "unique" | "uniqueBy" | "uniqueOn" => 3,
+            _ => return V::Opaque(format!("sorting with {name}")),
+        };
+        // `dedup` sorts the elements paired with their index (`{ e, i }`),
+        // so its comparator reads `.e`.
+        let lam = match self.sort_cmp(name, all, if kind == 2 { ".e" } else { "" }) {
+            Ok(l) => l,
+            Err(v) => return v,
+        };
+        let xs = match self.force(&all[all.len() - 1]) {
+            f @ V::Fail(_) => return f,
+            l => match self.qv(l) {
+                Ok(Some(q)) => q,
+                Ok(None) => return V::Opaque("a list that may fail".into()),
+                Err(e) => return V::Opaque(e),
+            },
+        };
+        // The comparator built Daml's `Ordering` values, so its Quint type
+        // is declared by now.
+        let ord = {
+            let ty = self.types.borrow();
+            let i = ty.by_key.iter().find_map(|(k, r)| match r {
+                Ok(i) if k.1 == "GHC.Types" && k.2 == "Ordering" => Some(*i),
+                _ => None,
+            });
+            i.map(|i| ["LT", "EQ", "GT"].map(|c| ty.ctor(i, c)))
+        };
+        let Some([lt, eq, gt]) = ord else {
+            return V::Opaque("a sort comparator without Daml's Ordering".into());
+        };
+        // The calls nest the helpers here, not in helpers of their own:
+        // Quint infers a pure effect for the list of a `def` that passes it
+        // on to another `def`, and the list reads the state.
+        let q = match kind {
+            0 => format!("daSortBy({xs}, {lam})"),
+            1 => format!("daGroupHeads(daSortBy({xs}, {lam}), {lam})"),
+            // `dedupBy`: index, `dedupSortBy`, re-sort by index.
+            2 => format!(
+                "daSortBy(daGroupHeads(daSortBy({xs}.foldl([], (acc, x) => acc.append({{ e: x, i: acc.length() }})), \
+                 {lam}), {lam}), (p, q) => if (p.i < q.i) {lt} else if (p.i == q.i) {eq} else {gt})\
+                 .foldl([], (acc, p) => acc.append(p.e))"
+            ),
+            // `uniqueBy`: `dedupBy` keeps one element per group of the
+            // sorted list; the index plays no part in the comparisons.
+            _ => format!("(daGroupHeads(daSortBy({xs}, {lam}), {lam}).length() == {xs}.length())"),
+        };
+        *self.ordering.borrow_mut() = Some([lt, eq, gt]);
+        self.sorted.set(true);
+        V::Q(q)
+    }
+
+    /// The Daml comparator of a sort or dedup function as a Quint lambda,
+    /// run on two fresh symbolic values (their field `field`, if any).
+    fn sort_cmp(&self, name: &str, all: &[Th<'a>], field: &str) -> Result<String, V<'a>> {
+        let (a, b) = (self.fresh("sa"), self.fresh("sb"));
+        let qa = Th::done(V::Q(format!("{a}{field}")));
+        let qb = Th::done(V::Q(format!("{b}{field}")));
+        // `compare` of an `Ord` dictionary: its `m_compare` field, applied
+        // to `()` first, as Daml-LF passes class methods.
+        let compare = |dict: &Th<'a>| match self.force(dict) {
+            V::Rec(fs) => match fs.iter().find(|(n, _)| n == "m_compare") {
+                Some((_, c)) => self.apply(self.force(c), vec![Th::done(V::Unit)]),
+                None => V::Opaque("an Ord dictionary without compare".into()),
+            },
+            V::Opaque(r) => V::Opaque(r),
+            _ => V::Opaque("an Ord dictionary that is not a record".into()),
+        };
+        self.in_cmp.set(self.in_cmp.get() + 1);
+        let r = if name.ends_with("By") {
+            self.apply(self.force(&all[0]), vec![qa, qb])
+        } else if name.ends_with("On") {
+            let f = self.force(&all[1]);
+            let (ka, kb) = (self.apply(f.clone(), vec![qa]), self.apply(f, vec![qb]));
+            self.apply(compare(&all[0]), vec![Th::done(ka), Th::done(kb)])
+        } else {
+            self.apply(compare(&all[0]), vec![qa, qb])
+        };
+        let cmp = self.qv(r);
+        self.in_cmp.set(self.in_cmp.get() - 1);
+        match cmp {
+            Ok(Some(q)) => Ok(format!("({a}, {b}) => {q}")),
+            Ok(None) => Err(V::Opaque("a sort comparator that fails".into())),
+            Err(e) => Err(V::Opaque(e)),
+        }
+    }
+
     fn known_length(&self, v: V<'a>, max: usize) -> bool {
         let mut cur = v;
         for _ in 0..=max {
@@ -2471,6 +2755,16 @@ struct Gen<'w, 'a> {
 }
 
 impl<'w, 'a> Gen<'w, 'a> {
+    /// Whether an action that met a limit is translated again without the
+    /// sort helpers (issue #70). Their calls repeat the sorted list and the
+    /// comparator, so an action that fit before can grow past a limit. With
+    /// no `--any-value`, a cached global may hold a helper's call from an
+    /// earlier action, so any limit counts once a helper has been written.
+    fn retry_unsorted<T>(&self, res: &Result<T, String>) -> bool {
+        matches!(res, Err(e) if is_limit(e))
+            && (self.ev.sorted.get() || self.ev.ordering.borrow().is_some())
+    }
+
     /// With --any-value, a value the evaluator could not compute (for
     /// `why`) becomes a nondeterministic value from `set`: the model can
     /// then do everything the ledger can, and possibly more. Limits on the
@@ -3847,6 +4141,10 @@ pub fn generate<'a>(
     main: &'a LoadedPackage,
     opts: &Options,
 ) -> Result<Output, String> {
+    // Daml party ids are ASCII; `STR_RANK` relies on it (issue #70).
+    if let Some(p) = opts.parties.iter().find(|p| !p.is_ascii()) {
+        return Err(format!("party name {p:?} is not ASCII, as Daml party ids are"));
+    }
     let mut extra: Vec<Key> = Vec::new();
     for _ in 0..IMPORT_ROUNDS {
         let (out, missing) = generate_with(w, main, opts, &extra, false)?;
@@ -3923,6 +4221,10 @@ fn generate_with<'a>(
         any_depth: Cell::new(0),
         lists: ListBounds::new(opts.max_list),
         unknown_folds: RefCell::new(Vec::new()),
+        in_cmp: Cell::new(0),
+        ordering: RefCell::new(None),
+        sorted: Cell::new(false),
+        no_sort: Cell::new(false),
     };
     let mut tmpls = Vec::new();
     for (key, name, def, owner) in &cands {
@@ -4121,28 +4423,46 @@ fn generate_with<'a>(
         if multi {
             nondets.push(("coActor".into(), "PARTIES".into()));
         }
-        g.ev.uses_now.set(false);
-        // A payload with a list is picked from short lists only (#58).
-        g.ev.bounded.set(has_list(&g, &QTy::Rec(t.fields.clone())));
-        g.approx.borrow_mut().clear();
-        g.ev.approx.borrow_mut().clear();
-        g.ev.any_bools.borrow_mut().clear();
-        g.ev.fuel.set(FUEL);
-        // A cached global may hold an `anyb` declared in another action.
-        if g.ev.any_value {
-            g.ev.globals.borrow_mut().clear();
-        }
-        g.forks.set(0);
-        if trace {
-            eprintln!("lfaudit: {label}");
-        }
-        let tx = Tx {
-            steps: vec![],
-            maps: BTreeMap::new(),
-            created: 0,
-            seen: vec![],
+        // As for a choice, below: again without the sort helpers when
+        // they make the action meet a limit.
+        let mut no_sort = false;
+        let res = loop {
+            g.ev.sorted.set(false);
+            g.ev.no_sort.set(no_sort);
+            g.ev.uses_now.set(false);
+            // A payload with a list is picked from short lists only (#58).
+            g.ev.bounded.set(has_list(&g, &QTy::Rec(t.fields.clone())));
+            g.approx.borrow_mut().clear();
+            g.ev.approx.borrow_mut().clear();
+            g.ev.any_bools.borrow_mut().clear();
+            g.ev.fuel.set(FUEL);
+            // A cached global may hold an `anyb` declared in another action,
+            // or a sort helper's call.
+            if g.ev.any_value || no_sort {
+                g.ev.globals.borrow_mut().clear();
+            }
+            g.forks.set(0);
+            if trace {
+                eprintln!("lfaudit: {label}");
+            }
+            let tx = Tx {
+                steps: vec![],
+                maps: BTreeMap::new(),
+                created: 0,
+                seen: vec![],
+            };
+            let res = g.create(tx, ti, payload.clone(), auth);
+            if !no_sort && g.retry_unsorted(&res) {
+                no_sort = true;
+                continue;
+            }
+            if no_sort {
+                g.ev.no_sort.set(false);
+                g.ev.globals.borrow_mut().clear();
+            }
+            break res;
         };
-        match g.create(tx, ti, payload, auth) {
+        match res {
             Ok(paths) => {
                 if g.ev.uses_now.get() {
                     nondets.push(("now".into(), "TIMES".into()));
@@ -4258,50 +4578,68 @@ fn generate_with<'a>(
                 QTy::Unit => V::Rec(Rc::new(vec![])),
                 q => leaves(&g, "a", q, &mut nondets),
             };
-            g.ev.uses_now.set(false);
-            // An argument with a list is picked from short lists only (#58).
-            g.ev.bounded.set(has_list(&g, &arg_ty));
-            g.approx.borrow_mut().clear();
-            g.ev.approx.borrow_mut().clear();
-            g.ev.any_bools.borrow_mut().clear();
-            g.ev.fuel.set(FUEL);
-            if g.ev.any_value {
-                g.ev.globals.borrow_mut().clear();
-            }
-            g.forks.set(0);
-            if trace {
-                eprintln!("lfaudit: {label}");
-            }
-            // The submitter must see the contract (be a stakeholder), unless
-            // DISCLOSED is set (explicit disclosure / divulgence).
-            let mut tx = Tx {
-                steps: vec![],
-                maps: BTreeMap::new(),
-                created: 0,
-                seen: vec![],
-            };
-            let this0 = format!("{}_acs.get(self)", t.name);
-            let res = (|| -> Result<Vec<Tx>, String> {
-                let Some(stk) = g.stakeholders(&mut tx, ti, &this0)? else {
-                    return Ok(vec![]);
+            // A choice whose sort helpers make its expressions too large is
+            // translated again without them, so that issue #70 loses no
+            // choice that was translated before.
+            let mut no_sort = false;
+            let res = loop {
+                g.ev.sorted.set(false);
+                g.ev.no_sort.set(no_sort);
+                g.ev.uses_now.set(false);
+                // An argument with a list is picked from short lists only (#58).
+                g.ev.bounded.set(has_list(&g, &arg_ty));
+                g.approx.borrow_mut().clear();
+                g.ev.approx.borrow_mut().clear();
+                g.ev.any_bools.borrow_mut().clear();
+                g.ev.fuel.set(FUEL);
+                // A cached global may also hold a sort helper's call.
+                if g.ev.any_value || no_sort {
+                    g.ev.globals.borrow_mut().clear();
+                }
+                g.forks.set(0);
+                if trace {
+                    eprintln!("lfaudit: {label}");
+                }
+                // The submitter must see the contract (be a stakeholder), unless
+                // DISCLOSED is set (explicit disclosure / divulgence).
+                let mut tx = Tx {
+                    steps: vec![],
+                    maps: BTreeMap::new(),
+                    created: 0,
+                    seen: vec![],
                 };
-                tx.guard(if multi {
-                    format!("(DISCLOSED or {auth}.exists(p => {stk}.contains(p)))")
-                } else {
-                    format!("(DISCLOSED or {stk}.contains(actor))")
-                });
-                let paths = g.exercise_choice(
-                    tx.clone(),
-                    ti,
-                    cp,
-                    ch,
-                    iface,
-                    V::Q("self".into()),
-                    Th::done(arg.clone()),
-                    auth,
-                )?;
-                Ok(paths.into_iter().map(|p| p.0).collect())
-            })();
+                let this0 = format!("{}_acs.get(self)", t.name);
+                let res = (|| -> Result<Vec<Tx>, String> {
+                    let Some(stk) = g.stakeholders(&mut tx, ti, &this0)? else {
+                        return Ok(vec![]);
+                    };
+                    tx.guard(if multi {
+                        format!("(DISCLOSED or {auth}.exists(p => {stk}.contains(p)))")
+                    } else {
+                        format!("(DISCLOSED or {stk}.contains(actor))")
+                    });
+                    let paths = g.exercise_choice(
+                        tx.clone(),
+                        ti,
+                        cp,
+                        ch,
+                        iface,
+                        V::Q("self".into()),
+                        Th::done(arg.clone()),
+                        auth,
+                    )?;
+                    Ok(paths.into_iter().map(|p| p.0).collect())
+                })();
+                if !no_sort && g.retry_unsorted(&res) {
+                    no_sort = true;
+                    continue;
+                }
+                if no_sort {
+                    g.ev.no_sort.set(false);
+                    g.ev.globals.borrow_mut().clear();
+                }
+                break res;
+            };
             match res {
                 Ok(paths) => {
                     if g.ev.uses_now.get() {
@@ -4525,6 +4863,9 @@ fn generate_with<'a>(
          }\n  \
          pure def truncMod(n: int, d: int): int = n - d * truncDiv(n, d)\n\n",
     );
+    if let Some(ord) = g.ev.ordering.borrow().as_ref() {
+        s.push_str(&sort_helpers(ord));
+    }
     let decls = g.ev.types.borrow().declarations();
     if !decls.is_empty() {
         s.push_str("  // Daml variants and enums used by the templates\n");
@@ -4609,6 +4950,9 @@ fn generate_with<'a>(
             missing,
         ));
     }
+    if s.contains("STR_RANK") {
+        s.push_str(&str_rank(&s));
+    }
     let _ = writeln!(
         s,
         "  action step = any {{\n{}\n  }}\n}}",
@@ -4638,6 +4982,19 @@ fn generate_with<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #70: `STR_RANK` ranks the strings themselves, unescaped, in
+    /// code-point order: `a"` comes before `a#`, although its escaped form
+    /// `a\"` would not, and U+10000 after U+FFFD, although its UTF-16 form
+    /// would not. Strings in comments are left out.
+    #[test]
+    fn str_rank_orders_by_code_point() {
+        let module = "  // a \"zz\" comment\n  val x = Set(\"a#\", \"a\\\"\", \"\u{10000}\", \"\u{FFFD}\", \"a\\\\\")\n";
+        let lits: Vec<String> = string_literals(module).into_iter().collect();
+        assert_eq!(lits, ["a\"", "a#", "a\\", "\u{FFFD}", "\u{10000}"]);
+        let rank = str_rank(module);
+        assert!(rank.contains("Map(\"a\\\"\" -> 0, \"a#\" -> 1, \"a\\\\\" -> 2, \"\u{FFFD}\" -> 3, \"\u{10000}\" -> 4)"), "{rank}");
+    }
 
     /// #58: a list at any depth of an argument's type marks the action
     /// bounded, through every arm of `holds_list`.
