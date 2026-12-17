@@ -97,6 +97,14 @@ template Book
       controller clerk
       do create (out clerk "sortCids") with n = length (sort cids)
 
+    -- Ten nested sorts of a list joined to itself: the helpers' expression
+    -- doubles at each level and passes the size limit, so the choice is
+    -- translated again without them (as before #70).
+    choice SortHuge : ContractId Out
+      controller clerk
+      do let d z = sort (z ++ z)
+         create (out clerk "sortHuge") with tags = d (d (d (d (d (d (d (d (d (d tags)))))))))
+
 -- Numbers sorted by a comparator that is not a total preorder. A template of
 -- their own keeps the book's domain small when the tests raise --max-list.
 template Ring
