@@ -38,8 +38,15 @@
 // - Locker.Pack: sorting or deduplicating a list of unknown length
 // - Locker.Unlock: builtin SHA256_TEXT
 //
-// Bounded (paths through a symbolic list longer than 4, and unknown lists
-// longer than 2 or maps larger than 1 with --any-value, are left out):
+// Bounded (paths through a symbolic list longer than 4, list arguments
+// longer than 2, and unknown lists longer than 2 or maps larger than 1
+// with --any-value, are left out):
+// - create Bag
+// - create Book
+// - create Club
+// - create Host
+// - create Locker
+// - Locker.ArchiveAny
 // - Locker.Pack
 //
 // Not translated:

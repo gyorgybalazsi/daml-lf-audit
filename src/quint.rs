@@ -3711,6 +3711,35 @@ fn domain_raw(g: &Gen, q: &QTy) -> String {
 const LARGE_DOMAIN: u64 = 1000;
 
 /// An estimate of how many values `domain(q)` has (saturating).
+/// Whether a value of type `q` can hold a list. A choice or create argument
+/// of such a type is picked from lists of at most `lists.values` elements
+/// (`leaf_expr`, or the whole domain when it is small), so the action leaves
+/// out longer lists and is listed as bounded (#58).
+fn has_list(g: &Gen, q: &QTy) -> bool {
+    let ty = g.ev.types.borrow();
+    fn go(ty: &Types, q: &QTy, depth: u32) -> bool {
+        // Recursive types are `Abstract`, so a deep type is only a deeply
+        // nested one; count it as holding a list rather than walk on.
+        if depth > 16 {
+            return true;
+        }
+        match q {
+            QTy::List(_) => true,
+            QTy::Rec(fs) => fs.iter().any(|(_, t)| go(ty, t, depth + 1)),
+            QTy::Opt(a) => go(ty, a, depth + 1),
+            QTy::Map(k, v) => go(ty, k, depth + 1) || go(ty, v, depth + 1),
+            QTy::Named(i, args) => {
+                let d = ty.decl(*i);
+                let sub: HashMap<String, QTy> =
+                    d.params.iter().cloned().zip(args.iter().cloned()).collect();
+                d.ctors.iter().any(|(_, t)| go(ty, &subst(t, &sub), depth + 1))
+            }
+            _ => false,
+        }
+    }
+    go(&ty, q, 0)
+}
+
 fn card(g: &Gen, q: &QTy) -> u64 {
     let ty = g.ev.types.borrow();
     fn go(ty: &Types, g: &Gen, q: &QTy, depth: u32) -> u64 {
@@ -4092,7 +4121,8 @@ fn generate_with<'a>(
             nondets.push(("coActor".into(), "PARTIES".into()));
         }
         g.ev.uses_now.set(false);
-        g.ev.bounded.set(false);
+        // A payload with a list is picked from short lists only (#58).
+        g.ev.bounded.set(has_list(&g, &QTy::Rec(t.fields.clone())));
         g.approx.borrow_mut().clear();
         g.ev.approx.borrow_mut().clear();
         g.ev.any_bools.borrow_mut().clear();
@@ -4228,7 +4258,8 @@ fn generate_with<'a>(
                 q => leaves(&g, "a", q, &mut nondets),
             };
             g.ev.uses_now.set(false);
-            g.ev.bounded.set(false);
+            // An argument with a list is picked from short lists only (#58).
+            g.ev.bounded.set(has_list(&g, &arg_ty));
             g.approx.borrow_mut().clear();
             g.ev.approx.borrow_mut().clear();
             g.ev.any_bools.borrow_mut().clear();
@@ -4417,9 +4448,11 @@ fn generate_with<'a>(
     if !bounded.is_empty() {
         let _ = writeln!(
             s,
-            "//\n// Bounded (paths through a symbolic list longer than {}, and unknown lists\n\
-             // longer than {} or maps larger than 1 with --any-value, are left out):",
+            "//\n// Bounded (paths through a symbolic list longer than {}, list arguments\n\
+             // longer than {}, and unknown lists longer than {} or maps larger than 1\n\
+             // with --any-value, are left out):",
             ListBounds::new(opts.max_list).symbolic,
+            ListBounds::new(opts.max_list).values,
             ListBounds::new(opts.max_list).unknown_loops
         );
         for b in &bounded {
