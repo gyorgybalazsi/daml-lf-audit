@@ -30,9 +30,10 @@ text building, hashing. Three things keep this from undermining the idea:
   sort would never give that value. So the default suits confirming a
   finding, and `--any-value` suits asking whether a contract is safe.
   Choices that hit a limit of the translation (evaluation budget, too many
-  paths) are still dropped in both modes, and so, for now, are values of a
-  recursive data type
-  ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) and an
+  paths) are still dropped in both modes. A loop over a list of unknown
+  length is run 0 to 2 times with `--any-value`, or up to `--max-list N`
+  ([#54](https://github.com/gyorgybalazsi/daml-lf-audit/issues/54)), so it
+  is covered only up to that length. Still dropped, for now, is an
   `if` whose branch fails inside an expression
   ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)).
 * **Lean covers the rest exactly.** Lean handles recursion and higher-order

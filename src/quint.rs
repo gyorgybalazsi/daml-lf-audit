@@ -19,8 +19,9 @@
 //!
 //! A translated action can still be narrower or wider than the Daml code,
 //! and the module header says where:
-//! - walks over symbolic lists are unrolled up to `MAX_LIST` elements
-//!   ("Bounded");
+//! - walks over symbolic lists are unrolled up to `MAX_LIST` elements, and
+//!   with `--any-value` loops over lists of unknown length run up to
+//!   `MAX_VALUES` times; `--max-list` sets both ("Bounded");
 //! - Numeric values are fixed-point ints with `NUM_SCALE` decimals and
 //!   Daml's half-even rounding; a type or literal with more decimals is not
 //!   translated;
@@ -125,8 +126,43 @@ fn parse_numeric(s: &str) -> Option<(i128, u32)> {
     Some((if neg { -m } else { m }, scale))
 }
 
-/// Symbolic lists are unrolled this many elements deep.
+/// Symbolic lists are unrolled this many elements deep, unless `--max-list`
+/// says otherwise.
 const MAX_LIST: usize = 4;
+
+/// Nondeterministic lists (choice arguments, `--any-value` values and the
+/// lists of a domain) and loops over unknown lists take at most this many
+/// elements, unless `--max-list` says otherwise.
+const MAX_VALUES: usize = 2;
+
+/// The largest `--max-list`.
+pub const MAX_LIST_FLAG: usize = 16;
+
+/// The list bounds of one translation (issue #54): `--max-list N` sets all
+/// three to N.
+#[derive(Clone, Copy)]
+pub struct ListBounds {
+    /// Loops over a symbolic list are unrolled this many elements deep.
+    pub symbolic: usize,
+    /// Nondeterministic lists and list domains hold at most this many.
+    pub values: usize,
+    /// Loops over an unknown list run at most this many times.
+    pub unknown_loops: usize,
+}
+
+impl ListBounds {
+    pub fn new(max_list: Option<usize>) -> Self {
+        match max_list {
+            Some(n) => ListBounds { symbolic: n, values: n, unknown_loops: n },
+            None => ListBounds { symbolic: MAX_LIST, values: MAX_VALUES, unknown_loops: MAX_VALUES },
+        }
+    }
+}
+
+/// `Set(0, 1, ..., n)`.
+fn upto(n: usize) -> String {
+    format!("Set({})", (0..=n).map(|i| i.to_string()).collect::<Vec<_>>().join(", "))
+}
 
 /// --any-value: a `case` on an unknown value evaluates every alternative,
 /// with what the pattern binds unknown too. A recursive function over an
@@ -906,6 +942,11 @@ struct Ev<'w, 'a> {
     /// How many `any_alt` calls are evaluating their alternatives right
     /// now, one inside another (see `MAX_ANY_DEPTH`).
     any_depth: Cell<usize>,
+    /// The list bounds (`--max-list`).
+    lists: ListBounds,
+    /// The reasons of the unknown lists `fold_unknown` is folding right
+    /// now, one inside another.
+    unknown_folds: RefCell<Vec<String>>,
 }
 
 impl<'w, 'a> Ev<'w, 'a> {
@@ -969,9 +1010,10 @@ impl<'w, 'a> Ev<'w, 'a> {
         }
     }
 
-    /// Whether `q` is already `MAX_LIST` tails into a symbolic list.
+    /// Whether `q` is already `lists.symbolic` tails into a symbolic list.
     fn depth_bounded(&self, q: &str) -> bool {
-        q.matches(".tail()").count() >= MAX_LIST || q.contains(&format!(".nth({MAX_LIST})"))
+        let n = self.lists.symbolic;
+        q.matches(".tail()").count() >= n || q.contains(&format!(".nth({n})"))
     }
 
     fn tick(&self) -> bool {
@@ -1524,6 +1566,15 @@ impl<'w, 'a> Ev<'w, 'a> {
             _ => {}
         }
         let vs: Vec<V<'a>> = args.iter().map(|a| self.force(a)).collect();
+        // A fold over a list of unknown length goes to `fold` (issue #54),
+        // unless its function or its initial value is unknown or fails too.
+        if matches!(b, BF::Foldl | BF::Foldr)
+            && matches!(&vs[2], V::Opaque(r) if !is_limit(r))
+            && !matches!(vs[0], V::Fail(_) | V::Opaque(_))
+            && !matches!(vs[1], V::Fail(_) | V::Opaque(_))
+        {
+            return self.fold(b == BF::Foldl, &vs[0], args[1].clone(), vs[2].clone());
+        }
         if let Some(v) = vs.iter().find(|v| matches!(v, V::Fail(_) | V::Opaque(_))) {
             return v.clone();
         }
@@ -1829,6 +1880,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                     cur = self.force(&t);
                 }
                 V::Q(s) => break Some(s),
+                V::Opaque(r) if !is_limit(&r) => return self.fold_unknown(left, f, z, items, r),
                 V::Fail(_) | V::Opaque(_) => return cur,
                 V::Ite(c, a, b) => {
                     // fold f z (prefix ++ (if c then a else b))
@@ -1873,12 +1925,15 @@ impl<'w, 'a> Ev<'w, 'a> {
             V::Q(format!("{over}.foldl({accq}, ({a}, {i}) => {body})"))
         };
         // A symbolic tail whose step is not a pure Quint expression (an
-        // update, say): unroll it for each length up to MAX_LIST.
+        // update, say): unroll it for each length up to `lists.symbolic`.
         if let Some(l) = &tail {
             let probe = sym(z.clone(), l);
-            if matches!(probe, V::Opaque(_)) && !self.depth_bounded(l) {
+            // With a bound of 0 every list is already that deep, but the
+            // empty case must still be unrolled.
+            if matches!(probe, V::Opaque(_)) && (self.lists.symbolic == 0 || !self.depth_bounded(l)) {
+                let max = self.lists.symbolic;
                 let mut acc = V::Fail("bound".into());
-                for n in (0..=MAX_LIST).rev() {
+                for n in (0..=max).rev() {
                     let mut lst = Th::done(V::Nil);
                     for i in (0..n).rev() {
                         lst = Th::done(V::Cons(Th::done(V::Q(format!("{l}.nth({i})"))), lst));
@@ -1887,7 +1942,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                         lst = Th::done(V::Cons(h.clone(), lst));
                     }
                     let r = self.fold(left, f, z.clone(), self.force(&lst));
-                    acc = if n == MAX_LIST {
+                    acc = if n == max {
                         self.bounded.set(true);
                         V::Ite(format!("({l}.length() <= {n})"), Th::done(r), Th::done(acc))
                     } else {
@@ -1915,6 +1970,84 @@ impl<'w, 'a> Ev<'w, 'a> {
                 acc = step(acc, x);
             }
             self.force(&acc)
+        }
+    }
+
+    /// A fold over the known elements `items` followed by a tail of unknown
+    /// length, unknown for reason `r` (issue #54). The tail is taken as 0 to
+    /// `lists.unknown_loops` elements, each unknown for the same reason.
+    /// Where none of those folds decides an update, the result is a plain
+    /// value and stays unknown, as before. Where one does, the default mode
+    /// drops the choice with a reason that names the loop, and --any-value
+    /// picks one of the folds with fresh `anyb`s, longest last, and marks
+    /// the action as bounded.
+    fn fold_unknown(&self, left: bool, f: &V<'a>, z: Th<'a>, items: Vec<Th<'a>>, r: String) -> V<'a> {
+        let why = format!("update over a list of unknown length ({r})");
+        // A fold over an element of a list that is already being folded,
+        // unknown for the same reason, is the walk of a recursive type
+        // (`concatMap ids vs` inside `ids`): its result stays unknown, as
+        // before #54. Unrolling it would branch at every level.
+        if self.unknown_folds.borrow().contains(&r) {
+            return V::Opaque(r);
+        }
+        if self.any_depth.get() >= MAX_ANY_DEPTH {
+            return V::Opaque(why);
+        }
+        self.any_depth.set(self.any_depth.get() + 1);
+        self.unknown_folds.borrow_mut().push(r.clone());
+        let results: Vec<V<'a>> = (0..=self.lists.unknown_loops)
+            .map(|n| {
+                let mut l = Th::done(V::Nil);
+                for _ in 0..n {
+                    l = Th::done(V::Cons(Th::done(V::Opaque(r.clone())), l));
+                }
+                for h in items.iter().rev() {
+                    l = Th::done(V::Cons(h.clone(), l));
+                }
+                self.fold(left, f, z.clone(), self.force(&l))
+            })
+            .collect();
+        self.unknown_folds.borrow_mut().pop();
+        self.any_depth.set(self.any_depth.get() - 1);
+        if !results.iter().any(|v| self.decides_update(v)) {
+            return V::Opaque(r);
+        }
+        if !self.any_value {
+            return V::Opaque(why);
+        }
+        // A limit inside one of the folds keeps its own reason; any other
+        // unknown result cannot be approximated here.
+        if let Some(V::Opaque(x)) = results.iter().find(|v| matches!(v, V::Opaque(_))) {
+            return V::Opaque(if is_limit(x) { x.clone() } else { why });
+        }
+        {
+            let mut a = self.approx.borrow_mut();
+            if !a.contains(&r) {
+                a.push(r.clone());
+            }
+        }
+        self.bounded.set(true);
+        let mut it = results.into_iter().rev();
+        let mut v = it.next().unwrap();
+        for alt in it {
+            let b = self.fresh("anyb");
+            self.any_bools.borrow_mut().push(b.clone());
+            v = V::Ite(b, Th::done(alt), Th::done(v));
+        }
+        v
+    }
+
+    /// Whether `v` is, or may be, an update or a function: a fold whose
+    /// result is one decides what the transaction does. A function covers
+    /// monadic folds in continuation-passing style (`foldlA`), whose result
+    /// is applied later.
+    fn decides_update(&self, v: &V<'a>) -> bool {
+        match v {
+            V::Upd(..) | V::Clo(_) | V::Prim(..) | V::OrdPrim(..) => true,
+            V::Ite(_, a, b) => {
+                self.decides_update(&self.force(a)) || self.decides_update(&self.force(b))
+            }
+            _ => false,
         }
     }
 
@@ -2402,13 +2535,16 @@ impl<'w, 'a> Gen<'w, 'a> {
                 format!("{{ {} }}", parts.join(", "))
             }
             QTy::List(a) => {
-                // At most 2 elements, like every nondeterministic list: the
-                // action is listed as bounded.
+                // At most `lists.values` elements, like every nondeterministic
+                // list: the action is listed as bounded.
                 self.ev.bounded.set(true);
-                let n = pick(tx, "Set(0, 1, 2)".into());
-                let x = self.any_value_of(tx, a);
-                let y = self.any_value_of(tx, a);
-                format!("[{x}, {y}].slice(0, {n})")
+                let max = self.ev.lists.values;
+                if max == 0 {
+                    return "[]".into();
+                }
+                let n = pick(tx, upto(max));
+                let xs: Vec<String> = (0..max).map(|_| self.any_value_of(tx, a)).collect();
+                format!("[{}].slice(0, {n})", xs.join(", "))
             }
             QTy::Opt(a) => {
                 let empty = pick(tx, "Set(true, false)".into());
@@ -3386,6 +3522,9 @@ pub struct Options {
     /// Merge the two paths of a fork whose branches add only guards
     /// (issue #27); false is `--no-merge`.
     pub merge_paths: bool,
+    /// `--max-list N`: every list bound (issue #54); `None` keeps the
+    /// defaults.
+    pub max_list: Option<usize>,
 }
 
 pub struct Output {
@@ -3507,11 +3646,23 @@ fn domain_raw(g: &Gen, q: &QTy) -> String {
             format!("Set(Set()).union({}.map({x} => Set({x})))", domain(g, a))
         }
         QTy::List(a) => {
-            let (x, y) = (g.ev.fresh("l"), g.ev.fresh("l"));
+            // Every list of at most `lists.values` elements.
             let d = domain(g, a);
-            format!(
-                "Set([]).union({d}.map({x} => [{x}])).union(tuples({d}, {d}).map({y} => [{y}._1, {y}._2]))"
-            )
+            let mut out = "Set([])".to_string();
+            for k in 1..=g.ev.lists.values {
+                let x = g.ev.fresh("l");
+                let part = if k == 1 {
+                    format!("{d}.map({x} => [{x}])")
+                } else {
+                    format!(
+                        "tuples({}).map({x} => [{}])",
+                        vec![d.as_str(); k].join(", "),
+                        (1..=k).map(|i| format!("{x}._{i}")).collect::<Vec<_>>().join(", ")
+                    )
+                };
+                out = format!("{out}.union({part})");
+            }
+            out
         }
         QTy::Map(k, v) => {
             let x = g.ev.fresh("e");
@@ -3570,8 +3721,13 @@ fn card(g: &Gen, q: &QTy) -> u64 {
             QTy::Rec(fs) => fs.iter().fold(1u64, |acc, (_, t)| acc.saturating_mul(c(t))),
             QTy::Opt(a) => c(a).saturating_add(1),
             QTy::List(a) => {
+                // 1 + x + x^2 + ... + x^values
                 let x = c(a);
-                x.saturating_mul(x).saturating_add(x).saturating_add(1)
+                let mut sum = 0u64;
+                for _ in 0..=g.ev.lists.values {
+                    sum = sum.saturating_mul(x).saturating_add(1);
+                }
+                sum
             }
             QTy::Map(k, v) => c(k).saturating_mul(c(v)).saturating_add(1),
             QTy::Named(i, args) => {
@@ -3727,6 +3883,8 @@ fn generate_with<'a>(
         bounded: Cell::new(false),
         fresh: Cell::new(0),
         any_depth: Cell::new(0),
+        lists: ListBounds::new(opts.max_list),
+        unknown_folds: RefCell::new(Vec::new()),
     };
     let mut tmpls = Vec::new();
     for (key, name, def, owner) in &cands {
@@ -3826,10 +3984,15 @@ fn generate_with<'a>(
                     .join(", ")
             ),
             QTy::List(a) => {
-                let n = pick(out, format!("{name}__len"), "Set(0, 1, 2)".into());
-                let x = leaf_expr(g, &format!("{name}__0"), a, true, out);
-                let y = leaf_expr(g, &format!("{name}__1"), a, true, out);
-                format!("[{x}, {y}].slice(0, {n})")
+                let max = g.ev.lists.values;
+                if max == 0 {
+                    return "[]".into();
+                }
+                let n = pick(out, format!("{name}__len"), upto(max));
+                let xs: Vec<String> = (0..max)
+                    .map(|i| leaf_expr(g, &format!("{name}__{i}"), a, true, out))
+                    .collect();
+                format!("[{}].slice(0, {n})", xs.join(", "))
             }
             QTy::Opt(a) => {
                 let b = pick(out, format!("{name}__none"), "Set(true, false)".into());
@@ -4192,12 +4355,21 @@ fn generate_with<'a>(
          //   ROUND_NUMERIC to more decimals than the type's scale is not rejected either.\n\
          // - Time and Date are ints. `now` (getTime) is any value in TIMES, chosen per transaction.\n\
          // - Records are Quint records, Optional is a set of at most one element, variants and\n\
-         //   enums are sum types. Nondeterministic lists have at most 2 elements, maps at most 1.",
+         //   enums are sum types. Nondeterministic lists have at most {} elements, maps at most 1.",
         opts.source,
         main.name(),
         main.version(),
-        main.id
+        main.id,
+        ListBounds::new(opts.max_list).values
     );
+    if let Some(n) = opts.max_list {
+        let _ = writeln!(
+            s,
+            "// - --max-list {n}: loops over list arguments are unrolled {n} deep, nondeterministic\n\
+             //   lists and list domains hold at most {n} elements, and a loop over a list of\n\
+             //   unknown length runs at most {n} times with --any-value. Longer lists are left out."
+        );
+    }
     if multi {
         s.push_str(
             "// - --multi-party: each transaction has a second submitter, `coActor` (possibly the\n\
@@ -4238,8 +4410,10 @@ fn generate_with<'a>(
     if !bounded.is_empty() {
         let _ = writeln!(
             s,
-            "//\n// Bounded (paths through a symbolic list longer than {MAX_LIST}, and unknown lists\n\
-             // longer than 2 or maps larger than 1 with --any-value, are left out):"
+            "//\n// Bounded (paths through a symbolic list longer than {}, and unknown lists\n\
+             // longer than {} or maps larger than 1 with --any-value, are left out):",
+            ListBounds::new(opts.max_list).symbolic,
+            ListBounds::new(opts.max_list).values
         );
         for b in &bounded {
             let _ = writeln!(s, "// - {b}");

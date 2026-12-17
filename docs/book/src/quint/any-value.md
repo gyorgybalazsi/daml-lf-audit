@@ -11,7 +11,7 @@ observers or controllers whose rest is unknown, even in only one branch of an
 known parties plus any non-empty set of parties; so does a list whose
 translation fails for any other reason that is not a limit. Within the model's finite
 domains (`PARTIES`, `AMOUNTS`, `NUMS`, `TIMES`, any contract id so far,
-lists of at most 2 elements and maps of at most 1 entry) the model can then do
+lists of at most 2 elements, or `--max-list N`, and maps of at most 1 entry) the model can then do
 everything the ledger can, and possibly more, so Quint may report false
 alarms there but no longer misses a violation that goes through such a value.
 A violation that needs a value outside those domains (an amount of 7 when
@@ -46,3 +46,21 @@ decide the branch one way and lose the other. Daml computes a function's
 arguments first, so the message of an `assertMsg` (Splice's `require`) is
 computed even when the check passes; the evaluator skips it, which changes
 nothing because `show` and joining texts never fail.
+
+A loop whose update runs once per element of a list of unknown length, such
+as `mapA_ archive (ids v)` over contract ids read out of a recursive value
+(Splice's `AnyValue`), is approximated by running it 0, 1 or 2 times (or up
+to `--max-list N`), each element an unknown value, picked by fresh
+nondeterministic booleans. Every list of at most that length is covered, and
+a violation that needs a longer list is missed, so the action is listed as
+"Bounded". `map`, `mapA`, `forA`, `foldl` and the monadic `foldlA` all reach
+Daml-LF's `FOLDL` and `FOLDR` builtins, whose order the evaluator keeps
+(left- and right-associative folds, `daml-lf-2.rst` in
+[`digital-asset/canton`](https://github.com/digital-asset/canton/blob/main/community/daml-lf/spec/daml-lf-2.rst),
+read 2026-12-17). Without the flag such a choice is dropped with "update over
+a list of unknown length (…)", naming why the list is unknown. A fold that
+only computes a plain value (`length`) adds no branch: its result is an
+unknown value as before. A fold over an element of a list that is already
+being folded, unknown for the same reason, is the walk of a recursive type
+(`concatMap ids vs` inside `ids`); its result stays unknown too, because
+unrolling it would branch at every level.

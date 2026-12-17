@@ -5,11 +5,25 @@ lfaudit manifest <dar|dalf>                      zip entries, manifest, packages
 lfaudit inspect  <dar|dalf> [--package NAME|ID] [--detail -2..1] [--width N]
 lfaudit raw      <dar|dalf> [--package NAME|ID] [--envelope]
 lfaudit check    <dar|dalf> [--all] [--json] [--fail-on SEVERITY]
-lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--no-merge] [--with DAR,...] [--report] [-o FILE]
+lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--no-merge] [--with DAR,...] [--max-list N] [--report] [-o FILE]
 ```
 
 The protos are compiled at build time by [`protox`](https://crates.io/crates/protox)
 (pure Rust), so no `protoc` install is needed.
+
+`quint --max-list N` (0 to 16) sets every list bound of the model: a loop
+over a list argument is unrolled N deep (4 without the flag), nondeterministic
+lists and the lists in a domain hold at most N elements (2), and with
+`--any-value` a loop over a list of unknown length runs at most N times (2).
+Longer lists are left out, and the actions they reach are listed as
+"Bounded". The header and `--report`'s `"list_bounds"` state the bounds. To
+choose N, ask the model's authors how long a list can be: small lists (0, 1,
+2) find most bugs, because duplicates and order need two elements, but code
+that compares a length or a sum to a constant ("at most 10 accounts") needs N
+above that constant. Each loop over an unknown list multiplies the paths by
+N + 1, and a choice over 64 paths is dropped. A list choice argument that no
+loop walks is cut at N without being listed as bounded
+([#58](https://github.com/gyorgybalazsi/daml-lf-audit/issues/58)).
 
 The binary is named in one place (`[[bin]]` in `Cargo.toml`); `check` also
 answers to its old name `audit`.
