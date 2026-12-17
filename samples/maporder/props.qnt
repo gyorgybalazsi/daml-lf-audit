@@ -51,8 +51,6 @@ module props {
       val vs = ps.foldl([], (acc, p) => acc.append(valueOf(b.owner, b.payer, b.clerk, p)))
       if (o.tag == "keys" or o.tag == "setToList") o.ps == ps
       else if (o.tag == "values" or o.tag == "textMapToList") o.ns == vs
-      else if (o.tag == "toList")
-        o.kvs == ps.foldl([], (acc, p) => acc.append({ _1_: p, _2_: valueOf(b.owner, b.payer, b.clerk, p) }))
       else if (o.tag == "intKeys") incr(o.ns, n => n) and elems(o.ns) == Set(b.x, b.y, 0)
       else if (o.tag == "smallest" or o.tag == "firstKey") o.ps == [ps[0]]
       else if (o.tag == "sideKeys") {
@@ -75,10 +73,12 @@ module props {
   val noBothSides: bool = Out_acs.keys().forall(c => Out_acs.get(c).sides.length() < 2)
   val noMixedLegs: bool = Out_acs.keys().forall(c => Out_acs.get(c).legs.length() < 3)
 
+  // Book.ToList (`Map.toList`, a `zip` of the keys and the values) is
+  // dropped, as before #74: issue #78.
   // Create a book, then exercise one of its choices, and again.
   action bookStep = if (Book_acs.keys().size() == 0) create_Book
     else any {
-      Book_Keys, Book_Values, Book_ToList, Book_SetToList, Book_TextMapToList, Book_IntKeys,
+      Book_Keys, Book_Values, Book_SetToList, Book_TextMapToList, Book_IntKeys,
       Book_Smallest, Book_FirstKey, Book_SideKeys, Book_LegKeys, Book_TagKeys, Book_OptKeys,
     }
 }
