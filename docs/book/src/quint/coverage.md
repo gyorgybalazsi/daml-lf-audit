@@ -1,6 +1,6 @@
 # Splice coverage: the plan to 355 choices
 
-With `--any-value`, and every other Splice DAR given with `--with`, 120 of
+With `--any-value`, and every other Splice DAR given with `--with`, 121 of
 Splice's 355 business choices are still dropped. An interface choice of an
 interface package counts as translated when at least one implementer's copy
 of it is; the model then has those copies only, not every implementer's.
@@ -9,10 +9,10 @@ Each reason has an issue:
 | Business choices | Why they are dropped | Plan |
 |---|---|---|
 | 46 | More than 64 paths, or more than 1,024 forks: mostly forks with a branch that returns several paths, the largest group a `case` on each element of a loop of updates (see below) | Run such a loop one element at a time, so that #46 can merge each element's fork ([#87](https://github.com/gyorgybalazsi/daml-lf-audit/issues/87), design first) |
-| 40 | The evaluator's step budget runs out, mostly in `DA.Map` code and long lambdas, and since #54 in the code after a loop over an unknown list | Summarise the expensive functions ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)) |
+| 43 | The evaluator's step budget runs out, mostly in `DA.Map` code and long lambdas, and since #54 in the code after a loop over an unknown list | Summarise the expensive functions ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)) |
 | 5 | A value of the recursive type `AnyValue` that #54's loops do not cover | Approximate it ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) |
 | 3 | `if c then x else error ...` inside an expression | Translate exactly, as a guard on `c` ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)) |
-| 24 | Smaller gaps: expressions too large, templates whose payload is not a record, comparing text, sorting a list of unknown length, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
+| 22 | Smaller gaps: expressions too large, templates whose payload is not a record, comparing text, and one suspected evaluator bug | Fix each or split it out ([#29](https://github.com/gyorgybalazsi/daml-lf-audit/issues/29)) |
 | 2 | An interface no Splice DAR implements (`splice-api-token-burn-mint-v1`) | None: there is nothing to model |
 
 Reading implementers from other DARs
@@ -170,3 +170,31 @@ element's `case` then forks into one path per branch, which #46 can merge
 before the next element runs, unless its other conditions fail. That gains at
 most the group's 14 (10 by default), and needs a design document first
 ([#87](https://github.com/gyorgybalazsi/daml-lf-audit/issues/87)).
+
+Which limit stops the sorts that still dropped
+([#77](https://github.com/gyorgybalazsi/daml-lf-audit/issues/77))? After #74
+and #34 only 8 business choices stopped at "sorting or deduplicating a list of
+unknown length" by default (26 when #77 was filed), and 2 with `--any-value`.
+Each had met a limit with the sort helpers first, and was translated again
+without them, as before #70, where the sort stopped it. None of the limits was
+the size of the helper call. Six had more than 64 paths:
+`AppPaymentRequest_Accept`, `MintingDelegation_AssignAndMint`,
+`WalletAppInstall_ExecuteBatch` and `WalletUserProxy`'s three
+`TransferInstruction` choices, all of which run Amulet's transfer. Two
+exhausted the budget: `DsoBootstrap_Bootstrap` and
+`DsoRules_AdvanceOpenMiningRounds`. With `--any-value`,
+`AcceptedAppPayment_Collect` and `TransferInProgress_CompleteTransfer` exhausted
+the budget too. The report now names the limit the helpers met when the retry
+stops only at the sort, because that limit is what keeps the choice out. The
+counts stay at 231 of 369 by default and 252 with `--any-value`; by default 26
+business choices now have more than 64 paths (20 before) and 13 exhaust the
+budget (11), and with `--any-value` 43 exhaust the budget (41). These choices
+wait for #87 and #34. The issue's suggestion, writing the sorted list once as a
+Quint `val` rather than repeating it in the helper call, would gain none of
+them, because none is stopped by the size of an expression. The other 18 of the
+26 that stopped at a sort when #77 was filed no longer do since #74 (map and
+set keys through one helper call) and #34 (`toList` summarised); they now
+translate or stop elsewhere.
+The budget row of the table above counts 43, from this measurement; it said
+40 before, one fewer than #34's own count of 41, so the rows now add up to
+121.

@@ -727,6 +727,22 @@ fn arity_of(p: P, t: &lf::Type) -> usize {
     }
 }
 
+/// Why an action is dropped that sorts or deduplicates a list of unknown
+/// length while its sort helpers are off (`Ev::no_sort`).
+const SORT_UNKNOWN: &str = "sorting or deduplicating a list of unknown length";
+
+/// The result of an action translated again without the sort helpers,
+/// after `first`, the helpers' result, met a limit (#70). When the
+/// retry only stops at the sort, the limit is what keeps the action out,
+/// so the report names it (#77). The sort may also stop a loop over the
+/// sorted list, whose reason ends with the sort's in brackets.
+fn after_unsorted<T>(first: Option<String>, res: Result<T, String>) -> Result<T, String> {
+    match (first, res) {
+        (Some(limit), Err(e)) if e == SORT_UNKNOWN || e.ends_with(&format!("({SORT_UNKNOWN})")) => Err(limit),
+        (_, res) => res,
+    }
+}
+
 /// Reasons that are limits of the translation itself, not unknown values:
 /// --any-value does not approximate these. Matched on the shape of each
 /// message, not on a word anywhere in it, because some messages carry
@@ -1940,7 +1956,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                     if known {
                         self.apply((*f).clone(), all)
                     } else {
-                        V::Opaque("sorting or deduplicating a list of unknown length".into())
+                        V::Opaque(SORT_UNKNOWN.into())
                     }
                 } else if known && self.concrete(&list, 0) {
                     self.apply((*f).clone(), all)
@@ -4912,6 +4928,7 @@ fn generate_with<'a>(
         // As for a choice, below: again without the helpers when sorting
         // made the action meet a limit.
         let mut no_sort = false;
+        let mut first = None;
         let res = loop {
             g.ev.sorted.set(false);
             g.ev.no_sort.set(no_sort);
@@ -4939,6 +4956,7 @@ fn generate_with<'a>(
             };
             let res = g.create(tx, ti, payload.clone(), auth);
             if !no_sort && g.retry_unsorted(&res) {
+                first = res.err();
                 no_sort = true;
                 continue;
             }
@@ -4946,7 +4964,7 @@ fn generate_with<'a>(
                 g.ev.no_sort.set(false);
                 g.ev.globals.borrow_mut().clear();
             }
-            break res;
+            break after_unsorted(first, res);
         };
         match res {
             Ok(paths) => {
@@ -5068,6 +5086,7 @@ fn generate_with<'a>(
             // again as before issue #70, so that #70 loses no choice that
             // was translated before.
             let mut no_sort = false;
+            let mut first = None;
             let res = loop {
                 g.ev.sorted.set(false);
                 g.ev.no_sort.set(no_sort);
@@ -5117,6 +5136,7 @@ fn generate_with<'a>(
                     Ok(paths.into_iter().map(|p| p.0).collect())
                 })();
                 if !no_sort && g.retry_unsorted(&res) {
+                    first = res.err();
                     no_sort = true;
                     continue;
                 }
@@ -5124,7 +5144,7 @@ fn generate_with<'a>(
                     g.ev.no_sort.set(false);
                     g.ev.globals.borrow_mut().clear();
                 }
-                break res;
+                break after_unsorted(first, res);
             };
             match res {
                 Ok(paths) => {
@@ -5490,6 +5510,20 @@ mod tests {
         let rank = str_rank(&module);
         let want: Vec<String> = lits.iter().enumerate().map(|(i, t)| format!("{} -> {i}", quote(t))).collect();
         assert!(rank.contains(&format!("Map({})", want.join(", "))), "{rank}");
+    }
+
+    /// Issue #77: a retry without the sort helpers that stops only at the
+    /// sort, or at a loop over the sorted list, reports the helpers' limit;
+    /// any other result of the retry stands.
+    #[test]
+    fn a_retry_stopped_by_the_sort_names_the_limit() {
+        let limit = || Some("more than 64 paths".to_string());
+        let sort = || Err::<(), _>(SORT_UNKNOWN.to_string());
+        assert_eq!(after_unsorted(limit(), sort()), Err("more than 64 paths".into()));
+        let looped = format!("update over a list of unknown length ({SORT_UNKNOWN})");
+        assert_eq!(after_unsorted(limit(), Err::<(), _>(looped)), Err("more than 64 paths".into()));
+        assert_eq!(after_unsorted(limit(), Err::<(), _>("builtin X".into())), Err("builtin X".into()));
+        assert_eq!(after_unsorted(limit(), Ok(())), Ok(()));
     }
 
     /// Issue #34: `zip` summarises only the keys and the values of one map,
