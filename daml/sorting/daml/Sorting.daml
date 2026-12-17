@@ -30,7 +30,6 @@ template Book
     ps : [Party]
     tags : [Text]
     legs : [Leg]
-    ns : [Int]
     cids : [ContractId Book]
   where
     signatory clerk
@@ -79,11 +78,6 @@ template Book
     choice SortTags : ContractId Out
       controller clerk
       do create (out clerk "sortTags") with tags = sort tags
-    -- A comparator that is not a total preorder.
-    choice SortRps : ContractId Out
-      controller clerk
-      do create (out clerk "sortRps") with ns = sortBy rps ns
-
     -- The shapes a list can take: a known head in front of the field, a
     -- conditional list, and a list of known length with symbolic elements.
     choice SortPrefixed : ContractId Out
@@ -102,6 +96,19 @@ template Book
     choice SortCids : ContractId Out
       controller clerk
       do create (out clerk "sortCids") with n = length (sort cids)
+
+-- Numbers sorted by a comparator that is not a total preorder. A template of
+-- their own keeps the book's domain small when the tests raise --max-list.
+template Ring
+  with
+    clerk : Party
+    ns : [Int]
+  where
+    signatory clerk
+
+    choice SortRps : ContractId Out
+      controller clerk
+      do create (out clerk "sortRps") with ns = sortBy rps ns
 
 -- The result of one choice, with the input it came from in the book.
 template Out
