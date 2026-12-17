@@ -676,7 +676,9 @@ fn is_sorting(key: &Key) -> bool {
 }
 
 /// daml-stdlib functions that `Ev::native` summarises (see `V::Native`).
-/// `zip` is how `DA.Map.toList` lists a map's entries; run as Daml's
+/// `zip` is how `DA.Map.toList` lists a map's entries (`toList x = zip (keys
+/// x) (values x)`, digital-asset/daml, sdk/compiler/damlc/daml-stdlib-src/
+/// DA/Map.daml, read 2026-12-17 as decoded from Splice's daml-stdlib); run as Daml's
 /// definition over a map of unknown size, it exhausted the evaluation budget
 /// of Splice choices (issue #34) or stopped at its `fail1` branch (#78).
 fn native_name(key: &Key) -> Option<&'static str> {
@@ -684,6 +686,14 @@ fn native_name(key: &Key) -> Option<&'static str> {
         ("DA.Internal.Prelude", "zip") => Some("zip"),
         _ => None,
     }
+}
+
+/// The arity of a definition's declared type; a `V::Native` function is
+/// summarised only at the arity of daml-stdlib's own (`zip` takes 2), so a
+/// package's own function of the same module and name but another type runs
+/// as written.
+fn native_arity(p: P, def: &lf::DefValue) -> usize {
+    def.name_with_type.as_ref().and_then(|n| n.r#type.as_ref()).map_or(0, |t| arity_of(p, t))
 }
 
 /// The number of value arguments of a function type (after any foralls).
@@ -1548,12 +1558,8 @@ impl<'w, 'a> Ev<'w, 'a> {
                             self.globals.borrow_mut().insert(key.clone(), t.clone());
                             t
                         }
-                        Some(e) if native_name(&key).is_some() => {
-                            let n = def
-                                .name_with_type
-                                .as_ref()
-                                .and_then(|n| n.r#type.as_ref())
-                                .map_or(0, |t| arity_of(vp, t));
+                        Some(e) if native_name(&key).is_some() && native_arity(vp, def) == 2 => {
+                            let n = 2;
                             let f = self.eval(vp, &None, e);
                             let name = native_name(&key).unwrap_or_default();
                             let t = Th::done(V::Native(Rc::new(f), n, Rc::new(vec![]), name));
@@ -2001,7 +2007,7 @@ impl<'w, 'a> Ev<'w, 'a> {
     ///   pair of lists runs Daml's `zip`.
     fn native(&self, name: &str, args: &[Th<'a>]) -> Option<V<'a>> {
         match name {
-            "zip" => {
+            "zip" if args.len() == 2 => {
                 let (V::Q(a), V::Q(b)) = (self.force(&args[0]), self.force(&args[1])) else {
                     return None;
                 };
@@ -2525,7 +2531,7 @@ impl<'w, 'a> Ev<'w, 'a> {
     /// applied later. `foldlA` and `mapA_` give updates directly.
     fn decides_update(&self, v: &V<'a>) -> bool {
         match v {
-            V::Upd(..) | V::Clo(_) | V::Prim(..) | V::OrdPrim(..) => true,
+            V::Upd(..) | V::Clo(_) | V::Prim(..) | V::OrdPrim(..) | V::Native(..) => true,
             V::Ite(_, a, b) => {
                 self.decides_update(&self.force(a)) || self.decides_update(&self.force(b))
             }
@@ -2650,10 +2656,6 @@ impl<'w, 'a> Ev<'w, 'a> {
     fn ty_apply_v(&self, p: P<'a>, env: &Env<'a>, f: V<'a>, types: &'a [lf::Type]) -> V<'a> {
         match f {
             V::TyClo(c) => self.ty_apply(p, env, c, types),
-            // The summary needs no types; the Daml definition behind it may.
-            V::Native(f, n, have, name) if have.is_empty() => {
-                V::Native(Rc::new(self.ty_apply_v(p, env, (*f).clone(), types)), n, have, name)
-            }
             V::Ite(c, x, y) => V::Ite(
                 c,
                 Th::done(self.ty_apply_v(p, env, self.force(&x), types)),
@@ -5490,9 +5492,6 @@ mod tests {
         assert!(rank.contains(&format!("Map({})", want.join(", "))), "{rank}");
     }
 
-    /// #73: Quint strings have no escapes, so a quoted text holds no `"`
-    /// inside, keeps backslashes as they are, and two texts quote alike
-    /// only when they are equal.
     /// Issue #34: `zip` summarises only the keys and the values of one map,
     /// each call the whole expression, not the start of a longer one.
     #[test]
@@ -5513,6 +5512,9 @@ mod tests {
         assert!(!closes_at_end("m, lt"));
     }
 
+    /// #73: Quint strings have no escapes, so a quoted text holds no `"`
+    /// inside, keeps backslashes as they are, and two texts quote alike
+    /// only when they are equal.
     #[test]
     fn quote_is_injective_and_escape_free() {
         let texts = [

@@ -1787,8 +1787,17 @@ fn map_order_choices_translate() {
     ] {
         assert_eq!(paths_of(&rep, &format!("Book.{c}")), Some(1), "Book.{c}: {rep}");
     }
+    // `DA.Set.toList` and `Map.toList` list the whole map through
+    // `daMapPairs` (#34): before, Daml's `zip` was unrolled up to the list
+    // bound, so these were bounded.
+    let bounded = rep["bounded"].as_array().unwrap();
+    for c in ["ToList", "SetToList", "Smallest", "LegKeys", "TagKeys"] {
+        assert!(!bounded.iter().any(|b| b == &format!("Book.{c}")), "Book.{c}: {rep}");
+    }
     let rep = report(&["quint", "--any-value", "--report", "-o", "/dev/null", dar.to_str().unwrap()]);
     assert_eq!(paths_of(&rep, "Book.CidKeys"), Some(1), "{rep}");
+    assert_eq!(paths_of(&rep, "Book.ToList"), Some(1), "{rep}");
+    assert!(!rep["approximated"].as_array().unwrap().iter().any(|a| a["action"] == "Book.ToList"), "{rep}");
     assert!(rep["approximated"].as_array().unwrap().iter().any(|a| a["action"] == "Book.CidKeys"), "{rep}");
 }
 
