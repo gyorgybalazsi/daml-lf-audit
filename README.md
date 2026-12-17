@@ -60,7 +60,9 @@ cargo run --release -- check samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar
 cargo run --release -- quint samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar -o model.qnt
 ```
 
-[Getting started](docs/book/src/guide/getting-started.md) explains what the demo does, and
+[Getting started](docs/book/src/guide/getting-started.md) explains what the demo does,
+[Running an audit](docs/book/src/guide/audit.md) gives the rules, limits and parameters to read
+before an audit, and
 [Command line](docs/book/src/reference/command-line.md) lists every subcommand. `just docs serve` previews
 the book locally (it needs [mdBook](https://rust-lang.github.io/mdBook/) 0.4).
 
