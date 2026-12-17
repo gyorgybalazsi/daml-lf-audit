@@ -169,6 +169,9 @@ npm only when Bun is missing.
   pinning just 1.59.0, Nushell 0.117.0 and Bun 1.4.4; Quint's version is `QUINT_VERSION` in
   `scripts/common.nu`, as for a local run. The `main` ruleset requires
   its check, `just test`, so renaming the job blocks every merge until the ruleset follows.
+  A pull request whose every changed file is Markdown, under `docs/`, the docs workflow or
+  `scripts/check-doc-links.nu` skips the job, and GitHub counts the skip as passed (issue #59,
+  as in alt-canton). Such a PR's body says CI skipped the tests rather than pasting a run.
 - Demo: `just demo` runs setup, build, `check` and `quint`. It runs neither the tests nor
   `just vault`.
 - Docs: `just docs` builds the mdBook under `docs/book/` into `docs/book/book/` (gitignored), and
