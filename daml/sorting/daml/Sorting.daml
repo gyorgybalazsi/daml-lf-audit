@@ -127,7 +127,7 @@ template Ring
          create (out clerk "concrete") with
            ns = concat
              [ sortBy rps xs, dedupSortBy rps xs, dedupBy rps xs
-             , sortOn (`div` 10) ys, dedupOn (`div` 10) ys
+             , sortOn (/ 10) ys, dedupOn (/ 10) ys
              , [if uniqueBy rps [2, 0, 1] then 1 else 0, if unique [3, 1, 3] then 1 else 0] ]
            tags = dedupSort ["b", "a#", "a\"", "c", "a#", "a\\"]
 
