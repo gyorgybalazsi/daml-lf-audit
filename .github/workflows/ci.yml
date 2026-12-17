@@ -1,6 +1,7 @@
 name: CI
 
-# Runs the test gate, `just test`, on every pull request and every push to `main`. The ruleset on
+# Runs the test gate, `just test`, on every pull request that changes code and every push to
+# `main`. The ruleset on
 # `main` requires this job's check, `just test`, by that name, so renaming the job breaks merging
 # until the ruleset is changed too (issue #18).
 # The first job, `changes`, decides whether the test has anything to check (issue #59, copied
@@ -32,8 +33,11 @@ jobs:
   # Outputs `code=true` unless the change is docs only. Anything it cannot read counts as code: a
   # failed diff, an empty one, and a push. `--no-renames` lists a rename's old path too, so moving
   # a source file under docs/ still counts as code. The diff is against `main` whatever the PR's
-  # base, so a stacked PR that was docs only against its first base cannot reach `main` on that
-  # skip. core.quotePath=false keeps a non-ASCII name unquoted, so the patterns still match it.
+  # base: retargeting a PR starts no run, so a stacked PR that was docs only against its first base
+  # would otherwise reach `main` on that stale skip. core.quotePath=false keeps a non-ASCII name
+  # unquoted, so the patterns still match it.
+  # The docs workflow and its link checker count as docs too: neither reaches the crate, and
+  # docs.yml runs the checker itself.
   changes:
     name: changes
     runs-on: ubuntu-latest

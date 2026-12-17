@@ -171,7 +171,9 @@ npm only when Bun is missing.
   its check, `just test`, so renaming the job blocks every merge until the ruleset follows.
   A pull request whose every changed file is Markdown, under `docs/`, the docs workflow or
   `scripts/check-doc-links.nu` skips the job, and GitHub counts the skip as passed (issue #59,
-  as in alt-canton). Such a PR's body says CI skipped the tests rather than pasting a run.
+  as in alt-canton). No test reads a Markdown file today; a test or build step that starts to
+  (a `#![doc = include_str!("../README.md")]`, say) adds that file to the job's code arm, as
+  alt-canton does for `docs/demo-surrealql.md`.
 - Demo: `just demo` runs setup, build, `check` and `quint`. It runs neither the tests nor
   `just vault`.
 - Docs: `just docs` builds the mdBook under `docs/book/` into `docs/book/book/` (gitignored), and
