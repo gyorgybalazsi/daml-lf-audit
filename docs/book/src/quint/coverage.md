@@ -74,3 +74,19 @@ business choices, 114 creates, 55 interface choices, 170 archives), because a
 sort there was already an unknown value. Precision does: 28 actions are still
 approximated because of a sort, down from 50, and 55 are approximated at all,
 down from 77 (interface copies counted once, creates included).
+
+Listing a map or a set in Daml's key order
+([#74](https://github.com/gyorgybalazsi/daml-lf-audit/issues/74)) is a
+correctness fix, but it also moved the counts. The keys now go through one
+helper call with a comparison declared once per key type, where the old fold
+repeated the map for its values, so expressions are smaller and fewer actions
+meet the size limit. In the default mode 230 of the 369 business choices are
+translated (229 before); among the main packages' own, 201 of 319 business
+choices (195) and 112 creates (111). With `--any-value` the counts stay at
+248 business choices, and one more create is translated (115); no action is
+approximated because of a sort any more, so 33 actions are approximated at
+all, down from 56. These two counts take each action name once across all 34
+runs (an interface choice once, creates included), so the baseline is 23 and
+56 where the paragraph above, counted per main package, has 28 and 55. No action translated before is lost in either mode.
+`DA.Map.toList` itself stays dropped: it zips two lists of unknown length
+([#78](https://github.com/gyorgybalazsi/daml-lf-audit/issues/78)).
