@@ -1,8 +1,17 @@
 name: CI
 
-# Runs the test gate, `just test`, on every pull request and every push to `main`. The ruleset on
+# Runs the test gate, `just test`, on every pull request that changes code and every push to
+# `main`. The ruleset on
 # `main` requires this job's check, `just test`, by that name, so renaming the job breaks merging
 # until the ruleset is changed too (issue #18).
+# The first job, `changes`, decides whether the test has anything to check (issue #59, copied
+# from alt-canton's ci.yml). A pull request whose every changed file is Markdown or under `docs/`,
+# or is the docs workflow or its link checker, needs no build, so `test` skips. No test reads a
+# Markdown file. GitHub counts a skipped job as passing, so a docs-only PR still merges. The filter
+# lives in a job rather than under `on:`, because a workflow a path filter never starts leaves a
+# required check pending forever. `test` runs unless `changes` said `code=false`, because a job
+# whose `needs` failed is skipped too, and that skip would also pass. docs.yml, which runs the
+# link check and builds the book, has no filter and is not touched.
 on:
   pull_request:
   push:
@@ -21,8 +30,50 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Outputs `code=true` unless the change is docs only. Anything it cannot read counts as code: a
+  # failed diff, an empty one, and a push. `--no-renames` lists a rename's old path too, so moving
+  # a source file under docs/ still counts as code. The diff is against `main` whatever the PR's
+  # base: retargeting a PR starts no run, so a stacked PR that was docs only against its first base
+  # would otherwise reach `main` on that stale skip. core.quotePath=false keeps a non-ASCII name
+  # unquoted, so the patterns still match it.
+  # The docs workflow and its link checker count as docs too: neither reaches the crate, and
+  # docs.yml runs the checker itself.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Diff against main
+        id: diff
+        shell: bash
+        run: |
+          code=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && files=$(git -c core.quotePath=false diff --no-renames --name-only origin/main...HEAD) && [ -n "$files" ]; then
+            code=false
+            while IFS= read -r f; do
+              case "$f" in
+                *.md|docs/*|.github/workflows/docs.yml|scripts/check-doc-links.nu) ;;
+                *) code=true ;;
+              esac
+              echo "$f"
+            done <<< "$files"
+          fi
+          echo "code=$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   test:
     name: just test
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
