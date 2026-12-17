@@ -49,7 +49,10 @@ it writes as a Quint expression, but only when the part already is one: a
 ## Two ways to join, measured
 
 Both were built as scratch changes to `join_val` on `main` at 400317d (#89),
-and both run inside `merge_effects` only, after its `ok` guard (#46).
+and both run inside `merge_effects` only, after its `ok` guard (#46). The
+numbers below are the prototypes'. The A prototype wrote a part with
+`qv(...).ok()`, which turns every error into "no merge", and had no retry.
+The build proposed below differs in both, so its pull request measures again.
 
 **A. Simple join.** Write any part that cannot be split, other than a record,
 as a Quint expression with the evaluator's own `qv`, in its branch. It then
@@ -90,52 +93,52 @@ is `main`.
 | newly bounded or approximated, among those translated before | | none | none |
 | fewer paths, among those translated before (default / any) | | 16 / 17 | 14 / 15 |
 | "more than 64 paths", default | 26 | 6 | 27 |
-| "translation too large", default | 4 | 29 | 4 |
+| "translation too large", default | 4 | 29 | 2 |
 | "more than 64 paths", `--any-value` | 51 | 21 | 52 |
 | "translation too large", `--any-value` | 2 | 30 | 2 |
 
 Gains under A, default: `AmuletRules_ClaimExpiredRewards`,
 `DsoRules_ClaimExpiredRewards`, `DsoRules_MergeValidatorLicense`. With
 `--any-value` it also gains `DsoRules_GarbageCollectAmuletPriceVotes`. All are
-listed as bounded. Their argument holds a list, which bounds them in any case,
+listed as bounded. With `--any-value`, `GarbageCollectAmuletPriceVotes` (a
+`<=` on text) and `MergeValidatorLicense` (`EXPLODE_TEXT`) are approximated
+too. The argument of each holds a list, which bounds them in any case,
 as it already bounds `AmuletRules_ClaimExpiredRewardsV2` on `main`. A lost list
 length cannot be told apart from that in the report.
 
-Under A, most choices that pass the path limit meet the next limit: the size
-of the action's steps (`50 * MAX_EXPR` characters).
+Under A, many choices that pass the path limit meet the next limit: the size
+of the action's steps (`50 * MAX_EXPR` characters). That is 18 of 26 by
+default and 28 of 54 with `--any-value`.
 
 ### What stops the transfer
 
-With B at depth 32, every fork in `AmuletRules_Transfer` merges. The transfer
-then stops at three more limits, one after another, each measured on
-`splice-amulet` by raising the one before it in a scratch build:
+These are scratch observations on `splice-amulet`, made by raising one limit
+at a time. Only the A runs were kept.
 
-1. **The fork count** (`16 * MAX_PATHS` = 1,024 forks, merged or not), which
-   reports "more than 64 paths". The transfer stops there before it has 64
-   paths, because every element still forks once per constructor and once
-   per later use of a kept structure.
-2. **The action's size** ("translation too large"), with the fork count
-   raised to 256 × 64.
-3. **The step budget** ("evaluation budget exhausted") with the size limit at
-   `2000 * MAX_EXPR`.
+- **Under B at depth 32**, every fork in `AmuletRules_Transfer` merges. The
+  transfer then stops at the fork count (`16 * MAX_PATHS` = 1,024 forks,
+  merged or not, reported as "more than 64 paths"). With that count raised,
+  it stops at the action's size. With the size limit raised as well, it
+  stops at the step budget. These runs were not recorded.
+- **Under A**, with the size limit at `1000 * MAX_EXPR` (recorded), the
+  transfer stops at a `<=` on a record expression, the first follow-up below.
 
-So no join on its own wins the transfer group. The transfer evaluates each
-input's whole summary as nested conditionals. Winning it needs that work to
-leave the evaluator: one Quint function for the loop's step, applied by a
-Quint fold, so that each input is translated once rather than once per
-earlier branch. That is #57's design (parked 2026-12-17), and #57's
-measurement gave at most about 18 choices for it.
+So no join on its own is shown to win the transfer group. The likely cause
+is that each input's summary is evaluated as nested conditionals, once per
+earlier branch. Whether a Quint fold over the loop's step (#57) would win it
+is open: #57's own measurement gained nothing on Splice once the
+list-argument bound was taken out.
 
 ## Options
 
-1. **Build A, with B's retry** (`Part of #87`). This gains +3 default and +4
+1. **Build A** (`Part of #87`). The prototype gains +3 default and +4
    `--any-value` choices, all bounded, and loses none. A small change to
-   `join_val` and to the two retry loops.
-2. **Park #87.** Record this measurement in the issue and move the transfer
-   group to #57, which would then be revived with the transfer as its first
-   target.
+   `join_val`. B's retry (translate again without the new joins after a
+   limit) is added only if the build's own Splice run loses a choice.
+2. **Park #87.** Record this measurement in the issue and leave the transfer
+   group for later, with this document's findings.
 
-**Recommendation: option 1, then park the rest of #87 under #57.** A is exact
+**Recommendation: option 1, then keep #87 open for the transfer group.** A is exact
 in what it writes. Its only cost is precision of later loops, and the report
 already shows that cost as "bounded". B keeps more precision but gains
 nothing, and it costs a deeper recursion and more forks.
@@ -159,6 +162,12 @@ These follow #46's tests.
   - a list that is `[]` in one branch and grows in the other.
 
   One alternative ends in `abort`, so a `Fail` branch is covered too.
+- **A list written whole is flagged.** A second choice has no list argument,
+  so nothing else bounds it. It builds a list inside the choice, `[]` in one
+  branch and longer in the other, and then runs `forA` over it. The test
+  asserts that the choice is listed as bounded, and a witness property needs
+  the longest list the bound allows. Without the join the choice has two
+  paths and is not bounded, so the test fails without the change.
 - **Merged against unmerged.** The fixture is translated with and without
   `--no-merge`. Witness properties (one per alternative) must be reachable in
   both, and the safety properties that check the summary against Daml's
@@ -169,13 +178,18 @@ These follow #46's tests.
   different fields still do not join.
 - **Limit errors are not swallowed.** The prototype's join wrote a part with
   `self.ev.qv(v).ok()`, which turns a limit met inside `qv` into "no merge".
-  The build passes a limit error through, and a test makes `qv` meet the
-  budget inside a join.
+  The build passes through only errors that `is_limit` accepts. Every other
+  `qv` failure (a conditional exception inside an expression, a function
+  value, an opaque value) still gives "no merge", as on `main`. One test
+  makes `qv` meet the budget inside a join. Another joins a part that `qv`
+  refuses and checks that the fork stays unmerged with both paths.
 - **Sabotage rows**, each run:
   - `render` that writes nothing: the fixture goes back to several paths.
   - The two branches' elements swapped: the safety properties go red.
-  - The retry deleted: the Splice run loses the two `ClaimExpiredRewardsV2`
-    choices. This needs Splice; a fixture alone does not show it.
+  - The `is_limit` filter deleted (every `qv` error passes through): the
+    refused-part test goes red.
+  - The list case of `render` that keeps the list's shape instead: the
+    flagged-list test goes red, because the choice is no longer bounded.
 - **Splice** re-measured in both modes. No choice translated before may be
   lost, and the table above is reported again with the paths, bounded and
   approximated changes.
@@ -192,13 +206,15 @@ These follow #46's tests.
 3. No choice translated before is lost, and the Splice counts in the PR body
    match the coverage chapter.
 4. A limit met inside a join is reported, not turned into an unmerged fork.
-5. #87 stays open, with this measurement, for the transfer group under #57.
+   Any other `qv` failure leaves the fork unmerged, as on `main`.
+5. The choice that builds its own list is listed as bounded.
+6. #87 stays open, with this measurement, for the transfer group.
 
 ## Follow-ups, already found
 
 - The `<=` arm of `builtin_raw` judges an operand's type by its first
   character, so it refuses a numeric field read from a record expression
-  (`{ ...r, f: x }.amount <= …`). It should decide by the type.
-  `DsoRules_GarbageCollectAmuletPriceVotes` drops there by default.
+  (`{ ...r, f: x }.amount <= …`). It should decide by the type. The transfer
+  under A meets it.
 - The fork count counts merged forks too. Whether a merged fork should cost
-  less belongs with the transfer work under #57.
+  less belongs with the transfer work.
