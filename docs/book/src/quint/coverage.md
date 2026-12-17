@@ -215,9 +215,10 @@ default (231 before), among the main packages' own 210 of 319 (202) and 115
 creates (112). The other 28 meet the next gap: 20 build a new text
 (`IMPLODE_TEXT`, from `splitOn`, `stripPrefix` and the like), 5 exhaust the
 budget, 2 need `VoteRequest`, and 1 converts text to code points. With
-`--any-value` the count stays at 252, where `explode` was already an unknown
-value, but fewer actions are approximated: 28, down from 39 (each action name
-once over the 34 runs). No choice translated before is lost in either mode.
-`AnsRules_RequestEntry` exhausted the budget with the table under
-`--any-value`; like a sort's helpers, the table is then left out and the
-action translated again as before #71, approximated.
+`--any-value` an exploded unknown text stays an unknown value, because on the
+model's texts (party names) a length limit never fails, and the count stays
+at 252 with the same 39 actions approximated. Comparing text by rank
+everywhere changes only why some of the dropped choices stop: by default 26
+have more than 64 paths and 18 exhaust the budget (13 before), with
+`--any-value` 49 and 42 (46 and 43). No choice translated before is lost in
+either mode.

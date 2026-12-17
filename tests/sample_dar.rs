@@ -875,17 +875,17 @@ fn any_value_stops_recursion_over_an_unknown_text() {
             .collect()
     };
     let pair = |a: &str, r: &str| (a.to_string(), r.to_string());
-    // Default: the unknown text drops both choices, as before.
+    // Default: since #71 the unknown text is one of the model's strings,
+    // whose code points `STR_CHARS` lists, so `splitOn` runs on them. Tag
+    // and Pick only count the pieces and translate; Claim and Shared's
+    // ensure clause read a piece, which IMPLODE_TEXT would build.
     let rep = report(&["quint", "--report", dar]);
     assert_eq!(
         dropped(&rep),
-        vec![
-            pair("Listing.Claim", "builtin EXPLODE_TEXT"),
-            pair("Listing.Tag", "builtin EXPLODE_TEXT"),
-            pair("Listing.Pick", "builtin EXPLODE_TEXT"),
-            pair("Shared.Archive", "builtin EXPLODE_TEXT")
-        ]
+        vec![pair("Listing.Claim", "builtin IMPLODE_TEXT"), pair("Shared.Archive", "builtin IMPLODE_TEXT")]
     );
+    assert_eq!(paths_of(&rep, "Listing.Tag"), Some(1), "{rep}");
+    assert!(paths_of(&rep, "Listing.Pick").is_some(), "{rep}");
     // --any-value: the number of tags is any amount, so Tag is kept and
     // listed as approximated.
     let rep = report(&["quint", "--any-value", "--report", dar]);
@@ -1127,6 +1127,8 @@ fn merging_changes_only_path_counts_in_other_fixtures() {
         fewer,
         [
             "Listing.Pick --any-value",
+            // Since #71 Pick runs `splitOn` on the code points by default.
+            "Listing.Pick default",
             "Locker.Prune --any-value",
             "Vault.Vault_Withdraw --any-value",
             "Vault.Vault_Withdraw default",
@@ -1489,9 +1491,12 @@ fn a_loop_over_an_unknown_list_is_dropped_by_default_and_named() {
             lp("Desk.SweepA"),
             lp("Desk.SweepAfter"),
             lp("Desk.Sweep"),
-            {"action": "Desk.Split", "reason": "update over a list of unknown length (builtin EXPLODE_TEXT)"},
         ])
     );
+    // Since #71 Split's `explode` of the argument is a list of unknown
+    // length the model computes (`STR_CHARS`), so its loop runs up to the
+    // list bound and the action is bounded, not dropped.
+    assert!(rep["bounded"].as_array().unwrap().contains(&serde_json::json!("Desk.Split")), "{rep}");
     assert_eq!(rep["list_bounds"], serde_json::json!({"symbolic": 4, "values": 2, "unknown_loops": 2}));
 }
 
@@ -1504,7 +1509,8 @@ fn a_list_argument_marks_the_action_bounded() {
     let dar = unknown_lists_dar();
     let dar = dar.to_str().unwrap();
     let rep = report(&["quint", "--report", dar]);
-    assert_eq!(rep["bounded"], serde_json::json!(["create Note", "Desk.Pick", "Desk.Flags"]));
+    // Desk.Split loops over the code points of its argument (#71).
+    assert_eq!(rep["bounded"], serde_json::json!(["create Note", "Desk.Split", "Desk.Pick", "Desk.Flags"]));
     let (code, def) = run(&["quint", dar]);
     assert_eq!(code, 0);
     assert!(def.contains("list arguments\n// longer than 2,"), "{def}");
@@ -1880,48 +1886,57 @@ fn text_dar() -> PathBuf {
 
 /// Issue #71: DA.Text's functions built on EXPLODE_TEXT (`length`,
 /// `isDigit`, `isAlphaNum`, `isPred`, `explode` itself) and text ordering
-/// translate, on text from the ledger and on literals, in both modes and
-/// without approximation; Quint computes Daml's results for every text of
-/// the model (samples/text/props.qnt), a non-ASCII one included, whose
-/// length in code points differs from its length in bytes.
+/// translate by default, on text from the ledger and on literals, without
+/// approximation; Quint computes Daml's results for every text of the model
+/// (samples/text/props.qnt), a non-ASCII one included, whose length in code
+/// points differs from its length in bytes. With --any-value an exploded
+/// unknown text stays an unknown value, as before #71, so Limit's length
+/// check takes both ways; literals are still computed.
 #[test]
 fn text_functions_translate() {
     let dar = text_dar();
-    for opts in [&[][..], &["--any-value"][..]] {
-        let mut args = vec!["quint", "--report", "-o", "/dev/null", dar.to_str().unwrap()];
-        args.extend(opts);
-        let rep = report(&args);
-        assert_eq!(rep["dropped"], serde_json::json!([]), "{opts:?} {rep}");
-        assert_eq!(rep["approximated"], serde_json::json!([]), "{opts:?} {rep}");
-        for c in ["Measure", "Fixed", "Limit"] {
-            assert_eq!(paths_of(&rep, &format!("Word.{c}")), Some(1), "{opts:?} Word.{c}: {rep}");
-        }
+    let rep = report(&["quint", "--report", "-o", "/dev/null", dar.to_str().unwrap()]);
+    assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
+    assert_eq!(rep["approximated"], serde_json::json!([]), "{rep}");
+    for c in ["Measure", "Fixed", "Limit"] {
+        assert_eq!(paths_of(&rep, &format!("Word.{c}")), Some(1), "Word.{c}: {rep}");
     }
+    let rep = report(&["quint", "--any-value", "--report", "-o", "/dev/null", dar.to_str().unwrap()]);
+    assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
+    assert_eq!(
+        rep["approximated"],
+        serde_json::json!([
+            {"action": "Word.Measure", "why": ["builtin EXPLODE_TEXT"]},
+            {"action": "Word.Limit", "why": ["builtin EXPLODE_TEXT"]}
+        ]),
+        "{rep}"
+    );
+    let (code, qnt) = run(&["quint", "--any-value", dar.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    assert!(!qnt.contains("STR_CHARS"), "{qnt}");
     let Ok(quint) = std::env::var("QUINT") else {
         eprintln!("QUINT not set; skipping");
         return;
     };
     let quint: Vec<&str> = quint.split_whitespace().collect();
-    for (mode, opts) in [("default", &[][..]), ("any", &["--any-value"][..])] {
-        let dir = root().join("target/text-test").join(mode);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::copy(root().join("samples/text/props.qnt"), dir.join("props.qnt")).unwrap();
-        let out = dir.join("text.qnt");
-        // Rewrite's `n` must reach every text of `pick`.
-        let mut args = vec!["quint", dar.to_str().unwrap(), "--amounts", "0,1,2,3,4,5", "-o", out.to_str().unwrap()];
-        args.extend(opts);
-        assert_eq!(run(&args).0, 0);
-        for (inv, holds) in [("asDaml", true), ("noHello", false), ("noFixed", false), ("noLimit", false)] {
-            let out = Command::new(quint[0])
-                .args(&quint[1..])
-                .current_dir(&dir)
-                .args(["run", "props.qnt", "--main=props", "--step=wordStep"])
-                .arg(format!("--invariant={inv}"))
-                .args(["--max-samples=300", "--max-steps=8", "--backend=typescript", "--seed=7"])
-                .output()
-                .unwrap();
-            let r = String::from_utf8_lossy(&out.stdout);
-            assert_eq!(r.contains("[ok] No violation found"), holds, "{mode} {inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
-        }
+    let dir = root().join("target/text-test/default");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root().join("samples/text/props.qnt"), dir.join("props.qnt")).unwrap();
+    let out = dir.join("text.qnt");
+    // Rewrite's `n` must reach every text of `pick`.
+    let args = vec!["quint", dar.to_str().unwrap(), "--amounts", "0,1,2,3,4,5", "-o", out.to_str().unwrap()];
+    assert_eq!(run(&args).0, 0);
+    for (inv, holds) in [("asDaml", true), ("noHello", false), ("noFixed", false), ("noLimit", false)] {
+        let out = Command::new(quint[0])
+            .args(&quint[1..])
+            .current_dir(&dir)
+            .args(["run", "props.qnt", "--main=props", "--step=wordStep"])
+            .arg(format!("--invariant={inv}"))
+            .args(["--max-samples=300", "--max-steps=8", "--backend=typescript", "--seed=7"])
+            .output()
+            .unwrap();
+        let r = String::from_utf8_lossy(&out.stdout);
+        let seen = if holds { r.contains("[ok] No violation found") } else { r.contains(&format!("❌ {inv}")) };
+        assert!(seen, "{inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
     }
 }

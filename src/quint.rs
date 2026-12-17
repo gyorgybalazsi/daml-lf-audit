@@ -532,10 +532,11 @@ fn map_pairs(a: &str, b: &str) -> Option<String> {
     Some(format!("daMapPairs({inner}"))
 }
 
-/// `STR_RANK`: every string literal of the module (`PARTIES` among them),
-/// numbered in Daml's order (issue #70). Quint cannot order strings, but a
-/// model holds no string that is not one of its literals: Quint builds none,
-/// and the evaluator drops text built from symbolic values. Daml orders Text
+/// `STR_RANK`: every string of the model, numbered in Daml's order (issue
+/// #70): the module's literals (`PARTIES` among them) and, with `STR_CHARS`,
+/// their code points (#71). Quint cannot order strings, but a model holds
+/// no other string: Quint builds none, and the evaluator drops text built
+/// from symbolic values. Daml orders Text
 /// by code point (`Utf8.Ordering`, digital-asset/canton,
 /// community/daml-lf/data/src/main/scala/com/digitalasset/daml/lf/data/Utf8.scala,
 /// read 2026-12-17), as Rust orders `str` (by UTF-8 bytes), and Party by
@@ -2380,13 +2381,17 @@ impl<'w, 'a> Ev<'w, 'a> {
                 (Err(e), _) | (_, Err(e)) => V::Opaque(e),
             },
             // EXPLODE_TEXT: the text's code points, each a text of its own
-            // (issue #71). A symbolic text is one of the model's strings,
-            // so its list is looked up in `STR_CHARS` (see `str_tables`).
+            // (issue #71). By default a symbolic text is one of the model's
+            // strings, so its list is looked up in `STR_CHARS` (see
+            // `str_tables`). With --any-value it stays an unknown value, as
+            // before #71: the model's texts are party names, on which a
+            // check such as `length t <= 280` always passes, and the
+            // approximation keeps its failing branch.
             BF::ExplodeText => match &vs[0] {
                 Text(t) => t.chars().rev().fold(V::Nil, |l, c| {
                     V::Cons(Th::done(Text(c.to_string())), Th::done(l))
                 }),
-                _ if self.no_sort.get() => V::Opaque(EXPLODE_UNKNOWN.into()),
+                _ if self.no_sort.get() || self.any_value => V::Opaque(EXPLODE_UNKNOWN.into()),
                 _ => match q(0) {
                     Ok(x) => {
                         self.exploded.set(true);

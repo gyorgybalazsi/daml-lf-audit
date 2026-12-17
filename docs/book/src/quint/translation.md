@@ -86,13 +86,17 @@ Quint cannot order strings, so parties and text compare by their rank in
 comparison. That map numbers every string literal of the module, `PARTIES`
 included, in Daml's order (by code point). A model holds no other string:
 Quint builds none, and the evaluator drops text built from unknown values.
-Quint has no string operations either, so `explode` (EXPLODE_TEXT, the
-code points of a text, each a text) of an unknown text looks the text up in
-`STR_CHARS`, which lists the code points of every string of the model; the
+Quint has no string operations either, so by default `explode`
+(EXPLODE_TEXT, the code points of a text, each a text) of an unknown text
+looks the text up in `STR_CHARS`, which lists the code points of every string of the model; the
 code points join the model's strings, and `STR_RANK` ranks them. The
 `DA.Text` functions built on `explode` that read the code points without
 building a new text, `length`, `isDigit`, `isAlphaNum`, `isPred` and the
-other `is` tests, then translate exactly on the model's texts. Those that
+other `is` tests, then translate exactly on the model's texts; a loop
+over the code points runs up to the list bound. With `--any-value` an
+exploded unknown text stays an unknown value, as before #71, because the
+model's texts are party names, on which a check such as `length t <= 280`
+always passes: the approximation keeps the branch where it fails. Those that
 build a new text with `implode` (`take`, `drop`, `trim`, `stripPrefix`,
 `splitOn` and others) are still dropped by default
 and approximated with `--any-value`. An action whose `STR_CHARS` lookups

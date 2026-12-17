@@ -7,11 +7,14 @@
 // (`--amounts` lets Rewrite's `n` reach every text of `pick`.)
 //   quint run props.qnt --main=props --step=wordStep --invariant=asDaml --backend=typescript
 //
+// Default mode only: with --any-value the exploded text of a Word is an
+// unknown value, so Measure and Limit are approximated.
+//
 // A Word holds a party's name or one of `pick`'s texts. DAML is what Daml
 // computes for each: the length in code points, isDigit, isAlphaNum, the
 // slug test (a dash or alphanumeric, not empty), the number of "a"s (nA), and
 // whether the text sorts before "b"; `first` whether its first code
-  // point does (Limit's `early`).
+// point does (Limit's `early`).
 module props {
   import lfaudit_text.* from "./text"
 
