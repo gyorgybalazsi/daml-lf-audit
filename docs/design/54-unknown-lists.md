@@ -139,7 +139,7 @@ N in all three when the flag is given.
 
 Not in this issue: a list choice argument that is never folded is cut at 2
 (or N) without being marked bounded, because only a loop over it sets the
-mark today. That gap predates this issue and is filed separately; this issue
+mark today. That gap predates this issue and is #58; this issue
 only makes the cut follow N.
 
 Cost:
@@ -157,7 +157,7 @@ N matters when the code compares a length or a sum to a constant ("at most 10
 beneficiaries", a batch that splits at 100). Those choices need an N above
 that constant.
 
-## Stage 2 (proposed as a separate issue): loops as Quint folds
+## Stage 2 (#57): loops as Quint folds
 
 György asked (2026-12-17) whether Quint's `fold` removes the bound. For an
 unknown list it cannot: Quint picks values from finite sets, so the model
