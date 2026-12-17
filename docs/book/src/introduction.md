@@ -29,6 +29,47 @@ The source is at
 and the open work is tracked in its
 [issues](https://github.com/gyorgybalazsi/daml-lf-audit/issues).
 
+## The core challenge: a finite model of an infinite ledger
+
+Quint's checkers (its simulator and the Apalache model checker) explore a
+finite state machine, but a Daml model is not one. Its state is unbounded in four directions: the values in a contract
+(integers, text, parties, times), the number of active contracts, the length
+of a list, and the length of a run. Quint's language can describe such a
+system, because its integers are unbounded, but its checkers cannot explore
+all of it. The simulator that `lfaudit`'s demos use, `quint run`, samples random
+traces up to a fixed number of steps (`--max-steps`; one step is one create
+or exercise). Apalache, which checks every trace up to
+a fixed depth, needs bounded integers before it can run on these models
+([#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3); see
+[Properties and results](quint/properties.md)).
+
+So `lfaudit quint` chooses a small, representative part of the ledger states:
+
+* values come from small domains (`PARTIES`, `AMOUNTS`, `NUMS`, `TIMES`),
+* lists are cut at a few elements, which `--max-list` sets
+  ([Command line](reference/command-line.md)),
+* the step bound limits the length of a run and so, indirectly, the number
+  of contracts.
+
+The bet behind this is the *small-scope hypothesis*: most bugs already show
+up with two parties, a handful of contracts and lists of length 0, 1 or 2.
+
+A second challenge comes before the first: the Daml code has to be translated
+into Quint at all. Some of it `lfaudit`'s evaluator (a symbolic evaluator of
+the compiled Daml-LF) cannot compute, such as hashes, sorting a list of
+unknown length, text building and values of recursive data types. Each such
+value becomes an unknown value ([Approximating unknown values](quint/any-value.md)) or an
+approximation, or its choice is left out of the model
+([What can't be translated](quint/limits.md)). Most of the work on coverage
+is on this side.
+
+The generated module's header states the domains and list bounds, and lists
+the actions that were bounded ("Bounded"), approximated ("Approximated", with
+`--any-value`) or left out ("Not translated"). A clean run therefore means
+"no violation within these bounds and runs", never "safe". In short,
+`lfaudit` turns the Daml model into a finite, sometimes approximated state
+machine, and says what it left out.
+
 ## How this book is organised
 
 * [Status](status.md) says what the experiment has shown so far and what is
