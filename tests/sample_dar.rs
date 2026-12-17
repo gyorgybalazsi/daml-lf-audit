@@ -1573,6 +1573,10 @@ fn max_list_sets_every_list_bound() {
     assert_eq!(code, 0);
     assert!(!action_block(&qnt, "Desk_Sweep").contains("anyb"));
 
+    // 16, the largest, is accepted; 17 is not.
+    let rep = report(&["quint", "--report", "--any-value", "--max-list", "16", dar]);
+    assert_eq!(rep["list_bounds"], serde_json::json!({"symbolic": 16, "values": 16, "unknown_loops": 16}));
+    assert_eq!(paths_of(&rep, "Desk.Sweep"), Some(17), "{rep}");
     let (code, out) = run(&["quint", "--max-list", "17", dar]);
     assert_ne!(code, 0, "{out}");
 }

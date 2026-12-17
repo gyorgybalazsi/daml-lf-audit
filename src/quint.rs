@@ -21,7 +21,7 @@
 //! and the module header says where:
 //! - walks over symbolic lists are unrolled up to `MAX_LIST` elements, and
 //!   with `--any-value` loops over lists of unknown length run up to
-//!   `MAX_VALUES` times; `--max-list` sets both ("Bounded");
+//!   `MAX_VALUES` times (the defaults); `--max-list` sets both ("Bounded");
 //! - Numeric values are fixed-point ints with `NUM_SCALE` decimals and
 //!   Daml's half-even rounding; a type or literal with more decimals is not
 //!   translated;
@@ -936,7 +936,7 @@ struct Ev<'w, 'a> {
     /// Why the current action was approximated.
     approx: RefCell<Vec<String>>,
     /// Set when the current action left out paths with lists longer than
-    /// `MAX_LIST` (a bounded, under-approximating translation).
+    /// the list bounds in `lists` (a bounded, under-approximating translation).
     bounded: Cell<bool>,
     fresh: Cell<u32>,
     /// How many `any_alt` calls are evaluating their alternatives right
@@ -1983,10 +1983,12 @@ impl<'w, 'a> Ev<'w, 'a> {
     /// the action as bounded.
     fn fold_unknown(&self, left: bool, f: &V<'a>, z: Th<'a>, items: Vec<Th<'a>>, r: String) -> V<'a> {
         let why = format!("update over a list of unknown length ({r})");
-        // A fold over an element of a list that is already being folded,
-        // unknown for the same reason, is the walk of a recursive type
-        // (`concatMap ids vs` inside `ids`): its result stays unknown, as
-        // before #54. Unrolling it would branch at every level.
+        // A fold nested inside another over a list unknown for the same
+        // reason keeps an unknown result, as before #54. That is the walk
+        // of a recursive type (`concatMap ids vs` inside `ids`), which
+        // would branch at every level if unrolled, but also a second list
+        // read out of the same kind of value; an update there drops the
+        // action with the bare reason.
         if self.unknown_folds.borrow().contains(&r) {
             return V::Opaque(r);
         }
@@ -2009,16 +2011,21 @@ impl<'w, 'a> Ev<'w, 'a> {
             .collect();
         self.unknown_folds.borrow_mut().pop();
         self.any_depth.set(self.any_depth.get() - 1);
+        // A limit inside one of the folds (the budget, say) keeps its own
+        // reason in both modes, so it is never approximated or reported as
+        // the loop.
+        if let Some(V::Opaque(x)) = results.iter().find(|v| matches!(v, V::Opaque(x) if is_limit(x))) {
+            return V::Opaque(x.clone());
+        }
         if !results.iter().any(|v| self.decides_update(v)) {
             return V::Opaque(r);
         }
         if !self.any_value {
             return V::Opaque(why);
         }
-        // A limit inside one of the folds keeps its own reason; any other
-        // unknown result cannot be approximated here.
-        if let Some(V::Opaque(x)) = results.iter().find(|v| matches!(v, V::Opaque(_))) {
-            return V::Opaque(if is_limit(x) { x.clone() } else { why });
+        // Any other unknown result cannot be approximated here.
+        if results.iter().any(|v| matches!(v, V::Opaque(_))) {
+            return V::Opaque(why);
         }
         {
             let mut a = self.approx.borrow_mut();
@@ -2039,8 +2046,9 @@ impl<'w, 'a> Ev<'w, 'a> {
 
     /// Whether `v` is, or may be, an update or a function: a fold whose
     /// result is one decides what the transaction does. A function covers
-    /// monadic folds in continuation-passing style (`foldlA`), whose result
-    /// is applied later.
+    /// folds in continuation-passing style (a `foldr` that builds the
+    /// action to run, as the fixture's `SweepK` does), whose result is
+    /// applied later. `foldlA` and `mapA_` give updates directly.
     fn decides_update(&self, v: &V<'a>) -> bool {
         match v {
             V::Upd(..) | V::Clo(_) | V::Prim(..) | V::OrdPrim(..) => true,
@@ -2204,7 +2212,7 @@ impl<'w, 'a> Ev<'w, 'a> {
 impl<'w, 'a> Ev<'w, 'a> {
     /// A pattern match on a symbolic value: a chain of `Ite`s, one per
     /// alternative, whose binders read the matched parts with Quint
-    /// operators. Lists are unrolled at most `MAX_LIST` deep.
+    /// operators. Lists are unrolled at most `lists.symbolic` deep.
     fn case_sym(&self, p: P<'a>, env: &Env<'a>, q: &str, alts: &'a [lf::CaseAlt]) -> V<'a> {
         use lf::case_alt::Sum as A;
         // (condition, environment) per alternative, up to the first default.
@@ -3984,10 +3992,9 @@ fn generate_with<'a>(
                     .join(", ")
             ),
             QTy::List(a) => {
+                // A bound of 0 never gets here: the domain, `Set([])`, is
+                // small and was picked whole above.
                 let max = g.ev.lists.values;
-                if max == 0 {
-                    return "[]".into();
-                }
                 let n = pick(out, format!("{name}__len"), upto(max));
                 let xs: Vec<String> = (0..max)
                     .map(|i| leaf_expr(g, &format!("{name}__{i}"), a, true, out))
@@ -4413,7 +4420,7 @@ fn generate_with<'a>(
             "//\n// Bounded (paths through a symbolic list longer than {}, and unknown lists\n\
              // longer than {} or maps larger than 1 with --any-value, are left out):",
             ListBounds::new(opts.max_list).symbolic,
-            ListBounds::new(opts.max_list).values
+            ListBounds::new(opts.max_list).unknown_loops
         );
         for b in &bounded {
             let _ = writeln!(s, "// - {b}");

@@ -41,7 +41,8 @@ let the 9 choices that stopped there run on, but none is translated yet: 7
 unknown text, and 2 at `AnyValue`. An experiment showed that the 7 would then
 pass 64 paths. Loops over lists of unknown length
 ([#54](https://github.com/gyorgybalazsi/daml-lf-audit/issues/54)) took 17
-choices off `AnyValue` and the 7 off joined text, but none is translated yet:
+choices off `AnyValue`, and the 7 whose loop ran over a list made of joined
+text (that text is still unknown, so #52 stays open), but none is translated yet:
 16 then exhaust the budget and 8 pass 64 paths, so the count stays at 235. The
 loop that met them is a `mapA` over contract ids read out of an `AnyValue` in
 a choice context (Splice's token standard), and the code after it is what

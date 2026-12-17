@@ -93,8 +93,9 @@ enum Cmd {
         /// argument are unrolled this deep, nondeterministic lists hold at
         /// most this many elements, and a loop over a list whose length is
         /// unknown runs at most this many times. Without it these bounds are
-        /// 4, 2 and 2. Longer lists are left out, and the actions they reach
-        /// are listed as bounded.
+        /// 4, 2 and 2. Longer lists are left out; actions whose loops are cut
+        /// are listed as bounded, but a list argument that no loop walks is
+        /// not yet (issue #58).
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(0..=quint::MAX_LIST_FLAG as i64))]
         max_list: Option<u8>,
         /// Write the module here instead of stdout.

@@ -57,10 +57,14 @@ a violation that needs a longer list is missed, so the action is listed as
 Daml-LF's `FOLDL` and `FOLDR` builtins, whose order the evaluator keeps
 (left- and right-associative folds, `daml-lf-2.rst` in
 [`digital-asset/canton`](https://github.com/digital-asset/canton/blob/main/community/daml-lf/spec/daml-lf-2.rst),
-read 2026-12-17). Without the flag such a choice is dropped with "update over
+read 2026-12-17). Without `--any-value` such a choice is dropped with "update over
 a list of unknown length (…)", naming why the list is unknown. A fold that
 only computes a plain value (`length`) adds no branch: its result is an
-unknown value as before. A fold over an element of a list that is already
-being folded, unknown for the same reason, is the walk of a recursive type
-(`concatMap ids vs` inside `ids`); its result stays unknown too, because
-unrolling it would branch at every level.
+unknown value as before. A fold nested inside another over a list unknown
+for the same reason keeps an unknown result too: that is the walk of a
+recursive type (`concatMap ids vs` inside `ids`), which would branch at every
+level if unrolled, but also a second list read out of the same kind of value,
+and an update there still drops the choice with the bare reason ("recursive
+data type …"). So does a loop whose accumulator, or whose step function, is
+itself unknown, and one whose result holds an update inside a record or a
+list.

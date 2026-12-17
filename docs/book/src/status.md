@@ -37,7 +37,7 @@ This is a research prototype, started in November 2026. What it shows so far:
   ([#50](https://github.com/gyorgybalazsi/daml-lf-audit/issues/50)) and once
   a loop over a list of unknown length runs up to a bound
   ([#54](https://github.com/gyorgybalazsi/daml-lf-audit/issues/54)): the
-  choices it reaches then exhaust the evaluation budget.
+  choices it reaches then exhaust the evaluation budget or exceed 64 paths.
   No properties have been checked on Splice yet.
 
 Still open:
