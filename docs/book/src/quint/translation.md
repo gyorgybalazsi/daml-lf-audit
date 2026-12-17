@@ -73,7 +73,7 @@ dedup functions. A sort of a list of known length keeps that length, so a
 loop over the result stays exact; a dedup of such a list has an unknown length.
 A comparator the helpers cannot take, such as one that may fail, runs
 Daml's definition on a list of known length, as before #70. An action whose
-helper calls meet a limit (size, paths or budget) is translated again as
+helper calls meet a limit (such as size, paths or budget) is translated again as
 before #70, where a sort of a list of unknown length drops it; the report
 then names the limit
 ([#77](https://github.com/gyorgybalazsi/daml-lf-audit/issues/77)). The comparator is

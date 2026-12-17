@@ -1,6 +1,6 @@
 # Splice coverage: the plan to 355 choices
 
-With `--any-value`, and every other Splice DAR given with `--with`, 120 of
+With `--any-value`, and every other Splice DAR given with `--with`, 121 of
 Splice's 355 business choices are still dropped. An interface choice of an
 interface package counts as translated when at least one implementer's copy
 of it is; the model then has those copies only, not every implementer's.
@@ -189,4 +189,12 @@ stops only at the sort, because that limit is what keeps the choice out. The
 counts stay at 231 of 369 by default and 252 with `--any-value`; by default 26
 business choices now have more than 64 paths (20 before) and 13 exhaust the
 budget (11), and with `--any-value` 43 exhaust the budget (41). These choices
-wait for #87 and #34.
+wait for #87 and #34. The issue's suggestion, writing the sorted list once as a
+Quint `val` rather than repeating it in the helper call, would gain none of
+them, because none is stopped by the size of an expression. The other 18 of the
+26 that stopped at a sort when #77 was filed no longer do since #74 (map and
+set keys through one helper call) and #34 (`toList` summarised); they now
+translate or stop elsewhere.
+The budget row of the table above counts 43, from this measurement; it said
+40 before, one fewer than #34's own count of 41, so the rows now add up to
+121.
