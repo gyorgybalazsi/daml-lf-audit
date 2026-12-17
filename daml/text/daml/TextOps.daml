@@ -52,9 +52,12 @@ template Word
            alnum = T.isAlphaNum "a-b"
            slug = T.isPred (\c -> c == "-" || T.isAlphaNum c) "a-b"
            nA = length (filter (== "a") (T.explode "banana"))
-           early = "a" < "b"
+           early = case T.explode "ab" of
+             c :: _ -> c == "a" && "a" < "b"
+             [] -> False
 
-    -- A length limit as Splice's `requireTextLength` writes it.
+    -- A length limit as Splice's `requireTextLength` writes it; `early`
+    -- says whether the first code point sorts before "b".
     choice Limit : ContractId Out
       controller owner
       do assertMsg "text too long" (T.length text <= 3)
@@ -66,7 +69,9 @@ template Word
            alnum = False
            slug = False
            nA = 0
-           early = False
+           early = case T.explode text of
+             c :: _ -> c < "b"
+             [] -> False
 
 template Out
   with
