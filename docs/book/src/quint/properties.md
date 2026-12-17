@@ -43,8 +43,9 @@ it with `Redeem`, whose controller is a choice argument
   dropped; on Splice, see the coverage numbers in
   [#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6).
 * Where a choice walks a symbolic list (a recursive function or a fold whose
-  step is an update), lists are unrolled up to 4 elements and longer ones are
-  left out. Such actions are listed as "Bounded" at the top of the module.
+  step is an update), lists are unrolled up to 4 elements (or `--max-list N`,
+  see [Command line](../reference/command-line.md)) and longer ones are left
+  out. Such actions are listed as "Bounded" at the top of the module.
 * The simulator samples random runs, so "none found" is evidence, not proof.
   Symbolic checking with Apalache needs bounded integers ([#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3)).
 * Visibility follows a Daml 3 ledger: a submitter must be a stakeholder of

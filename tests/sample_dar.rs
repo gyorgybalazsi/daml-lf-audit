@@ -1457,3 +1457,168 @@ fn show_verdicts_pin_the_known_texts() {
         assert_eq!(held, [true, true, false, false, false, !any, !any, !any], "{tag} {invs:?}");
     }
 }
+
+fn unknown_lists_dar() -> PathBuf {
+    root().join("samples/unknown-lists/lfaudit-unknown-lists-1.0.0.dar")
+}
+
+/// Issue #54: a loop whose update runs once per element of a list whose
+/// length the evaluator cannot know (the ids read out of the recursive
+/// `Val`). By default the choice is dropped, and the reason names the loop.
+#[test]
+fn a_loop_over_an_unknown_list_is_dropped_by_default_and_named() {
+    let dar = unknown_lists_dar();
+    let rep = report(&["quint", "--report", dar.to_str().unwrap()]);
+    let lp = |a: &str| {
+        serde_json::json!({"action": a, "reason": "update over a list of unknown length (recursive data type Val)"})
+    };
+    // Count's fold yields a plain value (a length), so it keeps the reason
+    // the list is unknown.
+    assert_eq!(
+        rep["dropped"],
+        serde_json::json!([
+            {"action": "Desk.Count", "reason": "recursive data type Val"},
+            lp("Desk.SweepK"),
+            lp("Desk.SweepA"),
+            lp("Desk.SweepAfter"),
+            lp("Desk.Sweep"),
+            {"action": "Desk.Split", "reason": "update over a list of unknown length (builtin EXPLODE_TEXT)"},
+        ])
+    );
+    assert_eq!(rep["list_bounds"], serde_json::json!({"symbolic": 4, "values": 2, "unknown_loops": 2}));
+}
+
+/// Issue #54: with --any-value the loop runs 0 to N times (N = 2), picked by
+/// N fresh booleans, and the action is listed as bounded. Count's length is
+/// a plain value: it adds no branch and is not bounded.
+#[test]
+fn any_value_runs_a_loop_over_an_unknown_list_up_to_the_bound() {
+    let dar = unknown_lists_dar();
+    let dar = dar.to_str().unwrap();
+    let rep = report(&["quint", "--report", "--any-value", dar]);
+    assert_eq!(rep["dropped"], serde_json::json!([]));
+    let why = |a: &str| serde_json::json!({"action": a, "why": ["recursive data type Val"]});
+    // Split's list comes from a builtin, with no `case` on an unknown value
+    // that would record the reason first.
+    assert_eq!(
+        rep["approximated"],
+        serde_json::json!([
+            why("Desk.Count"),
+            why("Desk.SweepK"),
+            why("Desk.SweepA"),
+            why("Desk.SweepAfter"),
+            why("Desk.Sweep"),
+            {"action": "Desk.Split", "why": ["builtin EXPLODE_TEXT"]},
+        ])
+    );
+    assert_eq!(
+        rep["bounded"],
+        serde_json::json!(["Desk.SweepK", "Desk.SweepA", "Desk.SweepAfter", "Desk.Sweep", "Desk.Split", "Desk.Pick"])
+    );
+    for a in ["Desk.Sweep", "Desk.SweepAfter", "Desk.SweepA", "Desk.SweepK"] {
+        assert_eq!(paths_of(&rep, a), Some(3), "{a} {rep}");
+    }
+    let (code, qnt) = run(&["quint", "--any-value", dar]);
+    assert_eq!(code, 0);
+    // The booleans are counted in the text, which merging paths cannot change.
+    for a in ["Desk_Sweep", "Desk_SweepAfter", "Desk_SweepA", "Desk_SweepK", "Desk_Split"] {
+        assert_eq!(action_block(&qnt, a).matches("nondet anyb_").count(), 2, "{a}");
+    }
+    let count = action_block(&qnt, "Desk_Count");
+    assert!(!count.contains("anyb") && count.contains("n: any"), "{count}");
+}
+
+/// Issue #54: `--max-list N` sets every list bound, and the report and the
+/// model header state it.
+#[test]
+fn max_list_sets_every_list_bound() {
+    let dar = unknown_lists_dar();
+    let dar = dar.to_str().unwrap();
+    let (code, def) = run(&["quint", "--any-value", dar]);
+    assert_eq!(code, 0);
+    assert!(def.contains("Nondeterministic lists have at most 2 elements") && !def.contains("--max-list"));
+    assert!(def.contains("symbolic list longer than 4, and unknown lists\n// longer than 2"));
+    assert!(def.contains("tuples(Set(true, false), Set(true, false)).map") && !def.contains("tuples(Set(true, false), Set(true, false), Set(true, false))"));
+
+    let rep = report(&["quint", "--report", "--any-value", "--max-list", "3", dar]);
+    assert_eq!(rep["list_bounds"], serde_json::json!({"symbolic": 3, "values": 3, "unknown_loops": 3}));
+    for a in ["Desk.Sweep", "Desk.SweepAfter", "Desk.SweepA"] {
+        assert_eq!(paths_of(&rep, a), Some(4), "{a} {rep}");
+    }
+    let (code, qnt) = run(&["quint", "--any-value", "--max-list", "3", dar]);
+    assert_eq!(code, 0);
+    assert!(qnt.contains("// - --max-list 3: loops over list arguments are unrolled 3 deep"));
+    assert!(qnt.contains("Nondeterministic lists have at most 3 elements"));
+    assert!(qnt.contains("symbolic list longer than 3, and unknown lists\n// longer than 3"));
+    assert_eq!(action_block(&qnt, "Desk_Sweep").matches("nondet anyb_").count(), 3);
+    // A list in a contract (Note's flags): lists of up to 3 in its domain.
+    assert!(qnt.contains("tuples(Set(true, false), Set(true, false), Set(true, false))"));
+    // A loop over a list argument: unrolled 3 deep.
+    let pick = action_block(&qnt, "Desk_Pick");
+    assert!(pick.contains("length() <= 3)") && pick.contains("length() == 2)"), "{pick}");
+
+    // A domain too large to enumerate is picked element by element.
+    let (code, qnt) = run(&["quint", "--max-list", "4", dar]);
+    assert_eq!(code, 0);
+    let pick = action_block(&qnt, "Desk_Pick");
+    assert!(pick.contains("nondet a_cids__len = Set(0, 1, 2, 3, 4).oneOf()") && pick.contains("a_cids__3"), "{pick}");
+
+    // 0: the empty list only, with no branch.
+    let rep = report(&["quint", "--report", "--any-value", "--max-list", "0", dar]);
+    assert_eq!(rep["dropped"], serde_json::json!([]));
+    for a in ["Desk.Sweep", "Desk.Pick"] {
+        assert_eq!(paths_of(&rep, a), Some(1), "{a} {rep}");
+    }
+    let (code, qnt) = run(&["quint", "--any-value", "--max-list", "0", dar]);
+    assert_eq!(code, 0);
+    assert!(!action_block(&qnt, "Desk_Sweep").contains("anyb"));
+
+    // 16, the largest, is accepted; 17 is not.
+    let rep = report(&["quint", "--report", "--any-value", "--max-list", "16", dar]);
+    assert_eq!(rep["list_bounds"], serde_json::json!({"symbolic": 16, "values": 16, "unknown_loops": 16}));
+    assert_eq!(paths_of(&rep, "Desk.Sweep"), Some(17), "{rep}");
+    let (code, out) = run(&["quint", "--max-list", "17", dar]);
+    assert_ne!(code, 0, "{out}");
+}
+
+/// Issue #54: Quint's verdicts on Desk.Sweep (samples/unknown-lists/props.qnt)
+/// with --any-value: a sweep archives 0, 1 or 2 items, and 3 only with
+/// --max-list 3.
+#[test]
+fn unknown_list_witnesses_follow_the_bound() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let invs = ["noSweep0", "noSweep1", "noSweep2", "noSweep3"];
+    for (tag, max) in [("default", None), ("max3", Some("3"))] {
+        let dir = root().join("target/unknown-lists-test").join(tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(root().join("samples/unknown-lists/props.qnt"), dir.join("props.qnt")).unwrap();
+        let (dar, out) = (unknown_lists_dar(), dir.join("unknown_lists.qnt"));
+        let mut args = vec!["quint", dar.to_str().unwrap(), "--any-value", "-o", out.to_str().unwrap()];
+        if let Some(n) = max {
+            args.extend(["--max-list", n]);
+        }
+        assert_eq!(run(&args).0, 0);
+        let held: Vec<bool> = invs
+            .iter()
+            .map(|inv| {
+                let out = Command::new(quint[0])
+                    .args(&quint[1..])
+                    .current_dir(&dir)
+                    .args(["run", "props.qnt", "--main=props", "--step=sweepStep"])
+                    .arg(format!("--invariant={inv}"))
+                    .args(["--max-steps=6", "--max-samples=5000", "--backend=typescript", "--seed=7"])
+                    .output()
+                    .unwrap();
+                let r = String::from_utf8_lossy(&out.stdout).into_owned();
+                let held = r.contains("[ok] No violation found");
+                assert!(held || r.contains(&format!("❌ {inv}")), "{inv}: {r}");
+                held
+            })
+            .collect();
+        assert_eq!(held, [false, false, false, max.is_none()], "{tag} {invs:?}");
+    }
+}
