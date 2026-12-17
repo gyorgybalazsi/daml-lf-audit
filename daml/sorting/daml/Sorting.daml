@@ -153,7 +153,8 @@ template Ring
         d : Int
         e : Int
       controller clerk
-      do forA_ (sort [a, b, c, d, e]) (\x -> create (out clerk "five") with n = x)
+      do _ <- forA (sort [a, b, c, d, e]) (\x -> create (out clerk "five") with n = x)
+         pure ()
 
 -- A create whose ensure clause sorts a list too large for the helpers: the
 -- create is translated again without them, as before #70.
