@@ -1754,3 +1754,68 @@ fn sorting_matches_daml() {
         assert!(r.contains("[ok] No violation found"), "{tag}: {r}");
     }
 }
+
+fn maporder_dar() -> PathBuf {
+    root().join("samples/maporder/lfaudit-maporder-1.0.0.dar")
+}
+
+/// Issue #74: listing a map or a set translates for every key type the
+/// model orders: parties, text, ints, an enum, a record, a variant with
+/// arguments and an optional, through `DA.Map`, `DA.Set` and `DA.TextMap`,
+/// and through a generic function of the fixture's own. Contract id keys
+/// have no order in the model: dropped by default, approximated with
+/// `--any-value`.
+#[test]
+fn map_order_choices_translate() {
+    let dar = maporder_dar();
+    let rep = report(&["quint", "--report", "-o", "/dev/null", dar.to_str().unwrap()]);
+    let dropped: Vec<(String, String)> = rep["dropped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| (a["action"].as_str().unwrap().into(), a["reason"].as_str().unwrap().into()))
+        .collect();
+    assert_eq!(dropped.len(), 1, "{rep}");
+    assert_eq!(dropped[0].0, "Book.CidKeys");
+    assert!(dropped[0].1.contains("contract ids"), "{}", dropped[0].1);
+    for c in [
+        "Keys", "Values", "ToList", "SetToList", "TextMapToList", "IntKeys", "Smallest", "FirstKey",
+        "SideKeys", "LegKeys", "TagKeys", "OptKeys",
+    ] {
+        assert_eq!(paths_of(&rep, &format!("Book.{c}")), Some(1), "Book.{c}: {rep}");
+    }
+    let rep = report(&["quint", "--any-value", "--report", "-o", "/dev/null", dar.to_str().unwrap()]);
+    assert_eq!(paths_of(&rep, "Book.CidKeys"), Some(1), "{rep}");
+    assert!(rep["approximated"].as_array().unwrap().iter().any(|a| a["action"] == "Book.CidKeys"), "{rep}");
+}
+
+/// Issue #74: Quint's verdicts on the maporder fixture
+/// (samples/maporder/props.qnt). `asDaml` checks every Book choice's result
+/// against Daml's key order; the witnesses show that the runs reach lists
+/// where Quint's own set order differs from Daml's.
+#[test]
+fn map_order_matches_daml() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let dir = root().join("target/maporder-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root().join("samples/maporder/props.qnt"), dir.join("props.qnt")).unwrap();
+    let (dar, out) = (maporder_dar(), dir.join("maporder.qnt"));
+    assert_eq!(run(&["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()]).0, 0);
+    for (inv, holds) in [("asDaml", true), ("noBothSides", false), ("noMixedLegs", false)] {
+        let out = Command::new(quint[0])
+            .args(&quint[1..])
+            .current_dir(&dir)
+            .args(["run", "props.qnt", "--main=props", "--step=bookStep"])
+            .arg(format!("--invariant={inv}"))
+            .args(["--max-samples=300", "--max-steps=20", "--backend=typescript", "--seed=7"])
+            .output()
+            .unwrap();
+        let r = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(r.contains("[ok] No violation found"), holds, "{inv}: {r}");
+        assert!(holds || r.contains("[violation]"), "{inv}: {r}");
+    }
+}

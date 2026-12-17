@@ -399,6 +399,23 @@ fn sort_helpers() -> String {
     )
 }
 
+/// The Quint helpers that list a map's keys, values or entries in Daml's
+/// key order (issue #74), given `lt`, Daml's `<` on the key type
+/// (`Ev::key_lt`). Every key of a map is distinct, so inserting each into
+/// the list sorted so far gives one list whatever order Quint folds the set
+/// in. Each helper folds the keys itself rather than calling `daMapKeys`:
+/// Quint infers a pure effect for the map of a `def` that passes it on to
+/// another `def`, and the map reads the state.
+fn map_helpers() -> String {
+    let keys = "m.keys().fold([], (acc, k) => acc.select(j => lt(j, k)).append(k).concat(acc.select(j => not(lt(j, k)))))";
+    format!(
+        "  // A map's keys, values and entries in Daml's key order.\n  \
+         def daMapKeys(m, lt) = {keys}\n  \
+         def daMapValues(m, lt) = {keys}.foldl([], (vs, k) => vs.append(m.get(k)))\n  \
+         def daMapEntries(m, lt) = {keys}.foldl([], (vs, k) => vs.append({{ key: k, value: m.get(k) }}))\n\n"
+    )
+}
+
 /// `STR_RANK`: every string literal of the module (`PARTIES` among them),
 /// numbered in Daml's order (issue #70). Quint cannot order strings, but a
 /// model holds no string that is not one of its literals: Quint builds none,
@@ -1114,6 +1131,10 @@ struct Ev<'w, 'a> {
     helpers: Cell<bool>,
     /// Set when the current action called a sort helper.
     sorted: Cell<bool>,
+    /// Daml's `<` on each map key type the model lists keys of (issue #74),
+    /// by number: the type and the Quint comparison of `a` and `b`. The
+    /// map helpers and these are written into the module when not empty.
+    key_lts: RefCell<BTreeMap<usize, (String, String)>>,
     /// Set while an action is translated again after its sorting made it
     /// meet a limit: sorting then works as before issue #70.
     no_sort: Cell<bool>,
@@ -2012,23 +2033,20 @@ impl<'w, 'a> Ev<'w, 'a> {
                     (_, V::Ty(t)) => ((**t).clone(), 1),
                     _ => (Err("a key type the evaluator did not see".into()), 1),
                 };
-                let ks = match (kt, q(mi)) {
+                let (m, lt) = match (kt, q(mi)) {
                     (_, Err(e)) => return V::Opaque(e),
                     (Err(e), _) => return V::Opaque(format!("the key order of a map: {e}")),
-                    (Ok(kt), Ok(m)) => match self.sorted_keys(&m, &kt) {
-                        Ok(ks) => (m, ks),
+                    (Ok(kt), Ok(m)) => match self.key_lt_def(&kt) {
+                        Ok(lt) => (m, lt),
                         Err(e) => return V::Opaque(e),
                     },
                 };
-                let (m, ks) = ks;
-                let (l, k) = (self.fresh("vs"), self.fresh("k"));
-                V::Q(match b {
-                    BF::GenmapKeys => ks,
-                    BF::GenmapValues => format!("{ks}.foldl([], ({l}, {k}) => {l}.append({m}.get({k})))"),
-                    _ => format!(
-                        "{ks}.foldl([], ({l}, {k}) => {l}.append({{ key: {k}, value: {m}.get({k}) }}))"
-                    ),
-                })
+                let h = match b {
+                    BF::GenmapKeys => "daMapKeys",
+                    BF::GenmapValues => "daMapValues",
+                    _ => "daMapEntries",
+                };
+                V::Q(format!("{h}({m}, {lt})"))
             }
             BF::Less | BF::LessEq | BF::Greater | BF::GreaterEq | BF::Equal => {
                 let op = match b {
@@ -2369,16 +2387,19 @@ impl<'w, 'a> Ev<'w, 'a> {
         }
     }
 
-    /// The keys of the Quint map `m` as a list in Daml's order on the key
-    /// type `kt` (issue #74). Every key is distinct, so inserting each into
-    /// the sorted list folded so far gives the same list whatever order
-    /// Quint folds the set in.
-    fn sorted_keys(&self, m: &str, kt: &QTy) -> Result<String, String> {
-        let (acc, k, j) = (self.fresh("ks"), self.fresh("k"), self.fresh("j"));
-        let lt = self.key_lt(kt, &j, &k, 0)?;
-        Ok(format!(
-            "{m}.keys().fold([], ({acc}, {k}) => {acc}.select({j} => {lt}).append({k}).concat({acc}.select({j} => not({lt}))))"
-        ))
+    /// The name of a Quint `pure def` that is Daml's `<` on the key type
+    /// `kt`, declared once per type (`key_lts`), so that a call of a map
+    /// helper does not repeat the comparison.
+    fn key_lt_def(&self, kt: &QTy) -> Result<String, String> {
+        let id = format!("{kt:?}");
+        if let Some((n, _)) = self.key_lts.borrow().iter().find(|(_, (i, _))| *i == id) {
+            return Ok(format!("daKeyLt{n}"));
+        }
+        let lt = self.key_lt(kt, "a", "b", 0)?;
+        let mut defs = self.key_lts.borrow_mut();
+        let n = defs.len();
+        defs.insert(n, (id, lt));
+        Ok(format!("daKeyLt{n}"))
     }
 
     /// `x < y` in Daml's builtin order on values of type `t`, as a Quint
@@ -4514,6 +4535,7 @@ fn generate_with<'a>(
         sorted: Cell::new(false),
         no_sort: Cell::new(false),
         ty_needs: RefCell::new(HashMap::new()),
+        key_lts: RefCell::new(BTreeMap::new()),
         ty_needs_global: RefCell::new(HashMap::new()),
     };
     let mut tmpls = Vec::new();
@@ -5155,6 +5177,13 @@ fn generate_with<'a>(
     );
     if g.ev.helpers.get() {
         s.push_str(&sort_helpers());
+    }
+    if !g.ev.key_lts.borrow().is_empty() {
+        s.push_str(&map_helpers());
+        for (n, (_, lt)) in g.ev.key_lts.borrow().iter() {
+            let _ = writeln!(s, "  pure def daKeyLt{n}(a, b) = {lt}");
+        }
+        s.push('\n');
     }
     let decls = g.ev.types.borrow().declarations();
     if !decls.is_empty() {

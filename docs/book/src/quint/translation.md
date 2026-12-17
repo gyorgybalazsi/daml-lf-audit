@@ -91,12 +91,31 @@ without the helpers, as before #70: a list of known length runs Daml's
 definition, and any other sort is an unknown value (dropped by default,
 approximated with `--any-value`).
 
+Listing a map or a set gives its entries in Daml's key order
+([#74](https://github.com/gyorgybalazsi/daml-lf-audit/issues/74)), which the
+standard library documents: `DA.Map.keys`, `values` and `toList`,
+`DA.Set.toList` (a `Set` is a map whose values are `()`) and
+`DA.TextMap.toList` all list ascending keys. The order is Daml-LF's builtin
+order on the key type, which matches a derived `Ord`: numbers, dates and
+times by value; parties and text by `STR_RANK`; `False` before `True`; a
+record field by field in declaration order; a variant or enum by the rank of
+its constructor in the declaration, then by its argument; `None` before
+`Some`. The model writes the keys through a helper (`daMapKeys`,
+`daMapValues`, `daMapEntries`) and one comparison per key type
+(`daKeyLt0`, ...). Quint's own order of a set differs: it puts `Recv` before
+`Send` where Daml, declaring `Send` first, puts it after. The evaluator
+keeps the type arguments of the standard library functions that reach the
+builtin, so a generic function such as `DA.Map.keys` knows its key type. A
+map whose keys are contract ids, lists or maps, or of a type the evaluator
+cannot name, is not listed: the choice is dropped by default and the list is
+approximated with `--any-value`.
+
 ## What is left out
 
 Anything the evaluator can't model is listed at the top of the module as "not
 translated". That covers contract keys, caught exceptions, text building,
-numerics with more than 10 decimals and listing a map's keys
-([#4](https://github.com/gyorgybalazsi/daml-lf-audit/issues/4)).
+numerics with more than 10 decimals and listing a map whose keys have no
+order in the model (contract ids, lists, maps).
 **The whole choice is then left out of the model.** Quint can't take a
 dropped choice, so it can miss a violation that goes through one. A clean
 result only covers the translated choices; always read the "not translated"
