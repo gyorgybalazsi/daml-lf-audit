@@ -81,6 +81,14 @@ their rank in `STR_RANK`. That map numbers every string literal of the module, `
 included, in Daml's order (by code point). A model holds no other string:
 Quint builds none, and the evaluator drops text built from unknown values.
 For the same reason `--parties` names must be ASCII, as Daml party ids are.
+Quint strings have no escapes: a backslash is an ordinary character and a
+double quote always ends the string. So a text that holds a double quote is
+written with the private-use character U+E000 followed by U+E001 in its place,
+and a U+E000 in the text is doubled
+([#73](https://github.com/gyorgybalazsi/daml-lf-audit/issues/73)). Two texts
+are equal in the model exactly when they are equal in Daml, and `STR_RANK`
+ranks the texts themselves; a property that names such a text must write it
+the same way.
 Sorting contract ids is not translated, because Daml orders them by an
 encoding the model does not have.
 

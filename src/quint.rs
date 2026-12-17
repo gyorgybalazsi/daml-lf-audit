@@ -510,8 +510,8 @@ fn str_rank(module: &str) -> String {
     )
 }
 
-/// The string literals of Quint text, unescaped, sorted and without
-/// duplicates; `//` and `/* */` comments are skipped.
+/// The texts behind the string literals of Quint text (`unquote`), sorted
+/// and without duplicates; `//` and `/* */` comments are skipped.
 fn string_literals(text: &str) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();
     let mut cs = text.chars().peekable();
@@ -536,18 +536,13 @@ fn string_literals(text: &str) -> std::collections::BTreeSet<String> {
             }
             '"' => {
                 let mut lit = String::new();
-                while let Some(c) = cs.next() {
-                    match c {
-                        '\\' => {
-                            if let Some(e) = cs.next() {
-                                lit.push(e);
-                            }
-                        }
-                        '"' => break,
-                        c => lit.push(c),
+                for c in cs.by_ref() {
+                    if c == '"' {
+                        break;
                     }
+                    lit.push(c);
                 }
-                out.insert(lit);
+                out.insert(unquote(&lit));
             }
             _ => {}
         }
@@ -691,8 +686,51 @@ fn is_limit(why: &str) -> bool {
         || why.contains(" does not implement ")
 }
 
+/// The escape character of `quote` (issue #73), from Unicode's private
+/// use area.
+const QESC: char = '\u{E000}';
+
+/// A Daml text as a Quint string literal. Quint strings have no escapes: a
+/// backslash is an ordinary character, and a double quote always ends the
+/// literal (checked with Quint 0.35's parser). So a `"` is written as
+/// `QESC` followed by U+E001, and `QESC` itself is doubled: two texts are
+/// equal exactly when their literals are, and `unquote` gives the text back.
 fn quote(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            QESC => out.extend([QESC, QESC]),
+            '"' => out.extend([QESC, '\u{E001}']),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The text behind the body of a literal `quote` wrote. Only such bodies reach it
+/// (`string_literals` reads the module `quote` built), so it does not reject other
+/// input: a lone U+E000 at the end, or U+E000 before any other character, never occurs.
+fn unquote(lit: &str) -> String {
+    let mut out = String::new();
+    let mut cs = lit.chars();
+    while let Some(c) = cs.next() {
+        match (c, c == QESC) {
+            (_, true) => match cs.next() {
+                Some('\u{E001}') => out.push('"'),
+                Some(d) => {
+                    debug_assert!(d == QESC, "unquote: U+E000 before {d:?} is not from quote");
+                    out.push(d)
+                }
+                None => {
+                    debug_assert!(false, "unquote: lone U+E000 is not from quote");
+                    out.push(QESC)
+                }
+            },
+            (c, false) => out.push(c),
+        }
+    }
+    out
 }
 
 fn arity(b: BF) -> Option<usize> {
@@ -5343,11 +5381,39 @@ mod tests {
     /// would not. Strings in comments are left out.
     #[test]
     fn str_rank_orders_by_code_point() {
-        let module = "  // a \"zz\" comment\n  val x = Set(\"a#\", \"a\\\"\", \"\u{10000}\", \"\u{FFFD}\", \"a\\\\\")\n";
-        let lits: Vec<String> = string_literals(module).into_iter().collect();
-        assert_eq!(lits, ["a\"", "a#", "a\\", "\u{FFFD}", "\u{10000}"]);
-        let rank = str_rank(module);
-        assert!(rank.contains("Map(\"a\\\"\" -> 0, \"a#\" -> 1, \"a\\\\\" -> 2, \"\u{FFFD}\" -> 3, \"\u{10000}\" -> 4)"), "{rank}");
+        let texts = ["a#", "a\"", "\u{10000}", "\u{FFFD}", "a\\", "\u{E000}\"", "\u{E001}"];
+        let quoted: Vec<String> = texts.iter().map(|t| quote(t)).collect();
+        let module = format!("  // a \"zz\" comment\n  val x = Set({})\n", quoted.join(", "));
+        let lits: Vec<String> = string_literals(&module).into_iter().collect();
+        assert_eq!(lits, ["a\"", "a#", "a\\", "\u{E000}\"", "\u{E001}", "\u{FFFD}", "\u{10000}"]);
+        let rank = str_rank(&module);
+        let want: Vec<String> = lits.iter().enumerate().map(|(i, t)| format!("{} -> {i}", quote(t))).collect();
+        assert!(rank.contains(&format!("Map({})", want.join(", "))), "{rank}");
+    }
+
+    /// #73: Quint strings have no escapes, so a quoted text holds no `"`
+    /// inside, keeps backslashes as they are, and two texts quote alike
+    /// only when they are equal.
+    #[test]
+    fn quote_is_injective_and_escape_free() {
+        let texts = [
+            "", "a\"b", "a\\b", "\\", "\"", "\u{E000}", "\u{E000}\u{E001}", "\u{E001}", "\u{E000}\u{E000}", "x\ny", "\\\"",
+        ];
+        for t in texts {
+            let q = quote(t);
+            assert!(q.starts_with('"') && q.ends_with('"'), "{q}");
+            let body = &q[1..q.len() - 1];
+            assert!(!body.contains('"'), "{q}");
+            assert_eq!(unquote(body), t, "{q}");
+            if !t.contains('"') && !t.contains(QESC) {
+                assert_eq!(body, t);
+            }
+        }
+        for a in texts {
+            for b in texts {
+                assert_eq!(quote(a) == quote(b), a == b, "{a:?} {b:?}");
+            }
+        }
     }
 
     /// #58: a list at any depth of an argument's type marks the action

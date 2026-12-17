@@ -1,0 +1,47 @@
+module Quotes where
+
+import DA.List (sort)
+
+-- Texts that hold a double quote, a backslash, or both.
+quoted : Text
+quoted = "say \"hi\""
+
+path : Text
+path = "C:\\dir\\"
+
+both : Text
+both = "\\\""
+
+template Note
+  with
+    clerk : Party
+    text : Text
+  where
+    signatory clerk
+
+    -- Writes the three texts as they are.
+    choice Write : ContractId Out
+      controller clerk
+      do create Out with clerk; a = quoted; b = path; c = both
+
+    -- Daml orders text by code point: `a"` < `a#` < `a\`. The list is
+    -- concrete, so the evaluator sorts it itself.
+    choice Sorted : ContractId Out
+      controller clerk
+      do case sort ["a\\", "a#", "a\""] of
+           [x, y, z] -> create Out with clerk; a = x; b = y; c = z
+           _ -> error "three texts"
+
+    -- A comparison of a text from the ledger with a quoted literal.
+    choice Check : ContractId Out
+      controller clerk
+      do create Out with clerk; a = if text == quoted then "same" else "other"; b = path; c = both
+
+template Out
+  with
+    clerk : Party
+    a : Text
+    b : Text
+    c : Text
+  where
+    signatory clerk

@@ -1823,3 +1823,44 @@ fn map_order_matches_daml() {
         assert!(holds || r.contains("[violation]"), "{inv}: {r}");
     }
 }
+
+fn quotes_dar() -> PathBuf {
+    root().join("samples/quotes/lfaudit-quotes-1.0.0.dar")
+}
+
+/// Issue #73: Daml text with a double quote or a backslash gives a model
+/// Quint parses, in both modes, holding each text in the documented form
+/// (samples/quotes/props.qnt): a backslash as it is, a double quote as
+/// U+E000 U+E001. Before #73 the model did not parse.
+#[test]
+fn text_with_quotes_parses() {
+    let dar = quotes_dar();
+    let rep = report(&["quint", "--report", "-o", "/dev/null", dar.to_str().unwrap()]);
+    assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    for (mode, opts) in [("default", &[][..]), ("any", &["--any-value"][..])] {
+        let dir = root().join("target/quotes-test").join(mode);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(root().join("samples/quotes/props.qnt"), dir.join("props.qnt")).unwrap();
+        let out = dir.join("quotes.qnt");
+        let mut args = vec!["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
+        args.extend(opts);
+        assert_eq!(run(&args).0, 0);
+        for (inv, holds) in [("asDaml", true), ("noSorted", false)] {
+            let out = Command::new(quint[0])
+                .args(&quint[1..])
+                .current_dir(&dir)
+                .args(["run", "props.qnt", "--main=props", "--step=noteStep"])
+                .arg(format!("--invariant={inv}"))
+                .args(["--max-samples=100", "--max-steps=10", "--backend=typescript", "--seed=7"])
+                .output()
+                .unwrap();
+            let r = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(r.contains("[ok] No violation found"), holds, "{mode} {inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+}
