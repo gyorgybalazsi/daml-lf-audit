@@ -148,8 +148,8 @@ module props {
             if (heads([3, 1, 3], intCmp).length() == 3) 1 else 0,
           ])
           .concat(sortQ([2, 1, 2, 0, 1], ltgt))
-          .concat(heads([3, 1, 2, 5, 4], near))
-          .concat(dedupQ([3, 1, 2, 5, 4], near)),
+          .concat(heads([3, 1, 2, 7, 6, 5], near))
+          .concat(dedupQ([3, 1, 2, 7, 6, 5], near)),
         o.tags == heads(["b", "a#", "aZ", "c", "a#", "a~", "a b"], strCmp),
       }
   val ringAsDaml: bool = rpsAsDaml and concreteAsDaml
