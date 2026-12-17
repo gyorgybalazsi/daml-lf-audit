@@ -206,7 +206,8 @@ enum V<'a> {
     /// `<`, `<=`, `>`, `>=` at a type Quint cannot order (text, parties,
     /// records, ...), and whether that type is Party or Text: computed on
     /// concrete values; parties and text ranked by `STR_RANK` (inside a sort
-    /// comparator since #70, anywhere since #71); untranslatable otherwise.
+    /// comparator since #70, anywhere by default since #71); untranslatable
+    /// otherwise.
     OrdPrim(BF, Rc<Vec<Th<'a>>>, bool),
     /// A DA.List sort or dedup function (the value, its arity, the
     /// arguments so far, its name). A fully concrete list (at most 100
@@ -2049,9 +2050,13 @@ impl<'w, 'a> Ev<'w, 'a> {
                     v @ (V::Bool(_) | V::Fail(_)) => v,
                     // Parties and text compare by their rank in Daml's
                     // order: inside a sort comparator (issue #70), and
-                    // since #71 everywhere, as `isDigit` compares the code
-                    // points of an exploded text.
-                    _ if text => self.rank_cmp(b, &all),
+                    // since #71 everywhere by default, as `isDigit`
+                    // compares the code points of an exploded text. With
+                    // --any-value a comparison outside a sort stays an
+                    // unknown value, as an exploded text does: the model's
+                    // texts are party names, so a rank would decide the
+                    // branch the way they happen to sort.
+                    _ if text && (self.in_cmp.get() > 0 || !self.any_value) => self.rank_cmp(b, &all),
                     v @ V::Opaque(_) => v,
                     _ => V::Opaque(format!(
                         "{} on text, parties or structured values",
@@ -2680,7 +2685,7 @@ impl<'w, 'a> Ev<'w, 'a> {
     }
 
     /// `<`, `<=`, `>`, `>=` on parties or text (inside a sort comparator
-    /// since #70, anywhere since #71): their ranks in `STR_RANK`, which orders every string of the model as
+    /// since #70, anywhere by default since #71): their ranks in `STR_RANK`, which orders every string of the model as
     /// Daml does (see `str_rank`).
     fn rank_cmp(&self, b: BF, args: &[Th<'a>]) -> V<'a> {
         let op = match b {

@@ -82,8 +82,9 @@ any `Ord` instance or comparator works, even one that is not a consistent
 order ([#70](https://github.com/gyorgybalazsi/daml-lf-audit/issues/70)).
 Quint cannot order strings, so parties and text compare by their rank in
 `STR_RANK`, in a sort and, since
-[#71](https://github.com/gyorgybalazsi/daml-lf-audit/issues/71), in any
-comparison. That map numbers every string literal of the module, `PARTIES`
+[#71](https://github.com/gyorgybalazsi/daml-lf-audit/issues/71), by default
+in any comparison (with `--any-value` a comparison outside a sort is an
+unknown value, for the reason given below for `explode`). That map numbers every string literal of the module, `PARTIES`
 included, in Daml's order (by code point). A model holds no other string:
 Quint builds none, and the evaluator drops text built from unknown values.
 Quint has no string operations either, so by default `explode`

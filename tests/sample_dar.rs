@@ -1890,8 +1890,9 @@ fn text_dar() -> PathBuf {
 /// approximation; Quint computes Daml's results for every text of the model
 /// (samples/text/props.qnt), a non-ASCII one included, whose length in code
 /// points differs from its length in bytes. With --any-value an exploded
-/// unknown text stays an unknown value, as before #71, so Limit's length
-/// check takes both ways; literals are still computed.
+/// unknown text stays an unknown value, as before #71, and so does
+/// Measure's `text < "b"`, so Limit's length check takes both ways;
+/// literals are still computed.
 #[test]
 fn text_functions_translate() {
     let dar = text_dar();
@@ -1906,7 +1907,7 @@ fn text_functions_translate() {
     assert_eq!(
         rep["approximated"],
         serde_json::json!([
-            {"action": "Word.Measure", "why": ["builtin EXPLODE_TEXT"]},
+            {"action": "Word.Measure", "why": ["builtin EXPLODE_TEXT", "LESS on text, parties or structured values"]},
             {"action": "Word.Limit", "why": ["builtin EXPLODE_TEXT"]}
         ]),
         "{rep}"
@@ -1914,6 +1915,8 @@ fn text_functions_translate() {
     let (code, qnt) = run(&["quint", "--any-value", dar.to_str().unwrap()]);
     assert_eq!(code, 0);
     assert!(!qnt.contains("STR_CHARS"), "{qnt}");
+    // Limit's length check is an unknown boolean: its failing branch stays.
+    assert!(action_block(&qnt, "Word_Limit").contains("nondet anyb"), "{qnt}");
     let Ok(quint) = std::env::var("QUINT") else {
         eprintln!("QUINT not set; skipping");
         return;

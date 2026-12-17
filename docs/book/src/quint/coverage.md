@@ -215,10 +215,12 @@ default (231 before), among the main packages' own 210 of 319 (202) and 115
 creates (112). The other 28 meet the next gap: 20 build a new text
 (`IMPLODE_TEXT`, from `splitOn`, `stripPrefix` and the like), 5 exhaust the
 budget, 2 need `VoteRequest`, and 1 converts text to code points. With
-`--any-value` an exploded unknown text stays an unknown value, because on the
-model's texts (party names) a length limit never fails, and the count stays
-at 252 with the same 39 actions approximated. Comparing text by rank
-everywhere changes only why some of the dropped choices stop: by default 26
-have more than 64 paths and 18 exhaust the budget (13 before), with
-`--any-value` 49 and 42 (46 and 43). No choice translated before is lost in
-either mode.
+`--any-value` an exploded unknown text, and an ordering of texts outside a
+sort, stay unknown values, because on the model's texts (party names) a
+length limit never fails, and the count stays at 252 with the same 39
+actions approximated. Only literal texts are now exploded exactly there; with
+that, 4 choices that stopped at "application of a non-function" (#81) and one
+that exhausted the budget now stop at more than 64 paths (51, up from 46; the
+budget 42, down from 43). By default 26 business choices have more than 64
+paths, as before, and 18 exhaust the budget (13). No choice translated before
+is lost in either mode.
