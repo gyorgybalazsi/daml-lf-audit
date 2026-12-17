@@ -205,8 +205,9 @@ enum V<'a> {
     Prim(BF, Rc<Vec<Th<'a>>>),
     /// `<`, `<=`, `>`, `>=` at a type Quint cannot order (text, parties,
     /// records, ...), and whether that type is Party or Text: computed on
-    /// concrete values, ranked by `STR_RANK` inside a sort comparator
-    /// (issue #70), untranslatable otherwise.
+    /// concrete values; parties and text ranked by `STR_RANK` (inside a sort
+    /// comparator since #70, anywhere by default since #71); untranslatable
+    /// otherwise.
     OrdPrim(BF, Rc<Vec<Th<'a>>>, bool),
     /// A DA.List sort or dedup function (the value, its arity, the
     /// arguments so far, its name). A fully concrete list (at most 100
@@ -532,23 +533,63 @@ fn map_pairs(a: &str, b: &str) -> Option<String> {
     Some(format!("daMapPairs({inner}"))
 }
 
-/// `STR_RANK`: every string literal of the module (`PARTIES` among them),
-/// numbered in Daml's order (issue #70). Quint cannot order strings, but a
-/// model holds no string that is not one of its literals: Quint builds none,
-/// and the evaluator drops text built from symbolic values. Daml orders Text
+/// `STR_RANK`: every string of the model, numbered in Daml's order (issue
+/// #70): the module's literals (`PARTIES` among them) and, with `STR_CHARS`,
+/// their code points (#71). Quint cannot order strings, but a model holds
+/// no other string: Quint builds none, and the evaluator drops text built
+/// from symbolic values. Daml orders Text
 /// by code point (`Utf8.Ordering`, digital-asset/canton,
 /// community/daml-lf/data/src/main/scala/com/digitalasset/daml/lf/data/Utf8.scala,
 /// read 2026-12-17), as Rust orders `str` (by UTF-8 bytes), and Party by
 /// UTF-16 unit (`SParty` in speedy/svalue/Ordering.scala, same date), which
 /// is the same on ASCII party ids.
-fn str_rank(module: &str) -> String {
-    let strs = string_literals(module);
+fn str_rank(strs: &std::collections::BTreeSet<String>) -> String {
     let entries: Vec<String> = strs.iter().enumerate().map(|(i, t)| format!("{} -> {i}", quote(t))).collect();
     format!(
-        "  // Every string of the model, ranked in Daml's order, for sorting.\n  \
+        "  // Every string of the model, ranked in Daml's order.\n  \
          pure val STR_RANK: str -> int = Map({})\n\n",
         entries.join(", ")
     )
+}
+
+/// The string tables a module uses: `STR_CHARS` (issue #71), every string
+/// of the model with the list of its code points, each a text, as
+/// EXPLODE_TEXT returns them; and `STR_RANK`. The code points are strings
+/// of the model too, so `STR_RANK` ranks them and `STR_CHARS` lists them.
+/// EXPLODE_TEXT splits a text into its code points (`Utf8.explode`,
+/// digital-asset/canton,
+/// community/daml-lf/data/src/main/scala/com/digitalasset/daml/lf/data/Utf8.scala,
+/// read 2026-12-17), as Rust's `chars` does.
+fn str_tables(module: &str) -> String {
+    let chars = module.contains("STR_CHARS");
+    if !chars && !module.contains("STR_RANK") {
+        return String::new();
+    }
+    let mut strs = string_literals(module);
+    if chars {
+        let cs: Vec<String> = strs.iter().flat_map(|t| t.chars().map(|c| c.to_string())).collect();
+        strs.extend(cs);
+    }
+    let mut out = String::new();
+    if chars {
+        let entries: Vec<String> = strs
+            .iter()
+            .map(|t| {
+                let cs: Vec<String> = t.chars().map(|c| quote(&c.to_string())).collect();
+                format!("{} -> [{}]", quote(t), cs.join(", "))
+            })
+            .collect();
+        let _ = write!(
+            out,
+            "  // Every string of the model with its code points (EXPLODE_TEXT).\n  \
+             pure val STR_CHARS: str -> List[str] = Map({})\n\n",
+            entries.join(", ")
+        );
+    }
+    if module.contains("STR_RANK") {
+        out.push_str(&str_rank(&strs));
+    }
+    out
 }
 
 /// The texts behind the string literals of Quint text (`unquote`), sorted
@@ -731,14 +772,22 @@ fn arity_of(p: P, t: &lf::Type) -> usize {
 /// length while its sort helpers are off (`Ev::no_sort`).
 const SORT_UNKNOWN: &str = "sorting or deduplicating a list of unknown length";
 
+/// Why an action is dropped that explodes a symbolic text while the
+/// `STR_CHARS` lookup is off (`Ev::no_sort`), as before issue #71.
+const EXPLODE_UNKNOWN: &str = "builtin EXPLODE_TEXT";
+
 /// The result of an action translated again without the sort helpers,
 /// after `first`, the helpers' result, met a limit (#70). When the
 /// retry only stops at the sort, the limit is what keeps the action out,
 /// so the report names it (#77). The sort may also stop a loop over the
-/// sorted list, whose reason ends with the sort's in brackets.
+/// sorted list, whose reason ends with the sort's in brackets. The same
+/// holds for an exploded text (#71).
 fn after_unsorted<T>(first: Option<String>, res: Result<T, String>) -> Result<T, String> {
+    let helper = |e: &str| {
+        [SORT_UNKNOWN, EXPLODE_UNKNOWN].iter().any(|h| e == *h || e.ends_with(&format!("({h})")))
+    };
     match (first, res) {
-        (Some(limit), Err(e)) if e == SORT_UNKNOWN || e.ends_with(&format!("({SORT_UNKNOWN})")) => Err(limit),
+        (Some(limit), Err(e)) if helper(&e) => Err(limit),
         (_, res) => res,
     }
 }
@@ -826,7 +875,8 @@ fn arity(b: BF) -> Option<usize> {
         | BF::DateToUnixDays
         | BF::UnixDaysToDate
         | BF::GenmapSize
-        | BF::TextmapSize => 1,
+        | BF::TextmapSize
+        | BF::ExplodeText => 1,
         BF::Trace
         | BF::Equal
         | BF::Less
@@ -1322,12 +1372,16 @@ struct Ev<'w, 'a> {
     helpers: Cell<bool>,
     /// Set when the current action called a sort helper.
     sorted: Cell<bool>,
+    /// Set when the current action looked up a symbolic text's code points
+    /// in `STR_CHARS` (issue #71).
+    exploded: Cell<bool>,
     /// Daml's `<` on each map key type the model lists keys of (issue #74),
     /// by number: the type and the Quint comparison of `a` and `b`. The
     /// map helpers and these are written into the module when not empty.
     key_lts: RefCell<BTreeMap<usize, (String, String)>>,
-    /// Set while an action is translated again after its sorting made it
-    /// meet a limit: sorting then works as before issue #70.
+    /// Set while an action is translated again after its sorting, or its
+    /// exploded text, made it meet a limit: sorting then works as before
+    /// issue #70, and EXPLODE_TEXT of a symbolic text as before #71.
     no_sort: Cell<bool>,
     /// `needs_types` of each type abstraction (by address) and each global.
     ty_needs: RefCell<HashMap<usize, bool>>,
@@ -1994,9 +2048,15 @@ impl<'w, 'a> Ev<'w, 'a> {
                 let rest = all.split_off(2);
                 let r = match self.builtin(b, &all) {
                     v @ (V::Bool(_) | V::Fail(_)) => v,
-                    // Inside a sort comparator, parties and text compare by
-                    // their rank in Daml's order (issue #70).
-                    _ if text && self.in_cmp.get() > 0 => self.rank_cmp(b, &all),
+                    // Parties and text compare by their rank in Daml's
+                    // order: inside a sort comparator (issue #70), and
+                    // since #71 everywhere by default, as `isDigit`
+                    // compares the code points of an exploded text. With
+                    // --any-value a comparison outside a sort stays an
+                    // unknown value, as an exploded text does: the model's
+                    // texts are party names, so a rank would decide the
+                    // branch the way they happen to sort.
+                    _ if text && (self.in_cmp.get() > 0 || !self.any_value) => self.rank_cmp(b, &all),
                     v @ V::Opaque(_) => v,
                     _ => V::Opaque(format!(
                         "{} on text, parties or structured values",
@@ -2325,6 +2385,26 @@ impl<'w, 'a> Ev<'w, 'a> {
                 (Ok(x), Ok(y)) => V::Q(format!("({x} == {y})")),
                 (Err(e), _) | (_, Err(e)) => V::Opaque(e),
             },
+            // EXPLODE_TEXT: the text's code points, each a text of its own
+            // (issue #71). By default a symbolic text is one of the model's
+            // strings, so its list is looked up in `STR_CHARS` (see
+            // `str_tables`). With --any-value it stays an unknown value, as
+            // before #71: the model's texts are party names, on which a
+            // check such as `length t <= 280` always passes, and the
+            // approximation keeps its failing branch.
+            BF::ExplodeText => match &vs[0] {
+                Text(t) => t.chars().rev().fold(V::Nil, |l, c| {
+                    V::Cons(Th::done(Text(c.to_string())), Th::done(l))
+                }),
+                _ if self.no_sort.get() || self.any_value => V::Opaque(EXPLODE_UNKNOWN.into()),
+                _ => match q(0) {
+                    Ok(x) => {
+                        self.exploded.set(true);
+                        V::Q(format!("STR_CHARS.get({x})"))
+                    }
+                    Err(e) => V::Opaque(e),
+                },
+            },
             BF::AppendText => match (&vs[0], &vs[1]) {
                 (Text(x), Text(y)) => Text(format!("{x}{y}")),
                 _ => V::Opaque("text concatenation of symbolic text".into()),
@@ -2604,8 +2684,8 @@ impl<'w, 'a> Ev<'w, 'a> {
         v
     }
 
-    /// `<`, `<=`, `>`, `>=` on parties or text inside a sort comparator:
-    /// their ranks in `STR_RANK`, which orders every string of the model as
+    /// `<`, `<=`, `>`, `>=` on parties or text (inside a sort comparator
+    /// since #70, anywhere by default since #71): their ranks in `STR_RANK`, which orders every string of the model as
     /// Daml does (see `str_rank`).
     fn rank_cmp(&self, b: BF, args: &[Th<'a>]) -> V<'a> {
         let op = match b {
@@ -3261,7 +3341,7 @@ impl<'w, 'a> Gen<'w, 'a> {
     /// earlier action, so any limit counts once a helper has been written.
     fn retry_unsorted<T>(&self, res: &Result<T, String>) -> bool {
         matches!(res, Err(e) if is_limit(e))
-            && (self.ev.sorted.get() || self.ev.helpers.get())
+            && (self.ev.sorted.get() || self.ev.exploded.get() || self.ev.helpers.get())
     }
 
     /// With --any-value, a value the evaluator could not compute (for
@@ -4723,6 +4803,7 @@ fn generate_with<'a>(
         in_cmp: Cell::new(0),
         helpers: Cell::new(false),
         sorted: Cell::new(false),
+        exploded: Cell::new(false),
         no_sort: Cell::new(false),
         ty_needs: RefCell::new(HashMap::new()),
         key_lts: RefCell::new(BTreeMap::new()),
@@ -4931,6 +5012,7 @@ fn generate_with<'a>(
         let mut first = None;
         let res = loop {
             g.ev.sorted.set(false);
+            g.ev.exploded.set(false);
             g.ev.no_sort.set(no_sort);
             g.ev.uses_now.set(false);
             // A payload with a list is picked from short lists only (#58).
@@ -5089,6 +5171,7 @@ fn generate_with<'a>(
             let mut first = None;
             let res = loop {
                 g.ev.sorted.set(false);
+                g.ev.exploded.set(false);
                 g.ev.no_sort.set(no_sort);
                 g.ev.uses_now.set(false);
                 // An argument with a list is picked from short lists only (#58).
@@ -5463,9 +5546,7 @@ fn generate_with<'a>(
             missing,
         ));
     }
-    if s.contains("STR_RANK") {
-        s.push_str(&str_rank(&s));
-    }
+    s.push_str(&str_tables(&s));
     let _ = writeln!(
         s,
         "  action step = any {{\n{}\n  }}\n}}",
@@ -5507,7 +5588,7 @@ mod tests {
         let module = format!("  // a \"zz\" comment\n  val x = Set({})\n", quoted.join(", "));
         let lits: Vec<String> = string_literals(&module).into_iter().collect();
         assert_eq!(lits, ["a\"", "a#", "a\\", "\u{E000}\"", "\u{E001}", "\u{FFFD}", "\u{10000}"]);
-        let rank = str_rank(&module);
+        let rank = str_rank(&string_literals(&module));
         let want: Vec<String> = lits.iter().enumerate().map(|(i, t)| format!("{} -> {i}", quote(t))).collect();
         assert!(rank.contains(&format!("Map({})", want.join(", "))), "{rank}");
     }
@@ -5522,6 +5603,8 @@ mod tests {
         assert_eq!(after_unsorted(limit(), sort()), Err("more than 64 paths".into()));
         let looped = format!("update over a list of unknown length ({SORT_UNKNOWN})");
         assert_eq!(after_unsorted(limit(), Err::<(), _>(looped)), Err("more than 64 paths".into()));
+        // #71: the same for a text the retry no longer explodes.
+        assert_eq!(after_unsorted(limit(), Err::<(), _>(EXPLODE_UNKNOWN.into())), Err("more than 64 paths".into()));
         assert_eq!(after_unsorted(limit(), Err::<(), _>("builtin X".into())), Err("builtin X".into()));
         assert_eq!(after_unsorted(limit(), Ok(())), Ok(()));
     }

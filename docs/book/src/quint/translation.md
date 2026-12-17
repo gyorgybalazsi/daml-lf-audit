@@ -80,10 +80,28 @@ then names the limit
 Daml's, run on two symbolic values, so
 any `Ord` instance or comparator works, even one that is not a consistent
 order ([#70](https://github.com/gyorgybalazsi/daml-lf-audit/issues/70)).
-Quint cannot order strings, so inside a sort parties and text compare by
-their rank in `STR_RANK`. That map numbers every string literal of the module, `PARTIES`
+Quint cannot order strings, so parties and text compare by their rank in
+`STR_RANK`, in a sort and, since
+[#71](https://github.com/gyorgybalazsi/daml-lf-audit/issues/71), by default
+in any comparison (with `--any-value` a comparison outside a sort is an
+unknown value, for the reason given below for `explode`). That map numbers every string literal of the module, `PARTIES`
 included, in Daml's order (by code point). A model holds no other string:
 Quint builds none, and the evaluator drops text built from unknown values.
+Quint has no string operations either, so by default `explode`
+(EXPLODE_TEXT, the code points of a text, each a text) of an unknown text
+looks the text up in `STR_CHARS`, which lists the code points of every string of the model; the
+code points join the model's strings, and `STR_RANK` ranks them. The
+`DA.Text` functions built on `explode` that read the code points without
+building a new text, `length`, `isDigit`, `isAlphaNum`, `isPred` and the
+other `is` tests, then translate exactly on the model's texts; a loop
+over the code points runs up to the list bound. With `--any-value` an
+exploded unknown text stays an unknown value, as before #71, because the
+model's texts are party names, on which a check such as `length t <= 280`
+always passes: the approximation keeps the branch where it fails. Those that
+build a new text with `implode` (`take`, `drop`, `trim`, `stripPrefix`,
+`splitOn` and others) are still dropped by default
+and approximated with `--any-value`. An action whose `STR_CHARS` lookups
+make it meet a limit is translated again without them, as a sort is (below).
 For the same reason `--parties` names must be ASCII, as Daml party ids are.
 Quint strings have no escapes: a backslash is an ordinary character and a
 double quote always ends the string. So a text that holds a double quote is
