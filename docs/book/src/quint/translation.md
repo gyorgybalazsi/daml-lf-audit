@@ -109,7 +109,8 @@ times by value; parties and text by `STR_RANK`; `False` before `True`; a
 record field by field in declaration order; a variant or enum by the rank of
 its constructor in the declaration, then by its argument; `None` before
 `Some`. The model writes the keys through a helper (`daMapKeys`,
-`daMapValues`, `daMapEntries`) and one comparison per key type
+`daMapValues`, `daMapEntries`, and `daMapPairs` for `DA.Map.toList`, which
+daml-stdlib writes as a `zip` of the keys and the values, #78) and one comparison per key type
 (`daKeyLt0`, ...). Quint's own order of a set differs: it puts `Recv` before
 `Send` where Daml, declaring `Send` first, puts it after. The evaluator
 keeps the type arguments of the standard library functions that reach the

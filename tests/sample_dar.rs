@@ -1762,8 +1762,8 @@ fn maporder_dar() -> PathBuf {
 /// Issue #74: listing a map or a set translates for every key type the
 /// model orders: parties, text, ints, an enum, a record, a variant with
 /// arguments and an optional, through `DA.Map`, `DA.Set` and `DA.TextMap`,
-/// and through a generic function of the fixture's own (`Map.toList` stays
-/// dropped, #78). Contract id keys
+/// and through a generic function of the fixture's own, and `Map.toList`
+/// (#78, #34). Contract id keys
 /// have no order in the model: dropped by default, approximated with
 /// `--any-value`.
 #[test]
@@ -1776,20 +1776,28 @@ fn map_order_choices_translate() {
         .iter()
         .map(|a| (a["action"].as_str().unwrap().into(), a["reason"].as_str().unwrap().into()))
         .collect();
-    // `Map.toList` zips the keys and the values, two lists of unknown
-    // length, which the evaluator does not take (issue #78, as before #74).
-    assert_eq!(dropped.len(), 2, "{rep}");
-    assert_eq!(dropped[0], ("Book.ToList".to_string(), "a conditional exception inside an expression".to_string()));
-    assert_eq!(dropped[1].0, "Book.CidKeys");
-    assert!(dropped[1].1.contains("contract ids"), "{}", dropped[1].1);
+    // Before #78 `Book.ToList` was dropped too: `Map.toList` zips the keys
+    // and the values, two lists of unknown length.
+    assert_eq!(dropped.len(), 1, "{rep}");
+    assert_eq!(dropped[0].0, "Book.CidKeys");
+    assert!(dropped[0].1.contains("contract ids"), "{}", dropped[0].1);
     for c in [
-        "Keys", "Values", "SetToList", "TextMapToList", "IntKeys", "Smallest", "FirstKey",
+        "Keys", "Values", "ToList", "SetToList", "TextMapToList", "IntKeys", "Smallest", "FirstKey",
         "SideKeys", "LegKeys", "TagKeys", "OptKeys",
     ] {
         assert_eq!(paths_of(&rep, &format!("Book.{c}")), Some(1), "Book.{c}: {rep}");
     }
+    // `DA.Set.toList` and `Map.toList` list the whole map through
+    // `daMapPairs` (#34): before, Daml's `zip` was unrolled up to the list
+    // bound, so these were bounded.
+    let bounded = rep["bounded"].as_array().unwrap();
+    for c in ["ToList", "SetToList", "Smallest", "LegKeys", "TagKeys"] {
+        assert!(!bounded.iter().any(|b| b == &format!("Book.{c}")), "Book.{c}: {rep}");
+    }
     let rep = report(&["quint", "--any-value", "--report", "-o", "/dev/null", dar.to_str().unwrap()]);
     assert_eq!(paths_of(&rep, "Book.CidKeys"), Some(1), "{rep}");
+    assert_eq!(paths_of(&rep, "Book.ToList"), Some(1), "{rep}");
+    assert!(!rep["approximated"].as_array().unwrap().iter().any(|a| a["action"] == "Book.ToList"), "{rep}");
     assert!(rep["approximated"].as_array().unwrap().iter().any(|a| a["action"] == "Book.CidKeys"), "{rep}");
 }
 
