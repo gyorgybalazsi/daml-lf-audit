@@ -214,8 +214,8 @@ enum V<'a> {
     /// parties and text ranked by `STR_RANK`; any other list, or one whose
     /// definition does not compute, becomes a call of a Quint helper that
     /// ports Daml's algorithm (`Ev::sort_q`), because unrolling a merge sort
-    /// over a list of unknown length exhausts any budget. While `no_sort` is
-    /// set, sorting works as before issue #70 instead.
+    /// over a list of unknown length exhausts any budget. `Ev::sort_mode`
+    /// narrows this when an action is translated again after a limit.
     Sorting(Rc<V<'a>>, usize, Rc<Vec<Th<'a>>>, Rc<str>),
     /// An update (not yet run) and the environment it closes over.
     Upd(P<'a>, Env<'a>, &'a lf::Update),
@@ -1076,10 +1076,14 @@ struct Ev<'w, 'a> {
     helpers: Cell<bool>,
     /// Set when the current action called a sort helper.
     sorted: Cell<bool>,
-    /// Set while an action is translated again without the sort helpers,
-    /// after the helpers' larger expressions met a limit: sorting then
-    /// works as before issue #70.
-    no_sort: Cell<bool>,
+    /// Set when the current action ran Daml's sort definition on a list of
+    /// known length that is not fully concrete.
+    known_sorted: Cell<bool>,
+    /// How the current action sorts, as it is translated again after
+    /// meeting a limit: 0 runs Daml's definition on every list of known
+    /// length, 1 only on a concrete one (the helpers on the rest, which cost
+    /// less budget), 2 works as before issue #70.
+    sort_mode: Cell<u8>,
 }
 
 impl<'w, 'a> Ev<'w, 'a> {
@@ -1653,21 +1657,32 @@ impl<'w, 'a> Ev<'w, 'a> {
                 let list = self.force(&all[n - 1]);
                 let known = self.known_length(list.clone(), 100);
                 let len = self.list_len(&list);
-                let r = if self.no_sort.get() {
+                let mode = self.sort_mode.get();
+                // A sort of a list of known length keeps its length,
+                // element by element.
+                let keep_len = |r: V<'a>| match r {
+                    V::Q(q) if name.starts_with("sort") => (0..len).rev().fold(V::Nil, |t, i| {
+                        V::Cons(Th::done(V::Q(format!("({q})[{i}]"))), Th::done(t))
+                    }),
+                    r => r,
+                };
+                let r = if mode == 2 {
                     if known {
                         self.apply((*f).clone(), all)
                     } else {
                         V::Opaque("sorting or deduplicating a list of unknown length".into())
                     }
-                } else if known {
+                } else if known && (mode == 0 || self.concrete(&list, 0)) {
                     // Daml's definition keeps the length known, so a later
                     // loop over the result is exact; parties and text in its
                     // comparisons are ranked by `STR_RANK`. When it does not
                     // compute (a merge sort of five symbolic numbers already
                     // exhausts the budget), the helpers take over, with the
-                    // budget the definition spent given back; a sort's result
-                    // then keeps the list's length, element by element.
+                    // budget the definition spent given back.
                     self.sorted.set(true);
+                    if !self.concrete(&list, 0) {
+                        self.known_sorted.set(true);
+                    }
                     let fuel = self.fuel.get();
                     self.in_cmp.set(self.in_cmp.get() + 1);
                     let r = self.apply((*f).clone(), all.clone());
@@ -1679,17 +1694,18 @@ impl<'w, 'a> Ev<'w, 'a> {
                             self.fuel.set(fuel);
                             match self.sort_q(&name, &all) {
                                 V::Opaque(_) => r,
-                                V::Q(q) if name.starts_with("sort") => (0..len).rev().fold(V::Nil, |t, i| {
-                                    V::Cons(Th::done(V::Q(format!("({q})[{i}]"))), Th::done(t))
-                                }),
-                                q => q,
+                                q => keep_len(q),
                             }
                         }
                         r => r,
                     }
                 } else {
                     self.sorted.set(true);
-                    self.sort_q(&name, &all)
+                    match self.sort_q(&name, &all) {
+                        V::Opaque(_) if known => self.apply((*f).clone(), all),
+                        q if known => keep_len(q),
+                        q => q,
+                    }
                 };
                 self.apply(r, rest)
             }
@@ -2411,6 +2427,24 @@ impl<'w, 'a> Ev<'w, 'a> {
         }
     }
 
+    /// Whether a value holds no symbolic part: every list in it known to
+    /// the end, every element concrete.
+    fn concrete(&self, v: &V<'a>, depth: usize) -> bool {
+        if depth > 200 {
+            return false;
+        }
+        match v {
+            V::Int(_) | V::Num(..) | V::Text(_) | V::Bool(_) | V::Unit | V::Enum(..) => true,
+            V::Nil | V::None_ => true,
+            V::Rec(fs) => fs.iter().all(|(_, t)| self.concrete(&self.force(t), depth + 1)),
+            V::Variant(_, _, t) | V::Some_(t) => self.concrete(&self.force(t), depth + 1),
+            V::Cons(h, t) => {
+                self.concrete(&self.force(h), depth + 1) && self.concrete(&self.force(t), depth + 1)
+            }
+            _ => false,
+        }
+    }
+
     /// The number of known elements at the front of a list.
     fn list_len(&self, v: &V<'a>) -> usize {
         let mut cur = v.clone();
@@ -2785,9 +2819,10 @@ struct Gen<'w, 'a> {
 }
 
 impl<'w, 'a> Gen<'w, 'a> {
-    /// Whether an action that met a limit is translated again without the
-    /// sort helpers (issue #70). Their calls repeat the sorted list and the
-    /// comparator, so an action that fit before can grow past a limit. With
+    /// Whether an action that met a limit is translated again with cheaper
+    /// sorting (issue #70, `Ev::sort_mode`). Daml's definition on a list of
+    /// known length spends budget, and a helper call repeats the sorted list
+    /// and the comparator, so an action that fit before can pass a limit. With
     /// no `--any-value`, a cached global may hold a helper's call from an
     /// earlier action, so any limit counts once a helper has been written.
     fn retry_unsorted<T>(&self, res: &Result<T, String>) -> bool {
@@ -4254,7 +4289,8 @@ fn generate_with<'a>(
         in_cmp: Cell::new(0),
         helpers: Cell::new(false),
         sorted: Cell::new(false),
-        no_sort: Cell::new(false),
+        known_sorted: Cell::new(false),
+        sort_mode: Cell::new(0),
     };
     let mut tmpls = Vec::new();
     for (key, name, def, owner) in &cands {
@@ -4453,12 +4489,13 @@ fn generate_with<'a>(
         if multi {
             nondets.push(("coActor".into(), "PARTIES".into()));
         }
-        // As for a choice, below: again without the sort helpers when
-        // they make the action meet a limit.
-        let mut no_sort = false;
+        // As for a choice, below: again with cheaper sorting when sorting
+        // made the action meet a limit.
+        let mut mode = 0;
         let res = loop {
             g.ev.sorted.set(false);
-            g.ev.no_sort.set(no_sort);
+            g.ev.known_sorted.set(false);
+            g.ev.sort_mode.set(mode);
             g.ev.uses_now.set(false);
             // A payload with a list is picked from short lists only (#58).
             g.ev.bounded.set(has_list(&g, &QTy::Rec(t.fields.clone())));
@@ -4468,7 +4505,7 @@ fn generate_with<'a>(
             g.ev.fuel.set(FUEL);
             // A cached global may hold an `anyb` declared in another action,
             // or a sort helper's call.
-            if g.ev.any_value || no_sort {
+            if g.ev.any_value || mode > 0 {
                 g.ev.globals.borrow_mut().clear();
             }
             g.forks.set(0);
@@ -4482,12 +4519,12 @@ fn generate_with<'a>(
                 seen: vec![],
             };
             let res = g.create(tx, ti, payload.clone(), auth);
-            if !no_sort && g.retry_unsorted(&res) {
-                no_sort = true;
+            if mode < 2 && g.retry_unsorted(&res) {
+                mode = if mode == 0 && g.ev.known_sorted.get() { 1 } else { 2 };
                 continue;
             }
-            if no_sort {
-                g.ev.no_sort.set(false);
+            if mode > 0 {
+                g.ev.sort_mode.set(0);
                 g.ev.globals.borrow_mut().clear();
             }
             break res;
@@ -4608,13 +4645,16 @@ fn generate_with<'a>(
                 QTy::Unit => V::Rec(Rc::new(vec![])),
                 q => leaves(&g, "a", q, &mut nondets),
             };
-            // A choice whose sort helpers make its expressions too large is
-            // translated again without them, so that issue #70 loses no
-            // choice that was translated before.
-            let mut no_sort = false;
+            // A choice whose sorting makes it meet a limit is translated
+            // again: with the helpers on every list of known length that is
+            // not concrete (Daml's definition can spend the budget), and
+            // then as before issue #70, so that #70 loses no choice that was
+            // translated before.
+            let mut mode = 0;
             let res = loop {
                 g.ev.sorted.set(false);
-                g.ev.no_sort.set(no_sort);
+                g.ev.known_sorted.set(false);
+                g.ev.sort_mode.set(mode);
                 g.ev.uses_now.set(false);
                 // An argument with a list is picked from short lists only (#58).
                 g.ev.bounded.set(has_list(&g, &arg_ty));
@@ -4623,7 +4663,7 @@ fn generate_with<'a>(
                 g.ev.any_bools.borrow_mut().clear();
                 g.ev.fuel.set(FUEL);
                 // A cached global may also hold a sort helper's call.
-                if g.ev.any_value || no_sort {
+                if g.ev.any_value || mode > 0 {
                     g.ev.globals.borrow_mut().clear();
                 }
                 g.forks.set(0);
@@ -4660,12 +4700,12 @@ fn generate_with<'a>(
                     )?;
                     Ok(paths.into_iter().map(|p| p.0).collect())
                 })();
-                if !no_sort && g.retry_unsorted(&res) {
-                    no_sort = true;
+                if mode < 2 && g.retry_unsorted(&res) {
+                    mode = if mode == 0 && g.ev.known_sorted.get() { 1 } else { 2 };
                     continue;
                 }
-                if no_sort {
-                    g.ev.no_sort.set(false);
+                if mode > 0 {
+                    g.ev.sort_mode.set(0);
                     g.ev.globals.borrow_mut().clear();
                 }
                 break res;
