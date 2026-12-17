@@ -29,6 +29,43 @@ The source is at
 and the open work is tracked in its
 [issues](https://github.com/gyorgybalazsi/daml-lf-audit/issues).
 
+## The core challenge: a finite model of an infinite ledger
+
+Quint's model checkers explore a finite state machine, but a Daml model is
+not one. Its state is unbounded in four directions: the values in a contract
+(integers, text, parties, times), the number of active contracts, the length
+of a list, and the length of a run. Quint's language can describe such a
+system, because its integers are unbounded, but its checkers cannot explore
+all of it. The simulator that `lfaudit`'s demos use, `quint run`, samples random
+traces up to a fixed number of steps. Apalache, which checks every trace up to
+a fixed depth, needs bounded integers before it can run on these models
+([#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3)).
+
+So `lfaudit quint` chooses a small, representative part of the ledger states:
+
+* values come from small domains (`PARTIES`, `AMOUNTS`, `NUMS`, `TIMES`),
+* lists are cut at a few elements, which `--max-list` sets
+  ([Command line](reference/command-line.md)),
+* the checker's step count bounds the number of contracts and the length of
+  a run.
+
+The bet behind this is the *small-scope hypothesis*: most bugs already show
+up with two parties, a handful of contracts and lists of length 0, 1 or 2.
+
+A second challenge comes before the first: the Daml code has to be translated
+into Quint at all. Some of it the evaluator cannot compute, such as hashes,
+sorting, text building and recursive data types. Each such value becomes an
+unknown value ([Approximating unknown values](quint/any-value.md)) or an
+approximation, or its choice is left out of the model
+([What can't be translated](quint/limits.md)). Most of the work on coverage
+is on this side.
+
+The generated module's header lists everything that was cut ("Bounded") or
+approximated ("Approximated"). A clean run therefore means "no violation
+within these bounds", never "safe". In short, `lfaudit` turns the Daml model
+into a finite, sometimes approximated state machine, and says exactly what
+it left out.
+
 ## How this book is organised
 
 * [Status](status.md) says what the experiment has shown so far and what is
