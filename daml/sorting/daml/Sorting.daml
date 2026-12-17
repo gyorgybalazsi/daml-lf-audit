@@ -30,7 +30,7 @@ template Book
     ps : [Party]
     tags : [Text]
     legs : [Leg]
-    cids : [ContractId Book]
+    cids : [ContractId Out]
   where
     signatory clerk
 
