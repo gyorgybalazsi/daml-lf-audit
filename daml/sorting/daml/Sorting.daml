@@ -103,6 +103,21 @@ template Book
     choice SortPair : ContractId Out
       controller clerk
       do create (out clerk "sortPair") with ps = sort [owner, clerk, owner]
+    choice DedupPair : ContractId Out
+      controller clerk
+      do create (out clerk "dedupPair") with ps = dedup [owner, clerk, owner]
+    choice UniquePair : ContractId Out
+      controller clerk
+      do create (out clerk "uniquePair") with ok = unique [owner, clerk]
+    -- A comparator that may fail: the helpers cannot take it, so a list of
+    -- known length runs Daml's own definition, as before #70.
+    choice SortStrict : ContractId Out
+      with
+        x : Int
+        y : Int
+      controller clerk
+      do create (out clerk "sortStrict") with
+           ns = sortBy (\a b -> if a == b then error "dup" else compare a b) [x, y]
 
     -- Contract ids have no order in the model: stays dropped.
     choice SortCids : ContractId Out

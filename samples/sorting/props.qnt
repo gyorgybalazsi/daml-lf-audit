@@ -65,6 +65,9 @@ module props {
       // unique (if none then [] else ps): true whenever ps is unique.
       else if (o.tag == "uniqueIf") o.ok == (o.n == 1 or uniq(b.ps))
       else if (o.tag == "sortPair") perm([b.owner, b.clerk, b.owner], o.ps) and nondec(o.ps, x => R.get(x))
+      else if (o.tag == "dedupPair") o.ps == firstsBy([b.owner, b.clerk, b.owner], x => x)
+      else if (o.tag == "uniquePair") o.ok == (b.owner != b.clerk)
+      else if (o.tag == "sortStrict") o.ns.length() == 2 and o.ns[0] < o.ns[1]
       else false
     }
 

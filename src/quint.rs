@@ -1671,6 +1671,9 @@ impl<'w, 'a> Ev<'w, 'a> {
                 } else {
                     self.sorted.set(true);
                     match self.sort_q(&name, &all) {
+                        // A comparator the helpers cannot take runs Daml's
+                        // definition, as before #70; a limit goes to the retry.
+                        V::Opaque(e) if known && !is_limit(&e) => self.apply((*f).clone(), all),
                         q if known => keep_len(q),
                         q => q,
                     }
