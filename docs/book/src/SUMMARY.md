@@ -7,6 +7,7 @@
 # Guide
 
 - [Getting started](guide/getting-started.md)
+- [Running an audit](guide/audit.md)
 - [Reproducing the sample](guide/reproducing.md)
 
 # Inside a DAR

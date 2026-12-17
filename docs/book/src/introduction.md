@@ -75,9 +75,10 @@ machine, and says what it left out.
 * [Status](status.md) says what the experiment has shown so far and what is
   still open, and [Why](motivation.md) explains the idea: generate the code
   side of an audit from the DAR, and leave only the business rules to people.
-* **Guide**: [Getting started](guide/getting-started.md) runs the demo, and
-  [Reproducing the sample](guide/reproducing.md) rebuilds the sample DAR with
-  the Daml SDK.
+* **Guide**: [Getting started](guide/getting-started.md) runs the demo,
+  [Running an audit](guide/audit.md) gives the rules, limits and parameters
+  to read before an audit, and [Reproducing the sample](guide/reproducing.md)
+  rebuilds the sample DAR with the Daml SDK.
 * **Inside a DAR**: what a DAR and a `.dalf` contain, and how the `.dalf`
   relates to `dpm damlc inspect`.
 * **Security checks**: the static rules `lfaudit check` runs on the compiled
