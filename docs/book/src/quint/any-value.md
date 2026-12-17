@@ -18,11 +18,14 @@ A violation that needs a value outside those domains (an amount of 7 when
 `AMOUNTS` is `0, 10, 100`, a Text that is not a party name) is still missed;
 widen the domains with `--parties` and `--amounts`. The header states the mode,
 the affected actions are listed as "Approximated" at the top of the module,
-and `--report` has `"any_value"` and `"approximated"`. Sorting or deduplicating a list of unknown length
-(`DA.List.sort`, `dedup`, `unique` and their `By`/`On` forms) is treated the
-same way: unrolling the sort would exhaust the evaluation budget, so its
-result is an unknown value (a list of known length, up to 100 elements, is
-sorted for real in both modes). A recursion over an unknown list never ends on
+and `--report` has `"any_value"` and `"approximated"`. Sorting or
+deduplicating a list of unknown length is no longer one of these values: it
+is translated exactly in both modes
+([#70](https://github.com/gyorgybalazsi/daml-lf-audit/issues/70),
+[From the DAR to a Quint model](translation.md#types)). A sort whose
+comparator cannot be translated, or whose helper call makes the action meet a
+limit of the translation, still gives an unknown value here, any list of its
+type, unrelated to the input. A recursion over an unknown list never ends on
 its own, because each `case` on the unknown tail takes both alternatives
 again: `DA.Text.splitOn` on an unknown text, which strips prefixes one
 character at a time, is the common case in Splice's metadata. The evaluator

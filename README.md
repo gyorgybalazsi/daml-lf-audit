@@ -55,7 +55,7 @@ Install [`just`](https://github.com/casey/just), [Nushell](https://www.nushell.s
 
 ```
 just demo                                    # setup, build, check and quint, with a summary
-just test                                    # 51 tests; plain `cargo test` skips the Quint ones
+just test                                    # 55 tests; plain `cargo test` skips the Quint ones
 cargo run --release -- check samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar
 cargo run --release -- quint samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar -o model.qnt
 ```

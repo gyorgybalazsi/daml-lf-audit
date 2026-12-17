@@ -8,6 +8,9 @@ lfaudit check    <dar|dalf> [--all] [--json] [--fail-on SEVERITY]
 lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--no-merge] [--with DAR,...] [--max-list N] [--report] [-o FILE]
 ```
 
+`quint --parties` names must be ASCII, as Daml party ids are: sorting orders
+parties by code point ([From the DAR to a Quint model](../quint/translation.md#types)).
+
 The protos are compiled at build time by [`protox`](https://crates.io/crates/protox)
 (pure Rust), so no `protoc` install is needed.
 

@@ -65,3 +65,8 @@ Apache License, Version 2.0:
   Our own Daml (daml/unknown-lists), built with Daml SDK 3.7.1. Like every DAR
   it contains compiled copies of the Daml standard library and its source.
   Copyright (c) Digital Asset (Switzerland) GmbH and/or its affiliates.
+
+- samples/sorting/lfaudit-sorting-1.0.0.dar
+  Our own Daml (daml/sorting), built with Daml SDK 3.7.1. Like every DAR it
+  contains compiled copies of the Daml standard library and its source.
+  Copyright (c) Digital Asset (Switzerland) GmbH and/or its affiliates.
