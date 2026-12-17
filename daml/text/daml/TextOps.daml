@@ -40,6 +40,20 @@ template Word
            nA = length (filter (== "a") (T.explode text))
            early = text < "b"
 
+    -- The same functions on literal texts, which the evaluator computes
+    -- itself.
+    choice Fixed : ContractId Out
+      controller owner
+      do create Out with
+           owner
+           text = "fixed"
+           len = T.length "h\233llo"
+           digits = T.isDigit "042"
+           alnum = T.isAlphaNum "a-b"
+           slug = T.isPred (\c -> c == "-" || T.isAlphaNum c) "a-b"
+           nA = length (filter (== "a") (T.explode "banana"))
+           early = "a" < "b"
+
     -- A length limit as Splice's `requireTextLength` writes it.
     choice Limit : ContractId Out
       controller owner

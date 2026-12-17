@@ -23,10 +23,13 @@ module props {
     "héllo" -> { len: 5, digits: false, alnum: false, slug: false, nA: 0, early: false },
     "alice" -> { len: 5, digits: false, alnum: true, slug: true, nA: 1, early: true },
     "bob" -> { len: 3, digits: false, alnum: true, slug: true, nA: 0, early: false },
-    "bank" -> { len: 4, digits: false, alnum: true, slug: true, nA: 1, early: false }
+    "bank" -> { len: 4, digits: false, alnum: true, slug: true, nA: 1, early: false },
+    // Fixed's results on literals: length "héllo", isDigit "042",
+    // isAlphaNum "a-b", the slug test on "a-b", the "a"s of "banana", "a" < "b".
+    "fixed" -> { len: 5, digits: true, alnum: false, slug: true, nA: 3, early: true }
   )
 
-  // Every Out from Measure holds Daml's results for its text; every Out
+  // Every Out from Measure or Fixed holds Daml's results for its text; every Out
   // from Limit (len -1) has a text of at most 3 code points.
   val asDaml: bool = Out_acs.keys().forall(k => {
     val o = Out_acs.get(k)
@@ -39,9 +42,11 @@ module props {
   })
   // Witness: Measure reaches the non-ASCII text (should be violated).
   val noHello: bool = Out_acs.keys().forall(k => Out_acs.get(k).text != "héllo")
+  // Witness: Fixed is reached (should be violated).
+  val noFixed: bool = Out_acs.keys().forall(k => Out_acs.get(k).text != "fixed")
   // Witness: Limit passes for some text (should be violated).
   val noLimit: bool = Out_acs.keys().forall(k => Out_acs.get(k).len != -1)
 
   action wordStep = if (Word_acs.keys().size() == 0) create_Word
-    else any { Word_Rewrite, Word_Measure, Word_Limit }
+    else any { Word_Rewrite, Word_Measure, Word_Fixed, Word_Limit }
 }
