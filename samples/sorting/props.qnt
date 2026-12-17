@@ -6,7 +6,7 @@
 //   quint run props.qnt --main=props --step=bookStep --invariant=asDaml --backend=typescript
 //
 //   lfaudit quint lfaudit-sorting-1.0.0.dar --max-list 4 --amounts 0,1,2 -o sorting.qnt
-//   quint run props.qnt --main=props --step=ringStep --invariant=rpsAsDaml --backend=typescript
+//   quint run props.qnt --main=props --step=ringStep --invariant=ringAsDaml --backend=typescript
 //
 // Each Book choice sorts or deduplicates a list field and records the result
 // in an Out contract. `asDaml` checks every result against a reference
@@ -106,9 +106,47 @@ module props {
   )
 
   val ringGone: Set[int] = prev_Ring_acs.keys().exclude(Ring_acs.keys())
+  val ringOut: str = if (made.size() == 1) Out_acs.get(made.getOnlyElement()).tag else ""
   val rpsAsDaml: bool =
-    if (ringGone.size() != 1 or made.size() != 1) true
+    if (ringGone.size() != 1 or ringOut != "sortRps") true
     else RPS.get(prev_Ring_acs.get(ringGone.getOnlyElement()).ns) == Out_acs.get(made.getOnlyElement()).ns
 
-  action ringStep = if (Ring_acs.keys().size() == 0) create_Ring else Ring_SortRps
+  // The differential test: Ring.Concrete sorts concrete lists, which the
+  // evaluator runs through Daml's own definitions and writes into the model
+  // as literals. The helpers lfaudit writes must give the same lists.
+  def intCmp(a: int, b: int): Ordering = if (a < b) Ordering_LT else if (a == b) Ordering_EQ else Ordering_GT
+  def rpsCmp(a: int, b: int): Ordering =
+    if (a == b) Ordering_EQ else if ((b - a + 3) % 3 == 1) Ordering_LT else Ordering_GT
+  def byTen(a: int, b: int): Ordering = intCmp(a / 10, b / 10)
+  def strCmp(a: str, b: str): Ordering =
+    if (a == b) Ordering_EQ else if (STR_RANK.get(a) <= STR_RANK.get(b)) Ordering_LT else Ordering_GT
+  def heads(l: List[a], c: (a, a) => Ordering): List[a] = daGroupHeads(daSortBy(l, c), c)
+  def dedupQ(l: List[a], c: (a, a) => Ordering): List[a] =
+    daSortBy(
+      daGroupHeads(
+        daSortBy(l.foldl([], (acc, x) => acc.append({ e: x, i: acc.length() })), (p, q) => c(p.e, q.e)),
+        (p, q) => c(p.e, q.e)),
+      (p, q) => intCmp(p.i, q.i))
+    .foldl([], (acc, p) => acc.append(p.e))
+  val concreteAsDaml: bool =
+    val xs = [2, 0, 1, 1, 0, 2, 1, 0]
+    val ys = [21, 13, 25, 11, 30, 17]
+    if (ringOut != "concrete") true
+    else
+      val o = Out_acs.get(made.getOnlyElement())
+      and {
+        o.ns == daSortBy(xs, rpsCmp)
+          .concat(heads(xs, rpsCmp))
+          .concat(dedupQ(xs, rpsCmp))
+          .concat(daSortBy(ys, byTen))
+          .concat(dedupQ(ys, byTen))
+          .concat([
+            if (heads([2, 0, 1], rpsCmp).length() == 3) 1 else 0,
+            if (heads([3, 1, 3], intCmp).length() == 3) 1 else 0,
+          ]),
+        o.tags == heads(["b", "a#", "aZ", "c", "a#", "a~", "a b"], strCmp),
+      }
+  val ringAsDaml: bool = rpsAsDaml and concreteAsDaml
+
+  action ringStep = if (Ring_acs.keys().size() == 0) create_Ring else any { Ring_SortRps, Ring_Concrete }
 }

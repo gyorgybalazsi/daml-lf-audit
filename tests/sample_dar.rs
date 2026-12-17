@@ -1710,7 +1710,9 @@ fn non_ascii_party_names_are_refused() {
 /// against Daml's behaviour, with lists of up to three elements so that
 /// keeping the first of `[a, b, a]` shows; `rpsAsDaml` checks Daml's merge
 /// sort with a comparator that is not a total preorder, on lists of up to
-/// four (where an insertion sort differs).
+/// four (where an insertion sort differs); `concreteAsDaml` is the
+/// differential test, Daml's definitions run by the evaluator on concrete
+/// lists against the helpers on the same lists.
 #[test]
 fn sorting_matches_daml() {
     let Ok(quint) = std::env::var("QUINT") else {
@@ -1720,7 +1722,7 @@ fn sorting_matches_daml() {
     let quint: Vec<&str> = quint.split_whitespace().collect();
     let runs: [(&str, &[&str], &str, &str, &str); 2] = [
         ("book", &["--max-list", "3"], "bookStep", "asDaml", "300"),
-        ("ring", &["--max-list", "4", "--amounts", "0,1,2"], "ringStep", "rpsAsDaml", "100"),
+        ("ring", &["--max-list", "4", "--amounts", "0,1,2"], "ringStep", "ringAsDaml", "100"),
     ];
     for (tag, opts, step, inv, samples) in runs {
         let dir = root().join("target/sorting-test").join(tag);
