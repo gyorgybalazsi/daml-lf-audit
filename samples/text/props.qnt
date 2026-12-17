@@ -1,0 +1,47 @@
+// Hand-written properties for the text fixture (issue #71). This module
+// imports "./text": put a copy of it and the model, named text.qnt, in one
+// directory (the tests use target/text-test/<mode>/):
+//
+//   lfaudit quint lfaudit-text-1.0.0.dar -o text.qnt
+//   quint run props.qnt --main=props --step=wordStep --invariant=asDaml --backend=typescript
+//
+// A Word holds a party's name or one of `pick`'s texts. DAML is what Daml
+// computes for each: the length in code points, isDigit, isAlphaNum, the
+// slug test (a dash or alphanumeric, not empty), the number of "a"s (nA), and
+// whether the text sorts before "b".
+module props {
+  import lfaudit_text.* from "./text"
+
+  type Expect = { len: int, digits: bool, alnum: bool, slug: bool, nA: int, early: bool }
+
+  pure val DAML: str -> Expect = Map(
+    "" -> { len: 0, digits: false, alnum: false, slug: false, nA: 0, early: true },
+    "7" -> { len: 1, digits: true, alnum: true, slug: true, nA: 0, early: true },
+    "42" -> { len: 2, digits: true, alnum: true, slug: true, nA: 0, early: true },
+    "a-b" -> { len: 3, digits: false, alnum: false, slug: true, nA: 1, early: true },
+    "Zz9" -> { len: 3, digits: false, alnum: true, slug: true, nA: 0, early: true },
+    "héllo" -> { len: 5, digits: false, alnum: false, slug: false, nA: 0, early: false },
+    "alice" -> { len: 5, digits: false, alnum: true, slug: true, nA: 1, early: true },
+    "bob" -> { len: 3, digits: false, alnum: true, slug: true, nA: 0, early: false },
+    "bank" -> { len: 4, digits: false, alnum: true, slug: true, nA: 1, early: false }
+  )
+
+  // Every Out from Measure holds Daml's results for its text; every Out
+  // from Limit (len -1) has a text of at most 3 code points.
+  val asDaml: bool = Out_acs.keys().forall(k => {
+    val o = Out_acs.get(k)
+    if (o.len == -1) DAML.get(o.text).len <= 3
+    else {
+      val e = DAML.get(o.text)
+      o.len == e.len and o.digits == e.digits and o.alnum == e.alnum
+        and o.slug == e.slug and o.nA == e.nA and o.early == e.early
+    }
+  })
+  // Witness: Measure reaches the non-ASCII text (should be violated).
+  val noHello: bool = Out_acs.keys().forall(k => Out_acs.get(k).text != "héllo")
+  // Witness: Limit passes for some text (should be violated).
+  val noLimit: bool = Out_acs.keys().forall(k => Out_acs.get(k).len != -1)
+
+  action wordStep = if (Word_acs.keys().size() == 0) create_Word
+    else any { Word_Rewrite, Word_Measure, Word_Limit }
+}

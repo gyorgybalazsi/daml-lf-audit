@@ -1,0 +1,68 @@
+module TextOps where
+
+import DA.Text qualified as T
+
+-- The texts a Word can hold besides a party's name: empty, digits, a dash,
+-- mixed case, and a non-ASCII text whose length in code points (5) differs
+-- from its length in UTF-8 bytes (6).
+pick : Int -> Text
+pick n = case n of
+  0 -> ""
+  1 -> "7"
+  2 -> "42"
+  3 -> "a-b"
+  4 -> "Zz9"
+  _ -> "h\233llo"
+
+template Word
+  with
+    owner : Party
+    text : Text
+  where
+    signatory owner
+
+    -- Replaces the text with one of `pick`'s.
+    choice Rewrite : ContractId Word
+      with n : Int
+      controller owner
+      do create this with text = pick n
+
+    -- What DA.Text computes from the code points of the text.
+    choice Measure : ContractId Out
+      controller owner
+      do create Out with
+           owner
+           text
+           len = T.length text
+           digits = T.isDigit text
+           alnum = T.isAlphaNum text
+           slug = T.isPred (\c -> c == "-" || T.isAlphaNum c) text
+           nA = length (filter (== "a") (T.explode text))
+           early = text < "b"
+
+    -- A length limit as Splice's `requireTextLength` writes it.
+    choice Limit : ContractId Out
+      controller owner
+      do assertMsg "text too long" (T.length text <= 3)
+         create Out with
+           owner
+           text
+           len = -1
+           digits = False
+           alnum = False
+           slug = False
+           nA = 0
+           early = False
+
+template Out
+  with
+    owner : Party
+    text : Text
+    len : Int
+    digits : Bool
+    alnum : Bool
+    slug : Bool
+    nA : Int
+    early : Bool
+  where
+    signatory owner
