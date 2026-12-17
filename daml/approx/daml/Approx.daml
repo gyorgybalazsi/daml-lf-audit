@@ -1,7 +1,7 @@
 module Approx where
 
 import DA.Optional (listToOptional)
-import DA.List (sort, head)
+import DA.List (sort, sortOn, head)
 import DA.Text (sha256)
 import qualified DA.Map as Map
 
@@ -31,11 +31,12 @@ template Locker
       do
         assertMsg "wrong secret" (sha256 secret == secretHash)
 
-    -- Sorting a list of unknown length decides what is paid out.
+    -- Sorting by a hash decides what is paid out. (Sorting itself is
+    -- translated, issue #70; its comparator, a hash, is not.)
     choice TakeSmallest : ContractId Payout
       controller owner
       do
-        case sort amounts of
+        case byHash amounts of
           [] -> abort "nothing to take"
           x :: _ -> create Payout with guardian; owner; amount = x
 
@@ -56,12 +57,12 @@ template Locker
       do
         create Payout with guardian; owner; amount = countDown 1000000
 
-    -- Values of every shape built from a list of unknown length: a list, an
+    -- Values of every shape built from an unknown list: a list, an
     -- optional, a map and a record.
     choice Pack : ContractId Bag
       controller guardian
       do
-        let sorted = sort amounts
+        let sorted = byHash amounts
         create Bag with
           guardian
           items = sorted
@@ -109,6 +110,14 @@ payIf x p =
       pure ()
     else pure ()
 
+-- A list sorted by the hashes of its elements: an unknown list.
+byHash : [Int] -> [Int]
+byHash = sortOn (\a -> sha256 (show a))
+
+-- Parties sorted by their hashes: an unknown list of parties.
+partiesByHash : [Party] -> [Party]
+partiesByHash = sortOn (\p -> sha256 (partyToText p))
+
 -- A loop much longer than the evaluator's budget.
 countDown : Int -> Int
 countDown n = if n <= 0 then 0 else countDown (n - 1)
@@ -141,7 +150,7 @@ template Club
     members : [Party]
   where
     signatory guardian
-    observer sort members
+    observer partiesByHash members
 
 -- An observer that is an unknown party.
 template Host
@@ -150,7 +159,7 @@ template Host
     guests : [Party]
   where
     signatory guardian
-    observer head (sort guests)
+    observer head (partiesByHash guests)
 
 template Bag
   with
