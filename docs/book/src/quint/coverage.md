@@ -84,8 +84,9 @@ meet the size limit. In the default mode 230 of the 369 business choices are
 translated (229 before); among the main packages' own, 201 of 319 business
 choices (195) and 112 creates (111). With `--any-value` the counts stay at
 248 business choices, and one more create is translated (115); no action is
-approximated because of a sort any more (23 before, counting each interface
-choice once and creates included), so 33 actions are approximated at all,
-down from 56. No action translated before is lost in either mode.
+approximated because of a sort any more, so 33 actions are approximated at
+all, down from 56. These two counts take each action name once across all 34
+runs (an interface choice once, creates included), so the baseline is 23 and
+56 where the paragraph above, counted per main package, has 28 and 55. No action translated before is lost in either mode.
 `DA.Map.toList` itself stays dropped: it zips two lists of unknown length
 ([#78](https://github.com/gyorgybalazsi/daml-lf-audit/issues/78)).

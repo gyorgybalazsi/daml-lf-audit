@@ -106,8 +106,8 @@ its constructor in the declaration, then by its argument; `None` before
 `Send` where Daml, declaring `Send` first, puts it after. The evaluator
 keeps the type arguments of the standard library functions that reach the
 builtin, so a generic function such as `DA.Map.keys` knows its key type. A
-map whose keys are contract ids, lists or maps, or of a type the evaluator
-cannot name, is not listed: the choice is dropped by default and the list is
+map whose keys are contract ids, lists, maps or of a recursive type, or of a
+type the evaluator cannot name, is not listed: the choice is dropped by default and the list is
 approximated with `--any-value`.
 
 ## What is left out
@@ -115,7 +115,7 @@ approximated with `--any-value`.
 Anything the evaluator can't model is listed at the top of the module as "not
 translated". That covers contract keys, caught exceptions, text building,
 numerics with more than 10 decimals and listing a map whose keys have no
-order in the model (contract ids, lists, maps).
+order in the model (contract ids, lists, maps, recursive types).
 **The whole choice is then left out of the model.** Quint can't take a
 dropped choice, so it can miss a violation that goes through one. A clean
 result only covers the translated choices; always read the "not translated"

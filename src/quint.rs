@@ -399,6 +399,81 @@ fn sort_helpers() -> String {
     )
 }
 
+/// `x < y` in Daml's builtin order on values of type `t`, as a Quint
+/// expression (issue #74). The order is Daml-LF's generic one, which
+/// `GenMap` keys use (`svalue/Ordering.scala` in digital-asset/canton,
+/// community/daml-lf/interpreter, read 2026-12-17): numbers, dates and
+/// times by value; Text by code point and Party by UTF-16 unit (the same on ASCII
+/// party ids), both by
+/// `STR_RANK`; `False < True`; records field by field in declaration
+/// order; variants and enums by constructor rank, then argument;
+/// `None < Some`. Contract ids, lists, maps and recursive types have no
+/// order here.
+fn key_lt(ty: &Types, fresh: &dyn Fn(&str) -> String, t: &QTy, x: &str, y: &str, depth: u32) -> Result<String, String> {
+    if depth > 12 {
+        return Err("the key order of a map: a key type nested too deeply".into());
+    }
+    Ok(match t {
+        QTy::Int | QTy::Num | QTy::Time => format!("({x} < {y})"),
+        QTy::Str => format!("(STR_RANK.get({x}) < STR_RANK.get({y}))"),
+        QTy::Bool => format!("(not({x}) and {y})"),
+        QTy::Unit => "false".into(),
+        QTy::Rec(fs) => {
+            let mut out = "false".to_string();
+            for (n, ft) in fs.iter().rev() {
+                let f = fname(n);
+                let (xf, yf) = (format!("{x}.{f}"), format!("{y}.{f}"));
+                let lt = key_lt(ty, fresh, ft, &xf, &yf, depth + 1)?;
+                out = if out == "false" { lt } else { format!("({lt} or ({xf} == {yf} and {out}))") };
+            }
+            out
+        }
+        QTy::Opt(a) => {
+            let (u, v) = (fresh("u"), fresh("w"));
+            let lt = key_lt(ty, fresh, a, &u, &v, depth + 1)?;
+            format!("({x}.size() < {y}.size() or {x}.exists({u} => {y}.exists({v} => {lt})))")
+        }
+        QTy::Named(i, args) => {
+            let ctors: Vec<(String, QTy)> = {
+                let d = ty.decl(*i);
+                let sub: HashMap<String, QTy> = d.params.iter().cloned().zip(args.iter().cloned()).collect();
+                d.ctors.iter().map(|(c, ct)| (ty.ctor(*i, c), subst(ct, &sub))).collect()
+            };
+            let rank = |v: &str| {
+                let arms: Vec<String> = ctors
+                    .iter()
+                    .enumerate()
+                    .map(|(r, (c, ct))| if *ct == QTy::Unit { format!("| {c} => {r}") } else { format!("| {c}(_) => {r}") })
+                    .collect();
+                format!("(match {v} {{ {} }})", arms.join(" "))
+            };
+            let by_rank = format!("({} < {})", rank(x), rank(y));
+            if ctors.iter().all(|(_, ct)| *ct == QTy::Unit) {
+                by_rank
+            } else {
+                let mut arms = Vec::new();
+                for (c, ct) in &ctors {
+                    if *ct == QTy::Unit {
+                        arms.push(format!("| {c} => false"));
+                    } else {
+                        let (u, v) = (fresh("u"), fresh("w"));
+                        let lt = key_lt(ty, fresh, ct, &u, &v, depth + 1)?;
+                        arms.push(format!("| {c}({u}) => (match {y} {{ | {c}({v}) => {lt} | _ => false }})"));
+                    }
+                }
+                format!("({by_rank} or (match {x} {{ {} }}))", arms.join(" "))
+            }
+        }
+        QTy::Cid(_) => {
+            return Err("the key order of a map: Daml orders contract ids by an encoding the model does not have".into())
+        }
+        QTy::List(_) => return Err("the key order of a map with list keys".into()),
+        QTy::Map(..) => return Err("the key order of a map with map keys".into()),
+        QTy::Var(_) => return Err("the key order of a map whose key type is generic".into()),
+        QTy::Abstract(n) => return Err(format!("the key order of a map with keys of the recursive type {n}")),
+    })
+}
+
 /// The Quint helpers that list a map's keys, values or entries in Daml's
 /// key order (issue #74), given `lt`, Daml's `<` on the key type
 /// (`Ev::key_lt`). Every key of a map is distinct, so inserting each into
@@ -480,13 +555,13 @@ fn string_literals(text: &str) -> std::collections::BTreeSet<String> {
     out
 }
 
-/// Whether a Daml-LF type names a type variable (conservatively yes for
-/// the forms the model never translates).
+/// Whether a Daml-LF type names a type variable, in any argument; yes for
+/// the forms the model never translates (structs, foralls, synonyms).
 fn lf_has_var(p: P, t: &lf::Type) -> bool {
     use lf::r#type::Sum as T;
     match p.ty(t).sum.as_ref() {
         Some(T::Var(_)) => true,
-        Some(T::Builtin(_)) => false,
+        Some(T::Builtin(b)) => b.args.iter().any(|a| lf_has_var(p, a)),
         Some(T::Con(c)) => c.args.iter().any(|a| lf_has_var(p, a)),
         Some(T::Tapp(a)) => {
             a.lhs.as_deref().is_some_and(|l| lf_has_var(p, l)) || a.rhs.as_deref().is_some_and(|r| lf_has_var(p, r))
@@ -1521,10 +1596,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                         }
                         (f, _) => f,
                     },
-                    _ => match ev(&a.expr) {
-                        V::TyClo(c) => self.ty_apply(p, env, c, &a.types),
-                        f => f,
-                    },
+                    _ => self.ty_apply_v(p, env, ev(&a.expr), &a.types),
                 }
             }
             S::TyAbs(a) => match a.body.as_deref() {
@@ -1534,6 +1606,16 @@ impl<'w, 'a> Ev<'w, 'a> {
                     params: a.param.iter().map(|x| p.id(x.var_interned_str)).collect(),
                     body,
                 })),
+                // Inside a `TyClo`, the parameters shadow its bindings of
+                // the same names, as unknown types.
+                Some(body) if self.binds_types(env) => {
+                    let mut inner = env.clone();
+                    for x in &a.param {
+                        let why = Err("a type variable the evaluator did not see bound".to_string());
+                        inner = extend(&inner, tyname(&p.id(x.var_interned_str)), Th::done(V::Ty(Rc::new(why))));
+                    }
+                    self.eval(p, &inner, body)
+                }
                 _ => ev(&a.body),
             },
             S::Abs(a) => match a.body.as_deref() {
@@ -2395,86 +2477,22 @@ impl<'w, 'a> Ev<'w, 'a> {
         if let Some((n, _)) = self.key_lts.borrow().iter().find(|(_, (i, _))| *i == id) {
             return Ok(format!("daKeyLt{n}"));
         }
-        let lt = self.key_lt(kt, "a", "b", 0)?;
+        let lt = key_lt(&self.types.borrow(), &|b| self.fresh(b), kt, "a", "b", 0)?;
         let mut defs = self.key_lts.borrow_mut();
         let n = defs.len();
         defs.insert(n, (id, lt));
         Ok(format!("daKeyLt{n}"))
     }
 
-    /// `x < y` in Daml's builtin order on values of type `t`, as a Quint
-    /// expression (issue #74). The order is Daml-LF's generic one, which
-    /// `GenMap` keys use (`svalue/Ordering.scala` in digital-asset/canton,
-    /// community/daml-lf/interpreter, read 2026-12-17): numbers, dates and
-    /// times by value; Text by code point and Party by character, both by
-    /// `STR_RANK`; `False < True`; records field by field in declaration
-    /// order; variants and enums by constructor rank, then argument;
-    /// `None < Some`. Contract ids, lists, maps and recursive types have no
-    /// order here.
-    fn key_lt(&self, t: &QTy, x: &str, y: &str, depth: u32) -> Result<String, String> {
-        if depth > 12 {
-            return Err("the key order of a map: a key type nested too deeply".into());
+    /// Whether `env` binds a type variable (it is inside a `TyClo`).
+    fn binds_types(&self, mut env: &Env<'a>) -> bool {
+        while let Some(n) = env {
+            if n.name.starts_with('\'') {
+                return true;
+            }
+            env = &n.next;
         }
-        Ok(match t {
-            QTy::Int | QTy::Num | QTy::Time => format!("({x} < {y})"),
-            QTy::Str => format!("(STR_RANK.get({x}) < STR_RANK.get({y}))"),
-            QTy::Bool => format!("(not({x}) and {y})"),
-            QTy::Unit => "false".into(),
-            QTy::Rec(fs) => {
-                let mut out = "false".to_string();
-                for (n, ft) in fs.iter().rev() {
-                    let f = fname(n);
-                    let (xf, yf) = (format!("{x}.{f}"), format!("{y}.{f}"));
-                    let lt = self.key_lt(ft, &xf, &yf, depth + 1)?;
-                    out = if out == "false" { lt } else { format!("({lt} or ({xf} == {yf} and {out}))") };
-                }
-                out
-            }
-            QTy::Opt(a) => {
-                let (u, v) = (self.fresh("u"), self.fresh("w"));
-                let lt = self.key_lt(a, &u, &v, depth + 1)?;
-                format!("({x}.size() < {y}.size() or {x}.exists({u} => {y}.exists({v} => {lt})))")
-            }
-            QTy::Named(i, args) => {
-                let ctors: Vec<(String, QTy)> = {
-                    let ty = self.types.borrow();
-                    let d = ty.decl(*i);
-                    let sub: HashMap<String, QTy> = d.params.iter().cloned().zip(args.iter().cloned()).collect();
-                    d.ctors.iter().map(|(c, ct)| (ty.ctor(*i, c), subst(ct, &sub))).collect()
-                };
-                let rank = |v: &str| {
-                    let arms: Vec<String> = ctors
-                        .iter()
-                        .enumerate()
-                        .map(|(r, (c, ct))| if *ct == QTy::Unit { format!("| {c} => {r}") } else { format!("| {c}(_) => {r}") })
-                        .collect();
-                    format!("(match {v} {{ {} }})", arms.join(" "))
-                };
-                let by_rank = format!("({} < {})", rank(x), rank(y));
-                if ctors.iter().all(|(_, ct)| *ct == QTy::Unit) {
-                    by_rank
-                } else {
-                    let mut arms = Vec::new();
-                    for (c, ct) in &ctors {
-                        if *ct == QTy::Unit {
-                            arms.push(format!("| {c} => false"));
-                        } else {
-                            let (u, v) = (self.fresh("u"), self.fresh("w"));
-                            let lt = self.key_lt(ct, &u, &v, depth + 1)?;
-                            arms.push(format!("| {c}({u}) => (match {y} {{ | {c}({v}) => {lt} | _ => false }})"));
-                        }
-                    }
-                    format!("({by_rank} or (match {x} {{ {} }}))", arms.join(" "))
-                }
-            }
-            QTy::Cid(_) => {
-                return Err("the key order of a map: Daml orders contract ids by an encoding the model does not have".into())
-            }
-            QTy::List(_) => return Err("the key order of a map with list keys".into()),
-            QTy::Map(..) => return Err("the key order of a map with map keys".into()),
-            QTy::Var(_) => return Err("the key order of a map whose key type is generic".into()),
-            QTy::Abstract(n) => return Err(format!("the key order of a map with keys of the recursive type {n}")),
-        })
+        false
     }
 
     /// The type variables bound in `env` (see `TyClo`), as `qty` takes them.
@@ -2482,15 +2500,30 @@ impl<'w, 'a> Ev<'w, 'a> {
         let mut sub = HashMap::new();
         while let Some(n) = env {
             if let Some(v) = n.name.strip_prefix('\'') {
+                // The innermost binding wins; one without a model type
+                // shadows the outer ones as an unknown variable.
                 if let V::Ty(t) = self.force(&n.val) {
-                    if let Ok(t) = t.as_ref() {
-                        sub.entry(v.to_string()).or_insert_with(|| t.clone());
-                    }
+                    let q = t.as_ref().clone().unwrap_or_else(|_| QTy::Var(tyvar(v)));
+                    sub.entry(v.to_string()).or_insert(q);
                 }
             }
             env = &n.next;
         }
         sub
+    }
+
+    /// A value applied to type arguments: a `TyClo` binds them, an `if`
+    /// between two values applies each, anything else ignores them.
+    fn ty_apply_v(&self, p: P<'a>, env: &Env<'a>, f: V<'a>, types: &'a [lf::Type]) -> V<'a> {
+        match f {
+            V::TyClo(c) => self.ty_apply(p, env, c, types),
+            V::Ite(c, x, y) => V::Ite(
+                c,
+                Th::done(self.ty_apply_v(p, env, self.force(&x), types)),
+                Th::done(self.ty_apply_v(p, env, self.force(&y), types)),
+            ),
+            f => f,
+        }
     }
 
     /// A `TyClo` applied to the type arguments `types`, written in `p` under
@@ -2507,7 +2540,7 @@ impl<'w, 'a> Ev<'w, 'a> {
             return V::TyClo(Rc::new(TyClo { p: c.p, env: inner, params: c.params[n..].to_vec(), body: c.body }));
         }
         match self.eval(c.p, &inner, c.body) {
-            V::TyClo(d) if n < types.len() => self.ty_apply(p, env, d, &types[n..]),
+            r if n < types.len() => self.ty_apply_v(p, env, r, &types[n..]),
             r => r,
         }
     }
@@ -2551,7 +2584,9 @@ impl<'w, 'a> Ev<'w, 'a> {
         if let Some(b) = self.ty_needs_global.borrow().get(&key) {
             return *b;
         }
-        // A recursive global answers no while its own answer is pending.
+        // A recursive global answers no while its own answer is pending,
+        // and a global that asked during that time keeps the answer it got:
+        // a wrong no drops a listing as generic, never mis-orders it.
         self.ty_needs_global.borrow_mut().insert(key.clone(), false);
         let r = !is_sorting(&key)
             && self
@@ -5624,5 +5659,94 @@ mod tests {
         let rb: [(Tx, V); 0] = [];
         let ra = [(tx(&["pre", "c"]), V::Unit)];
         assert!(merge_guard_only("c", 1, (&ra, 2), (&rb, 2)).is_none());
+    }
+
+    /// #74: Daml's key order for the key types the maporder fixture has no
+    /// map of: booleans, a record led by an int whose ints tie, a variant
+    /// mixing constructors with and without an argument, a generic variant,
+    /// a nested optional, negative ints. Each list is ascending in Daml's
+    /// order (Ordering.scala, digital-asset/canton); Quint checks `<` on
+    /// every pair. Without QUINT only the refusals are checked.
+    #[test]
+    fn key_order_matches_daml() {
+        let mut ty = Types::default();
+        // data Mixed = A | B Int | C
+        ty.decls.push(Some(Decl {
+            name: "Mixed".into(),
+            params: vec![],
+            ctors: vec![("A".into(), QTy::Unit), ("B".into(), QTy::Int), ("C".into(), QTy::Unit)],
+        }));
+        // data Either a b = Left a | Right b
+        ty.decls.push(Some(Decl {
+            name: "Either".into(),
+            params: vec!["t_a".into(), "t_b".into()],
+            ctors: vec![("Left".into(), QTy::Var("t_a".into())), ("Right".into(), QTy::Var("t_b".into()))],
+        }));
+        let n = std::cell::Cell::new(0);
+        let fresh = |b: &str| {
+            n.set(n.get() + 1);
+            format!("{b}_{}", n.get())
+        };
+        let lt = |t: &QTy| key_lt(&ty, &fresh, t, "a", "b", 0);
+        let opt = |q: QTy| QTy::Opt(Box::new(q));
+        // The refusals name the key type.
+        for (t, why) in [
+            (QTy::Cid(None), "contract ids"),
+            (QTy::List(Box::new(QTy::Int)), "list keys"),
+            (QTy::Map(Box::new(QTy::Str), Box::new(QTy::Int)), "map keys"),
+            (QTy::Var("t_k".into()), "generic"),
+            (QTy::Abstract("AnyValue".into()), "recursive type AnyValue"),
+            ((0..14).fold(QTy::Int, |q, _| opt(q)), "nested too deeply"),
+            (QTy::Rec(vec![("x".into(), QTy::Int), ("c".into(), QTy::Cid(None))]), "contract ids"),
+        ] {
+            let e = lt(&t).unwrap_err();
+            assert!(e.contains(why), "{t:?}: {e}");
+        }
+        let cases: Vec<(QTy, &str)> = vec![
+            (QTy::Bool, "[false, true]"),
+            (QTy::Int, "[-5, 0, 3]"),
+            (QTy::Unit, "[()]"),
+            (
+                QTy::Rec(vec![("n".into(), QTy::Int), ("p".into(), QTy::Str)]),
+                r#"[{ n: 0, p: "bob" }, { n: 1, p: "alice" }, { n: 1, p: "bob" }, { n: 2, p: "alice" }]"#,
+            ),
+            (QTy::Named(0, vec![]), "[Mixed_A, Mixed_B(0), Mixed_B(5), Mixed_C]"),
+            (
+                QTy::Named(1, vec![QTy::Str, QTy::Int]),
+                r#"[Either_Left("alice"), Either_Left("bob"), Either_Right(0), Either_Right(3)]"#,
+            ),
+            (opt(opt(QTy::Int)), "[Set(), Set(Set()), Set(Set(0)), Set(Set(1))]"),
+        ];
+        let mut module = String::from("module keyorder {\n  pure val STR_RANK: str -> int = Map(\"alice\" -> 0, \"bob\" -> 1)\n");
+        module.push_str(&ty.declarations());
+        let mut checks = Vec::new();
+        for (i, (t, xs)) in cases.iter().enumerate() {
+            let q = lt(t).unwrap();
+            let _ = writeln!(module, "  pure def lt{i}(a, b) = {q}\n  pure val xs{i} = {xs}");
+            checks.push(format!(
+                "xs{i}.indices().forall(i => xs{i}.indices().forall(j => lt{i}(xs{i}[i], xs{i}[j]) == (i < j)))"
+            ));
+        }
+        let _ = writeln!(
+            module,
+            "  var x: int\n  action init = x' = 0\n  action step = x' = x\n  val ok = and {{\n    {}\n  }}\n}}",
+            checks.join(",\n    ")
+        );
+        let Ok(quint) = std::env::var("QUINT") else {
+            eprintln!("QUINT not set; skipping");
+            return;
+        };
+        let quint: Vec<&str> = quint.split_whitespace().collect();
+        let dir = std::env::temp_dir().join(format!("keyorder-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("keyorder.qnt"), &module).unwrap();
+        let out = std::process::Command::new(quint[0])
+            .args(&quint[1..])
+            .current_dir(&dir)
+            .args(["run", "keyorder.qnt", "--invariant=ok", "--max-steps=1", "--max-samples=1", "--backend=typescript"])
+            .output()
+            .unwrap();
+        let r = String::from_utf8_lossy(&out.stdout);
+        assert!(r.contains("[ok] No violation found"), "{module}\n{r}{}", String::from_utf8_lossy(&out.stderr));
     }
 }
