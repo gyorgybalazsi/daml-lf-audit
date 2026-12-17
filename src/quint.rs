@@ -708,7 +708,9 @@ fn quote(s: &str) -> String {
     out
 }
 
-/// The text behind the body of a literal `quote` wrote.
+/// The text behind the body of a literal `quote` wrote. Only such bodies reach it
+/// (`string_literals` reads the module `quote` built), so it does not reject other
+/// input: a lone U+E000 at the end, or U+E000 before any other character, never occurs.
 fn unquote(lit: &str) -> String {
     let mut out = String::new();
     let mut cs = lit.chars();
@@ -716,8 +718,14 @@ fn unquote(lit: &str) -> String {
         match (c, c == QESC) {
             (_, true) => match cs.next() {
                 Some('\u{E001}') => out.push('"'),
-                Some(d) => out.push(d),
-                None => out.push(QESC),
+                Some(d) => {
+                    debug_assert!(d == QESC, "unquote: U+E000 before {d:?} is not from quote");
+                    out.push(d)
+                }
+                None => {
+                    debug_assert!(false, "unquote: lone U+E000 is not from quote");
+                    out.push(QESC)
+                }
             },
             (c, false) => out.push(c),
         }

@@ -5,7 +5,7 @@
 //   lfaudit quint lfaudit-quotes-1.0.0.dar -o quotes.qnt
 //   quint run props.qnt --main=props --step=noteStep --invariant=asDaml --backend=typescript
 //
-// uint strings have no escapes: a backslash is an ordinary character, and
+// Quint strings have no escapes: a backslash is an ordinary character, and
 // lfaudit writes a double quote as the private-use pair U+E000 U+E001. The
 // literals below hold those two characters where Daml's texts hold `"`.
 module props {
