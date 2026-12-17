@@ -63,12 +63,17 @@ Quint `foldl`. Nondeterministic arguments are drawn from small domains: lists
 of up to 2 elements and maps of up to 1 entry.
 
 Sorting and deduplicating (`DA.List.sort`, `dedupSort`, `dedup`, `unique`
-and their `By` and `On` forms) run Daml's own definition on a list of known
-length, such as `[c.a, c.b]`, so the result keeps its length and a loop over
-it stays exact. On a list of unknown length, such as a contract field, they
-become calls of Quint helpers (`daSortBy`, `daGroupHeads`) that port the
+and their `By` and `On` forms) run Daml's own definition on a list whose
+elements are all known, such as `[3, 1, 2]`, even with a comparator that
+reads unknown values; such a comparator on parties or text is dropped there,
+as before #70. On any other list, such as a contract field or `[c.a, c.b]`,
+they become calls of Quint helpers (`daSortBy`, `daGroupHeads`) that port the
 algorithms of `DA/List.daml`: its merge sort, and its `groupBy` for the
-dedup functions. The comparator is Daml's, run on two symbolic values, so
+dedup functions. A sort of a list of known length keeps that length, so a
+loop over the result stays exact; a dedup of such a list has an unknown length.
+A comparator the helpers cannot take, such as one that may fail, runs
+Daml's definition on a list of known length, as before #70. The comparator is
+Daml's, run on two symbolic values, so
 any `Ord` instance or comparator works, even one that is not a consistent
 order ([#70](https://github.com/gyorgybalazsi/daml-lf-audit/issues/70)).
 Quint cannot order strings, so inside a sort parties and text compare by

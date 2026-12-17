@@ -1683,7 +1683,7 @@ fn sorting_choices_translate() {
     for c in [
         "Sort", "DedupSort", "Dedup", "Unique", "SortBy", "DedupSortBy", "SortOn", "DedupOn",
         "DedupBy", "UniqueOn", "UniqueBy", "SortLegs", "SortTags", "SortPrefixed", "UniqueIf",
-        "SortPair",
+        "SortPair", "DedupPair", "UniquePair", "SortStrict",
     ] {
         assert_eq!(paths_of(&rep, &format!("Book.{c}")), Some(1), "Book.{c}: {rep}");
     }

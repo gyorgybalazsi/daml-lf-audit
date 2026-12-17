@@ -71,6 +71,6 @@ helper call or the list itself is too large and the action is translated
 again as before; 7 meet `AnyValue`, and 3 compare structured values, or text
 outside a sort, with `<=`. With `--any-value` the counts do not move (214
 business choices, 114 creates, 55 interface choices, 170 archives), because a
-sort there was already an unknown value. Precision does: 18 actions are still
-approximated because of a sort, down from 42, and 53 are approximated at all,
-down from 77.
+sort there was already an unknown value. Precision does: 28 actions are still
+approximated because of a sort, down from 50, and 55 are approximated at all,
+down from 77 (interface copies counted once, creates included).
