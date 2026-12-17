@@ -229,6 +229,28 @@ enum V<'a> {
     Fail(String),
     /// The evaluator does not model this.
     Opaque(String),
+    /// A type argument, bound to a type variable in the environment of a
+    /// `TyClo` (issue #74), or the key type `GENMAP_KEYS` and
+    /// `GENMAP_VALUES` take as a first argument: the model type, or why
+    /// there is none.
+    Ty(Rc<Result<QTy, String>>),
+    /// A type abstraction whose body needs its type arguments (see
+    /// `Ev::needs_types`): its type parameters are bound at `TyApp`. Every
+    /// other type abstraction is evaluated at once, its types ignored.
+    TyClo(Rc<TyClo<'a>>),
+}
+
+struct TyClo<'a> {
+    p: P<'a>,
+    env: Env<'a>,
+    params: Vec<String>,
+    body: &'a lf::Expr,
+}
+
+/// The environment name of a type variable: `'` cannot start a Daml-LF
+/// identifier, so it never meets a term variable.
+fn tyname(v: &str) -> String {
+    format!("'{v}")
 }
 
 struct Clo<'a> {
@@ -441,6 +463,21 @@ fn string_literals(text: &str) -> std::collections::BTreeSet<String> {
     out
 }
 
+/// Whether a Daml-LF type names a type variable (conservatively yes for
+/// the forms the model never translates).
+fn lf_has_var(p: P, t: &lf::Type) -> bool {
+    use lf::r#type::Sum as T;
+    match p.ty(t).sum.as_ref() {
+        Some(T::Var(_)) => true,
+        Some(T::Builtin(_)) => false,
+        Some(T::Con(c)) => c.args.iter().any(|a| lf_has_var(p, a)),
+        Some(T::Tapp(a)) => {
+            a.lhs.as_deref().is_some_and(|l| lf_has_var(p, l)) || a.rhs.as_deref().is_some_and(|r| lf_has_var(p, r))
+        }
+        _ => true,
+    }
+}
+
 /// Whether a Daml-LF type is Party or Text, which the model holds as Quint
 /// strings.
 fn is_text(p: P, t: &lf::Type) -> bool {
@@ -571,8 +608,6 @@ fn arity(b: BF) -> Option<usize> {
         BF::GenmapEmpty | BF::TextmapEmpty => 0,
         BF::Error
         | BF::CoerceContractId
-        | BF::GenmapKeys
-        | BF::GenmapValues
         | BF::TextmapToList
         | BF::TextToParty
         | BF::PartyToText
@@ -601,6 +636,9 @@ fn arity(b: BF) -> Option<usize> {
         | BF::Int64ToNumeric
         | BF::RoundNumeric
         | BF::AppendText
+        // The key type (`V::Ty`, from the `TyApp`), then the map.
+        | BF::GenmapKeys
+        | BF::GenmapValues
         | BF::GenmapLookup
         | BF::GenmapDelete
         | BF::TextmapLookup
@@ -1079,6 +1117,9 @@ struct Ev<'w, 'a> {
     /// Set while an action is translated again after its sorting made it
     /// meet a limit: sorting then works as before issue #70.
     no_sort: Cell<bool>,
+    /// `needs_types` of each type abstraction (by address) and each global.
+    ty_needs: RefCell<HashMap<usize, bool>>,
+    ty_needs_global: RefCell<HashMap<Key, bool>>,
 }
 
 impl<'w, 'a> Ev<'w, 'a> {
@@ -1263,9 +1304,10 @@ impl<'w, 'a> Ev<'w, 'a> {
                     Some(t) => format!("{lit}.concat({t})"),
                 }
             }
-            V::Clo(_) | V::Prim(..) | V::OrdPrim(..) | V::Sorting(..) => {
+            V::Clo(_) | V::Prim(..) | V::OrdPrim(..) | V::Sorting(..) | V::TyClo(_) => {
                 return Err("a function value in the state".into());
             }
+            V::Ty(_) => return Err("a type in the state".into()),
             V::Iface(..) => return Err("an interface value in the state".into()),
             V::Upd(..) => return Err("an update value in the state".into()),
         }))
@@ -1441,15 +1483,38 @@ impl<'w, 'a> Ev<'w, 'a> {
                         },
                         _ => None,
                     });
+                // GENMAP_KEYS and GENMAP_VALUES list the keys in Daml's
+                // order on the key type, so they take it as an argument.
+                let keys = a.expr.as_deref().map(|x| p.expr(x)).is_some_and(|x| {
+                    matches!(&x.sum, Some(S::Builtin(b)) if matches!(BF::try_from(*b), Ok(BF::GenmapKeys | BF::GenmapValues)))
+                });
                 match ord {
                     Some(bf) if a.types.first().is_some_and(|t| !orders_as_int(p, t)) => {
                         let text = a.types.first().is_some_and(|t| is_text(p, t));
                         V::OrdPrim(bf, Rc::new(vec![]), text)
                     }
-                    _ => ev(&a.expr),
+                    _ if keys => match (ev(&a.expr), a.types.first()) {
+                        (V::Prim(bf, have), Some(t)) if have.is_empty() => {
+                            let kt = self.qty(p, t, &self.ty_sub(env), 0);
+                            V::Prim(bf, Rc::new(vec![Th::done(V::Ty(Rc::new(kt)))]))
+                        }
+                        (f, _) => f,
+                    },
+                    _ => match ev(&a.expr) {
+                        V::TyClo(c) => self.ty_apply(p, env, c, &a.types),
+                        f => f,
+                    },
                 }
             }
-            S::TyAbs(a) => ev(&a.body),
+            S::TyAbs(a) => match a.body.as_deref() {
+                Some(body) if self.needs_types(p, e) => V::TyClo(Rc::new(TyClo {
+                    p,
+                    env: env.clone(),
+                    params: a.param.iter().map(|x| p.id(x.var_interned_str)).collect(),
+                    body,
+                })),
+                _ => ev(&a.body),
+            },
             S::Abs(a) => match a.body.as_deref() {
                 Some(body) => V::Clo(Rc::new(Clo {
                     p,
@@ -1935,21 +2000,36 @@ impl<'w, 'a> Ev<'w, 'a> {
             | BF::UnixDaysToDate
             | BF::PartyToText
             | BF::CoerceContractId => vs[0].clone(),
-            // Daml lists keys in key order; the model uses Quint's set order.
-            BF::GenmapKeys | BF::GenmapValues | BF::TextmapToList => match q(0) {
-                Ok(m) => {
-                    let (l, k) = (self.fresh("ks"), self.fresh("k"));
-                    let elem = match b {
-                        BF::GenmapKeys => k.clone(),
-                        BF::GenmapValues => format!("{m}.get({k})"),
-                        _ => format!("{{ key: {k}, value: {m}.get({k}) }}"),
-                    };
-                    V::Q(format!(
-                        "{m}.keys().fold([], ({l}, {k}) => {l}.append({elem}))"
-                    ))
-                }
-                Err(e) => V::Opaque(e),
-            },
+            // Daml lists a map's entries in ascending key order, by the
+            // builtin order on the key type (issue #74): `DA.Map.keys`,
+            // `values` and `toList`, `DA.Set.toList` (a `Set` is a
+            // `GenMap k ()`) and `DA.TextMap.toList`. GENMAP_KEYS and
+            // GENMAP_VALUES take the key type first (`V::Ty`); a TextMap's
+            // keys are Text.
+            BF::GenmapKeys | BF::GenmapValues | BF::TextmapToList => {
+                let (kt, mi) = match (b, &vs[0]) {
+                    (BF::TextmapToList, _) => (Ok(QTy::Str), 0),
+                    (_, V::Ty(t)) => ((**t).clone(), 1),
+                    _ => (Err("a key type the evaluator did not see".into()), 1),
+                };
+                let ks = match (kt, q(mi)) {
+                    (_, Err(e)) => return V::Opaque(e),
+                    (Err(e), _) => return V::Opaque(format!("the key order of a map: {e}")),
+                    (Ok(kt), Ok(m)) => match self.sorted_keys(&m, &kt) {
+                        Ok(ks) => (m, ks),
+                        Err(e) => return V::Opaque(e),
+                    },
+                };
+                let (m, ks) = ks;
+                let (l, k) = (self.fresh("vs"), self.fresh("k"));
+                V::Q(match b {
+                    BF::GenmapKeys => ks,
+                    BF::GenmapValues => format!("{ks}.foldl([], ({l}, {k}) => {l}.append({m}.get({k})))"),
+                    _ => format!(
+                        "{ks}.foldl([], ({l}, {k}) => {l}.append({{ key: {k}, value: {m}.get({k}) }}))"
+                    ),
+                })
+            }
             BF::Less | BF::LessEq | BF::Greater | BF::GreaterEq | BF::Equal => {
                 let op = match b {
                     BF::Less => "<",
@@ -2287,6 +2367,179 @@ impl<'w, 'a> Ev<'w, 'a> {
             (Err(e), _) | (_, Err(e)) => V::Opaque(e),
             _ => V::Opaque("a comparison of a failing value".into()),
         }
+    }
+
+    /// The keys of the Quint map `m` as a list in Daml's order on the key
+    /// type `kt` (issue #74). Every key is distinct, so inserting each into
+    /// the sorted list folded so far gives the same list whatever order
+    /// Quint folds the set in.
+    fn sorted_keys(&self, m: &str, kt: &QTy) -> Result<String, String> {
+        let (acc, k, j) = (self.fresh("ks"), self.fresh("k"), self.fresh("j"));
+        let lt = self.key_lt(kt, &j, &k, 0)?;
+        Ok(format!(
+            "{m}.keys().fold([], ({acc}, {k}) => {acc}.select({j} => {lt}).append({k}).concat({acc}.select({j} => not({lt}))))"
+        ))
+    }
+
+    /// `x < y` in Daml's builtin order on values of type `t`, as a Quint
+    /// expression (issue #74). The order is Daml-LF's generic one, which
+    /// `GenMap` keys use (`svalue/Ordering.scala` in digital-asset/canton,
+    /// community/daml-lf/interpreter, read 2026-12-17): numbers, dates and
+    /// times by value; Text by code point and Party by character, both by
+    /// `STR_RANK`; `False < True`; records field by field in declaration
+    /// order; variants and enums by constructor rank, then argument;
+    /// `None < Some`. Contract ids, lists, maps and recursive types have no
+    /// order here.
+    fn key_lt(&self, t: &QTy, x: &str, y: &str, depth: u32) -> Result<String, String> {
+        if depth > 12 {
+            return Err("the key order of a map: a key type nested too deeply".into());
+        }
+        Ok(match t {
+            QTy::Int | QTy::Num | QTy::Time => format!("({x} < {y})"),
+            QTy::Str => format!("(STR_RANK.get({x}) < STR_RANK.get({y}))"),
+            QTy::Bool => format!("(not({x}) and {y})"),
+            QTy::Unit => "false".into(),
+            QTy::Rec(fs) => {
+                let mut out = "false".to_string();
+                for (n, ft) in fs.iter().rev() {
+                    let f = fname(n);
+                    let (xf, yf) = (format!("{x}.{f}"), format!("{y}.{f}"));
+                    let lt = self.key_lt(ft, &xf, &yf, depth + 1)?;
+                    out = if out == "false" { lt } else { format!("({lt} or ({xf} == {yf} and {out}))") };
+                }
+                out
+            }
+            QTy::Opt(a) => {
+                let (u, v) = (self.fresh("u"), self.fresh("w"));
+                let lt = self.key_lt(a, &u, &v, depth + 1)?;
+                format!("({x}.size() < {y}.size() or {x}.exists({u} => {y}.exists({v} => {lt})))")
+            }
+            QTy::Named(i, args) => {
+                let ctors: Vec<(String, QTy)> = {
+                    let ty = self.types.borrow();
+                    let d = ty.decl(*i);
+                    let sub: HashMap<String, QTy> = d.params.iter().cloned().zip(args.iter().cloned()).collect();
+                    d.ctors.iter().map(|(c, ct)| (ty.ctor(*i, c), subst(ct, &sub))).collect()
+                };
+                let rank = |v: &str| {
+                    let arms: Vec<String> = ctors
+                        .iter()
+                        .enumerate()
+                        .map(|(r, (c, ct))| if *ct == QTy::Unit { format!("| {c} => {r}") } else { format!("| {c}(_) => {r}") })
+                        .collect();
+                    format!("(match {v} {{ {} }})", arms.join(" "))
+                };
+                let by_rank = format!("({} < {})", rank(x), rank(y));
+                if ctors.iter().all(|(_, ct)| *ct == QTy::Unit) {
+                    by_rank
+                } else {
+                    let mut arms = Vec::new();
+                    for (c, ct) in &ctors {
+                        if *ct == QTy::Unit {
+                            arms.push(format!("| {c} => false"));
+                        } else {
+                            let (u, v) = (self.fresh("u"), self.fresh("w"));
+                            let lt = self.key_lt(ct, &u, &v, depth + 1)?;
+                            arms.push(format!("| {c}({u}) => (match {y} {{ | {c}({v}) => {lt} | _ => false }})"));
+                        }
+                    }
+                    format!("({by_rank} or (match {x} {{ {} }}))", arms.join(" "))
+                }
+            }
+            QTy::Cid(_) => {
+                return Err("the key order of a map: Daml orders contract ids by an encoding the model does not have".into())
+            }
+            QTy::List(_) => return Err("the key order of a map with list keys".into()),
+            QTy::Map(..) => return Err("the key order of a map with map keys".into()),
+            QTy::Var(_) => return Err("the key order of a map whose key type is generic".into()),
+            QTy::Abstract(n) => return Err(format!("the key order of a map with keys of the recursive type {n}")),
+        })
+    }
+
+    /// The type variables bound in `env` (see `TyClo`), as `qty` takes them.
+    fn ty_sub(&self, mut env: &Env<'a>) -> HashMap<String, QTy> {
+        let mut sub = HashMap::new();
+        while let Some(n) = env {
+            if let Some(v) = n.name.strip_prefix('\'') {
+                if let V::Ty(t) = self.force(&n.val) {
+                    if let Ok(t) = t.as_ref() {
+                        sub.entry(v.to_string()).or_insert_with(|| t.clone());
+                    }
+                }
+            }
+            env = &n.next;
+        }
+        sub
+    }
+
+    /// A `TyClo` applied to the type arguments `types`, written in `p` under
+    /// `env`.
+    fn ty_apply(&self, p: P<'a>, env: &Env<'a>, c: Rc<TyClo<'a>>, types: &'a [lf::Type]) -> V<'a> {
+        let sub = self.ty_sub(env);
+        let n = c.params.len().min(types.len());
+        let mut inner = c.env.clone();
+        for (v, t) in c.params.iter().zip(types) {
+            let q = self.qty(p, t, &sub, 0);
+            inner = extend(&inner, tyname(v), Th::done(V::Ty(Rc::new(q))));
+        }
+        if n < c.params.len() {
+            return V::TyClo(Rc::new(TyClo { p: c.p, env: inner, params: c.params[n..].to_vec(), body: c.body }));
+        }
+        match self.eval(c.p, &inner, c.body) {
+            V::TyClo(d) if n < types.len() => self.ty_apply(p, env, d, &types[n..]),
+            r => r,
+        }
+    }
+
+    /// Whether the type abstraction `e` must keep its type arguments: its
+    /// body applies GENMAP_KEYS or GENMAP_VALUES, or a global that needs
+    /// them, at a type that names a type variable. Every other type
+    /// abstraction is evaluated with its types ignored, as before #74.
+    fn needs_types(&self, p: P<'a>, e: &'a lf::Expr) -> bool {
+        use lf::expr::Sum as S;
+        let at = e as *const lf::Expr as usize;
+        if let Some(b) = self.ty_needs.borrow().get(&at) {
+            return *b;
+        }
+        let Some(S::TyAbs(a)) = &e.sum else { return false };
+        let mut found = false;
+        if let Some(body) = a.body.as_deref() {
+            p.walk_expr(body, &mut |x| {
+                if found {
+                    return;
+                }
+                let Some(S::TyApp(t)) = &x.sum else { return };
+                let Some(h) = t.expr.as_deref().map(|h| p.expr(h)) else { return };
+                found = match &h.sum {
+                    Some(S::Builtin(b)) if matches!(BF::try_from(*b), Ok(BF::GenmapKeys | BF::GenmapValues)) => {
+                        t.types.first().is_some_and(|t| lf_has_var(p, t))
+                    }
+                    Some(S::Val(v)) => t.types.iter().any(|t| lf_has_var(p, t)) && self.global_needs(p, v),
+                    _ => false,
+                };
+            });
+        }
+        self.ty_needs.borrow_mut().insert(at, found);
+        found
+    }
+
+    /// `needs_types` of a global's definition. A sort or dedup function of
+    /// DA.List never needs them: `global` handles those apart.
+    fn global_needs(&self, p: P<'a>, v: &'a lf::ValueId) -> bool {
+        let key = p.value_ref(v).absolute(&p.id);
+        if let Some(b) = self.ty_needs_global.borrow().get(&key) {
+            return *b;
+        }
+        // A recursive global answers no while its own answer is pending.
+        self.ty_needs_global.borrow_mut().insert(key.clone(), false);
+        let r = !is_sorting(&key)
+            && self
+                .w
+                .value(p, v)
+                .and_then(|(vp, def)| def.expr.as_ref().map(|e| (vp, vp.expr(e))))
+                .is_some_and(|(vp, e)| self.needs_types(vp, e));
+        self.ty_needs_global.borrow_mut().insert(key, r);
+        r
     }
 
     /// A DA.List sort or dedup function on a list that is not fully
@@ -4260,6 +4513,8 @@ fn generate_with<'a>(
         helpers: Cell::new(false),
         sorted: Cell::new(false),
         no_sort: Cell::new(false),
+        ty_needs: RefCell::new(HashMap::new()),
+        ty_needs_global: RefCell::new(HashMap::new()),
     };
     let mut tmpls = Vec::new();
     for (key, name, def, owner) in &cands {

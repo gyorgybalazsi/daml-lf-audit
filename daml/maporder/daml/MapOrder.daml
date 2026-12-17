@@ -1,0 +1,118 @@
+module MapOrder where
+
+import DA.Map qualified as Map
+import DA.Set qualified as Set
+import DA.TextMap qualified as TextMap
+import DA.Optional (listToOptional, optionalToList)
+
+-- Declared Send before Recv: Daml orders a variant by constructor rank, so
+-- Send < Recv, the opposite of the names' alphabetical order.
+data Side = Send | Recv
+  deriving (Eq, Ord, Show)
+
+-- Fields declared `who` before `side`: Daml orders a record field by field
+-- in declaration order, so `who` decides first, the opposite of the field
+-- names' alphabetical order.
+data Leg = Leg with
+    who : Party
+    side : Side
+  deriving (Eq, Ord, Show)
+
+-- A variant with arguments: by rank first, then by the argument.
+data Tag = Num Int | Name Party
+  deriving (Eq, Ord, Show)
+
+-- A generic function of our own over a map's keys: the key type reaches
+-- GENMAP_KEYS only as a type variable.
+firstKey : Map.Map k v -> Optional k
+firstKey m = listToOptional (Map.keys m)
+
+-- Each choice builds a map or a set from the book's parties and numbers,
+-- lists it, and records the result in an Out.
+template Book
+  with
+    clerk : Party
+    owner : Party
+    payer : Party
+    x : Int
+    y : Int
+    cids : [ContractId Out]
+  where
+    signatory clerk
+
+    choice Keys : ContractId Out
+      controller clerk
+      do create (out clerk "keys") with
+           ps = Map.keys (Map.fromList [(owner, 1), (payer, 2), (clerk, 3)])
+    choice Values : ContractId Out
+      controller clerk
+      do create (out clerk "values") with
+           ns = Map.values (Map.fromList [(owner, 1), (payer, 2), (clerk, 3)])
+    choice ToList : ContractId Out
+      controller clerk
+      do create (out clerk "toList") with
+           kvs = Map.toList (Map.fromList [(owner, 1), (payer, 2), (clerk, 3)])
+    choice SetToList : ContractId Out
+      controller clerk
+      do create (out clerk "setToList") with
+           ps = Set.toList (Set.fromList [owner, payer, clerk])
+    choice TextMapToList : ContractId Out
+      controller clerk
+      do create (out clerk "textMapToList") with
+           ns = map snd (TextMap.toList (TextMap.fromList [(partyToText owner, 1), (partyToText payer, 2), (partyToText clerk, 3)]))
+    choice IntKeys : ContractId Out
+      controller clerk
+      do create (out clerk "intKeys") with
+           ns = Map.keys (Map.fromList [(x, ()), (y, ()), (0, ())])
+    -- The issue's example: the first key is the smallest.
+    choice Smallest : ContractId Out
+      controller clerk
+      do create (out clerk "smallest") with
+           ps = case Set.toList (Set.fromList [owner, payer, clerk]) of
+             p :: _ -> [p]
+             [] -> []
+    choice FirstKey : ContractId Out
+      controller clerk
+      do create (out clerk "firstKey") with
+           ps = optionalToList (firstKey (Map.fromList [(owner, ()), (payer, ()), (clerk, ())]))
+    choice SideKeys : ContractId Out
+      controller clerk
+      do create (out clerk "sideKeys") with
+           sides = Set.toList (Set.fromList [if x > 0 then Recv else Send, if y > 0 then Recv else Send])
+    choice LegKeys : ContractId Out
+      controller clerk
+      do create (out clerk "legKeys") with
+           legs = Set.toList (Set.fromList [Leg owner Recv, Leg payer Send, Leg clerk Recv])
+    choice TagKeys : ContractId Out
+      controller clerk
+      do create (out clerk "tagKeys") with
+           tags = Set.toList (Set.fromList [Name owner, Num x, Name payer, Num y])
+    choice OptKeys : ContractId Out
+      controller clerk
+      do create (out clerk "optKeys") with
+           opts = Map.keys (Map.fromList [(if x > 0 then Some x else None, ()), (Some y, ())])
+    -- Contract ids have no order in the model: stays dropped.
+    choice CidKeys : ContractId Out
+      controller clerk
+      do create (out clerk "cidKeys") with
+           n = length (Set.toList (Set.fromList cids))
+
+-- The result of one choice, with the book it came from.
+template Out
+  with
+    clerk : Party
+    tag : Text
+    ps : [Party]
+    ns : [Int]
+    kvs : [(Party, Int)]
+    sides : [Side]
+    legs : [Leg]
+    tags : [Tag]
+    opts : [Optional Int]
+    n : Int
+  where
+    signatory clerk
+
+out : Party -> Text -> Out
+out clerk tag = Out with
+  clerk; tag; ps = []; ns = []; kvs = []; sides = []; legs = []; tags = []; opts = []; n = 0

@@ -1,0 +1,9 @@
+# Daml written for the lfaudit tests of issue #74: a map's and a set's
+# entries in Daml's key order.
+sdk-version: 3.7.1
+name: lfaudit-maporder
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib
