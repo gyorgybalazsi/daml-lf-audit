@@ -217,6 +217,11 @@ enum V<'a> {
     /// length keeps its length. While `Ev::no_sort` is set, sorting works as
     /// before issue #70.
     Sorting(Rc<V<'a>>, usize, Rc<Vec<Th<'a>>>, Rc<str>),
+    /// A daml-stdlib function the evaluator summarises as one Quint
+    /// expression (`native_name`, issue #34): the Daml value, its arity, the
+    /// arguments so far, its name. Applied to arguments `Ev::native` cannot
+    /// summarise, it runs the Daml definition.
+    Native(Rc<V<'a>>, usize, Rc<Vec<Th<'a>>>, &'static str),
     /// An update (not yet run) and the environment it closes over.
     Upd(P<'a>, Env<'a>, &'a lf::Update),
     /// `if cond then a else b` on a symbolic condition.
@@ -487,8 +492,44 @@ fn map_helpers() -> String {
         "  // A map's keys, values and entries in Daml's key order.\n  \
          def daMapKeys(m, lt) = {keys}\n  \
          def daMapValues(m, lt) = {keys}.foldl([], (vs, k) => vs.append(m.get(k)))\n  \
-         def daMapEntries(m, lt) = {keys}.foldl([], (vs, k) => vs.append({{ key: k, value: m.get(k) }}))\n\n"
+         def daMapEntries(m, lt) = {keys}.foldl([], (vs, k) => vs.append({{ key: k, value: m.get(k) }}))\n  \
+         def daMapPairs(m, lt) = {keys}.foldl([], (vs, k) => vs.append({{ {f1}: k, {f2}: m.get(k) }}))\n\n",
+        f1 = fname("_1"),
+        f2 = fname("_2")
     )
+}
+
+/// Whether `s`, the text after an opening parenthesis, closes it with its
+/// last character. Quint string literals hold no `"` (see `quote`), so a
+/// parenthesis inside one is skipped by tracking the quotes.
+fn closes_at_end(s: &str) -> bool {
+    let mut depth = 1usize;
+    let mut in_str = false;
+    for (i, c) in s.char_indices() {
+        match c {
+            '"' => in_str = !in_str,
+            '(' if !in_str => depth += 1,
+            ')' if !in_str => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1 == s.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// `daMapPairs(m, lt)` when `a` is `daMapKeys(m, lt)` and `b` is
+/// `daMapValues(m, lt)` of the same map, each call the whole expression
+/// (not the start of a longer one such as `daMapKeys(m, lt).concat(xs)`).
+fn map_pairs(a: &str, b: &str) -> Option<String> {
+    let inner = a.strip_prefix("daMapKeys(")?;
+    if b.strip_prefix("daMapValues(")? != inner || !closes_at_end(inner) {
+        return None;
+    }
+    Some(format!("daMapPairs({inner}"))
 }
 
 /// `STR_RANK`: every string literal of the module (`PARTIES` among them),
@@ -632,6 +673,17 @@ fn is_sorting(key: &Key) -> bool {
             "uniqueOn",
         ]
         .contains(&key.2.as_str())
+}
+
+/// daml-stdlib functions that `Ev::native` summarises (see `V::Native`).
+/// `zip` is how `DA.Map.toList` lists a map's entries; run as Daml's
+/// definition over a map of unknown size, it exhausted the evaluation budget
+/// of Splice choices (issue #34) or stopped at its `fail1` branch (#78).
+fn native_name(key: &Key) -> Option<&'static str> {
+    match (key.1.as_str(), key.2.as_str()) {
+        ("DA.Internal.Prelude", "zip") => Some("zip"),
+        _ => None,
+    }
 }
 
 /// The number of value arguments of a function type (after any foralls).
@@ -1438,7 +1490,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                     Some(t) => format!("{lit}.concat({t})"),
                 }
             }
-            V::Clo(_) | V::Prim(..) | V::OrdPrim(..) | V::Sorting(..) | V::TyClo(_) => {
+            V::Clo(_) | V::Prim(..) | V::OrdPrim(..) | V::Sorting(..) | V::Native(..) | V::TyClo(_) => {
                 return Err("a function value in the state".into());
             }
             V::Ty(_) => return Err("a type in the state".into()),
@@ -1493,6 +1545,18 @@ impl<'w, 'a> Ev<'w, 'a> {
                             } else {
                                 Th::done(V::Sorting(Rc::new(f), n, Rc::new(vec![]), key.2.as_str().into()))
                             };
+                            self.globals.borrow_mut().insert(key.clone(), t.clone());
+                            t
+                        }
+                        Some(e) if native_name(&key).is_some() => {
+                            let n = def
+                                .name_with_type
+                                .as_ref()
+                                .and_then(|n| n.r#type.as_ref())
+                                .map_or(0, |t| arity_of(vp, t));
+                            let f = self.eval(vp, &None, e);
+                            let name = native_name(&key).unwrap_or_default();
+                            let t = Th::done(V::Native(Rc::new(f), n, Rc::new(vec![]), name));
                             self.globals.borrow_mut().insert(key.clone(), t.clone());
                             t
                         }
@@ -1886,6 +1950,19 @@ impl<'w, 'a> Ev<'w, 'a> {
                 };
                 self.apply(r, rest)
             }
+            V::Native(f, n, have, name) => {
+                let mut all = (*have).clone();
+                all.extend(args);
+                if all.len() < n {
+                    return V::Native(f, n, Rc::new(all), name);
+                }
+                let rest = all.split_off(n);
+                let r = match self.native(name, &all) {
+                    Some(r) => r,
+                    None => self.apply((*f).clone(), all),
+                };
+                self.apply(r, rest)
+            }
             V::OrdPrim(b, have, text) => {
                 let mut all = (*have).clone();
                 all.extend(args);
@@ -1913,6 +1990,24 @@ impl<'w, 'a> Ev<'w, 'a> {
             ),
             V::Fail(_) | V::Opaque(_) => f,
             _ => V::Opaque("application of a non-function".into()),
+        }
+    }
+
+    /// A `V::Native` function applied to all its arguments, as one Quint
+    /// expression, or `None` to run its Daml definition.
+    /// - `zip (keys m) (values m)` (how daml-stdlib's `DA.Map.toList` lists
+    ///   a map's entries, issue #78): `daMapPairs`, the `(key, value)` tuples
+    ///   in Daml's key order. The two lists have the same length. Any other
+    ///   pair of lists runs Daml's `zip`.
+    fn native(&self, name: &str, args: &[Th<'a>]) -> Option<V<'a>> {
+        match name {
+            "zip" => {
+                let (V::Q(a), V::Q(b)) = (self.force(&args[0]), self.force(&args[1])) else {
+                    return None;
+                };
+                map_pairs(&a, &b).map(V::Q)
+            }
+            _ => None,
         }
     }
 
@@ -2555,6 +2650,10 @@ impl<'w, 'a> Ev<'w, 'a> {
     fn ty_apply_v(&self, p: P<'a>, env: &Env<'a>, f: V<'a>, types: &'a [lf::Type]) -> V<'a> {
         match f {
             V::TyClo(c) => self.ty_apply(p, env, c, types),
+            // The summary needs no types; the Daml definition behind it may.
+            V::Native(f, n, have, name) if have.is_empty() => {
+                V::Native(Rc::new(self.ty_apply_v(p, env, (*f).clone(), types)), n, have, name)
+            }
             V::Ite(c, x, y) => V::Ite(
                 c,
                 Th::done(self.ty_apply_v(p, env, self.force(&x), types)),
@@ -5394,6 +5493,26 @@ mod tests {
     /// #73: Quint strings have no escapes, so a quoted text holds no `"`
     /// inside, keeps backslashes as they are, and two texts quote alike
     /// only when they are equal.
+    /// Issue #34: `zip` summarises only the keys and the values of one map,
+    /// each call the whole expression, not the start of a longer one.
+    #[test]
+    fn map_pairs_takes_one_whole_map() {
+        let m = "Map().put(x.a, 1).put(\"b)\", 2), daKeyLt0)";
+        assert_eq!(
+            map_pairs(&format!("daMapKeys({m}"), &format!("daMapValues({m}")).as_deref(),
+            Some(format!("daMapPairs({m}").as_str())
+        );
+        // Another map's values.
+        assert_eq!(map_pairs("daMapKeys(m, lt)", "daMapValues(n, lt)"), None);
+        // The values first, or keys twice.
+        assert_eq!(map_pairs("daMapValues(m, lt)", "daMapKeys(m, lt)"), None);
+        assert_eq!(map_pairs("daMapKeys(m, lt)", "daMapKeys(m, lt)"), None);
+        // Each call the start of a longer list.
+        let (k, v) = ("daMapKeys(m, lt).concat(xs)", "daMapValues(m, lt).concat(xs)");
+        assert_eq!(map_pairs(k, v), None);
+        assert!(!closes_at_end("m, lt"));
+    }
+
     #[test]
     fn quote_is_injective_and_escape_free() {
         let texts = [

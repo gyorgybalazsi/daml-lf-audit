@@ -88,5 +88,23 @@ approximated because of a sort any more, so 33 actions are approximated at
 all, down from 56. These two counts take each action name once across all 34
 runs (an interface choice once, creates included), so the baseline is 23 and
 56 where the paragraph above, counted per main package, has 28 and 55. No action translated before is lost in either mode.
-`DA.Map.toList` itself stays dropped: it zips two lists of unknown length
+`DA.Map.toList` itself stayed dropped: it zips two lists of unknown length
 ([#78](https://github.com/gyorgybalazsi/daml-lf-audit/issues/78)).
+
+A profile of the budget drops
+([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)), counting
+each evaluation step against the standard library or Splice function whose
+code it runs, found 45 business choices out of budget with `--any-value`. 17
+of them reach it only through the test token's implementations
+(`splice-test-token-v2`). Of the other 28, the largest group, 8, spends it in
+`DA.Map` functions: `fromList`, `merge`, `union` and map equality, all of
+which list the map's entries with `toList`. The evaluator now writes
+`zip (keys m) (values m)`, which is `toList`, as one call of the Quint helper
+`daMapPairs`, which also closes #78. That translates 4 more business choices
+with `--any-value` (252 of 369; `AmuletConversionRateFeed_Update`,
+`BatchedMarkersProxy_CreateMarkersV2` and splitwell's two `InitiateTransfer`)
+and 1 more by default (231). 41 business choices still exhaust the budget,
+and 4 left it for another limit. Summarising `fromList` and `union` the same
+way gained nothing: the maps they build in `AmuletRules_SetConfig` and
+`DsoRules_SetSynchronizerNodeConfig` are too large as expressions. No action
+translated before is lost in either mode.
