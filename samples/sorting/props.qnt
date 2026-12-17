@@ -63,7 +63,7 @@ module props {
       else if (o.tag == "sortTags") perm(b.tags, o.tags) and nondec(o.tags, x => R.get(x))
       else if (o.tag == "sortPrefixed") perm([b.owner].concat(b.ps), o.ps) and nondec(o.ps, x => R.get(x))
       // unique (if none then [] else ps): true whenever ps is unique.
-      else if (o.tag == "uniqueIf") not(uniq(b.ps)) or o.ok
+      else if (o.tag == "uniqueIf") o.ok == (o.n == 1 or uniq(b.ps))
       else if (o.tag == "sortPair") perm([b.owner, b.clerk], o.ps) and nondec(o.ps, x => R.get(x))
       else false
     }
@@ -118,14 +118,17 @@ module props {
   def rpsCmp(a: int, b: int): Ordering =
     if (a == b) Ordering_EQ else if ((b - a + 3) % 3 == 1) Ordering_LT else Ordering_GT
   def byTen(a: int, b: int): Ordering = intCmp(a / 10, b / 10)
+  def ltgt(a: int, b: int): Ordering = if (a < b) Ordering_LT else Ordering_GT
+  def near(a: int, b: int): Ordering = if (a - b <= 1 and b - a <= 1) Ordering_EQ else intCmp(a, b)
+  def sortQ(l: List[a], c: (a, a) => Ordering): List[a] = daSortBy(l, c, Ordering_GT)
   def strCmp(a: str, b: str): Ordering =
     if (a == b) Ordering_EQ else if (STR_RANK.get(a) <= STR_RANK.get(b)) Ordering_LT else Ordering_GT
-  def heads(l: List[a], c: (a, a) => Ordering): List[a] = daGroupHeads(daSortBy(l, c), c)
+  def heads(l: List[a], c: (a, a) => Ordering): List[a] = daGroupHeads(sortQ(l, c), c, Ordering_EQ)
   def dedupQ(l: List[a], c: (a, a) => Ordering): List[a] =
-    daSortBy(
+    sortQ(
       daGroupHeads(
-        daSortBy(l.foldl([], (acc, x) => acc.append({ e: x, i: acc.length() })), (p, q) => c(p.e, q.e)),
-        (p, q) => c(p.e, q.e)),
+        sortQ(l.foldl([], (acc, x) => acc.append({ e: x, i: acc.length() })), (p, q) => c(p.e, q.e)),
+        (p, q) => c(p.e, q.e), Ordering_EQ),
       (p, q) => intCmp(p.i, q.i))
     .foldl([], (acc, p) => acc.append(p.e))
   val concreteAsDaml: bool =
@@ -135,15 +138,18 @@ module props {
     else
       val o = Out_acs.get(made.getOnlyElement())
       and {
-        o.ns == daSortBy(xs, rpsCmp)
+        o.ns == sortQ(xs, rpsCmp)
           .concat(heads(xs, rpsCmp))
           .concat(dedupQ(xs, rpsCmp))
-          .concat(daSortBy(ys, byTen))
+          .concat(sortQ(ys, byTen))
           .concat(dedupQ(ys, byTen))
           .concat([
             if (heads([2, 0, 1], rpsCmp).length() == 3) 1 else 0,
             if (heads([3, 1, 3], intCmp).length() == 3) 1 else 0,
-          ]),
+          ])
+          .concat(sortQ([2, 1, 2, 0, 1], ltgt))
+          .concat(heads([3, 1, 2, 5, 4], near))
+          .concat(dedupQ([3, 1, 2, 5, 4], near)),
         o.tags == heads(["b", "a#", "aZ", "c", "a#", "a~", "a b"], strCmp),
       }
   val ringAsDaml: bool = rpsAsDaml and concreteAsDaml

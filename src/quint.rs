@@ -209,11 +209,13 @@ enum V<'a> {
     /// (issue #70), untranslatable otherwise.
     OrdPrim(BF, Rc<Vec<Th<'a>>>, bool),
     /// A DA.List sort or dedup function (the value, its arity, the
-    /// arguments so far, its name). A fully concrete list (at most 100
-    /// elements, the list literal limit) runs the Daml definition; any other
-    /// list becomes a call of a Quint helper that ports Daml's algorithm
-    /// (`Ev::sort_q`), because unrolling a merge sort over a symbolic list
-    /// exhausts any budget.
+    /// arguments so far, its name). A list of known length (at most 100
+    /// elements, the list literal limit) runs the Daml definition, with
+    /// parties and text ranked by `STR_RANK`; any other list, or one whose
+    /// definition does not compute, becomes a call of a Quint helper that
+    /// ports Daml's algorithm (`Ev::sort_q`), because unrolling a merge sort
+    /// over a list of unknown length exhausts any budget. While `no_sort` is
+    /// set, sorting works as before issue #70 instead.
     Sorting(Rc<V<'a>>, usize, Rc<Vec<Th<'a>>>, Rc<str>),
     /// An update (not yet run) and the environment it closes over.
     Upd(P<'a>, Env<'a>, &'a lf::Update),
@@ -349,28 +351,29 @@ fn fname(s: &str) -> String {
 ///
 /// `Ev::sort_q` builds `dedupSortBy`, `dedupBy` and `uniqueBy` from these.
 /// They are `def`s, not `pure def`s: their arguments read the state.
-fn sort_helpers(ord: &[String; 3]) -> String {
-    let [_, eq, gt] = ord;
-    format!(
+/// The helpers take Daml's `GT` (`EQ`) as an argument, because a model
+/// with two daml-prim packages has two `Ordering` types.
+fn sort_helpers() -> String {
+    String::from(
         "  // DA.List's sort and dedup algorithms, for lists of unknown length.\n  \
-         def daMergeBy(cmp, xs, ys) =\n    \
-         range(0, xs.length() + ys.length()).foldl({{ out: [], i: 0, j: 0 }}, (s, k) =>\n      \
-         if (s.i >= xs.length()) {{ out: s.out.append(ys[s.j]), i: s.i, j: s.j + 1 }}\n      \
-         else if (s.j >= ys.length()) {{ out: s.out.append(xs[s.i]), i: s.i + 1, j: s.j }}\n      \
-         else if (cmp(xs[s.i], ys[s.j]) == {gt}) {{ out: s.out.append(ys[s.j]), i: s.i, j: s.j + 1 }}\n      \
-         else {{ out: s.out.append(xs[s.i]), i: s.i + 1, j: s.j }}).out\n  \
-         def daSortBy(xs, cmp) =\n    \
+         def daMergeBy(cmp, ordGt, xs, ys) =\n    \
+         range(0, xs.length() + ys.length()).foldl({ out: [], i: 0, j: 0 }, (s, k) =>\n      \
+         if (s.i >= xs.length()) { out: s.out.append(ys[s.j]), i: s.i, j: s.j + 1 }\n      \
+         else if (s.j >= ys.length()) { out: s.out.append(xs[s.i]), i: s.i + 1, j: s.j }\n      \
+         else if (cmp(xs[s.i], ys[s.j]) == ordGt) { out: s.out.append(ys[s.j]), i: s.i, j: s.j + 1 }\n      \
+         else { out: s.out.append(xs[s.i]), i: s.i + 1, j: s.j }).out\n  \
+         def daSortBy(xs, cmp, ordGt) =\n    \
          if (xs.length() == 0) xs\n    \
          else range(0, xs.length()).foldl(xs.foldl([], (acc, x) => acc.append([x])), (xss, r) =>\n      \
          if (xss.length() <= 1) xss\n      \
          else range(0, (xss.length() + 1) / 2).foldl([], (acc, k) =>\n        \
-         if (2 * k + 1 < xss.length()) acc.append(daMergeBy(cmp, xss[2 * k], xss[2 * k + 1]))\n        \
+         if (2 * k + 1 < xss.length()) acc.append(daMergeBy(cmp, ordGt, xss[2 * k], xss[2 * k + 1]))\n        \
          else acc.append(xss[2 * k])))[0]\n  \
-         def daGroupHeads(xs, cmp) =\n    \
+         def daGroupHeads(xs, cmp, ordEq) =\n    \
          xs.foldl([], (out, x) =>\n      \
          if (out.length() == 0) out.append(x)\n      \
-         else if (cmp(out[out.length() - 1], x) == {eq}) out\n      \
-         else out.append(x))\n\n"
+         else if (cmp(out[out.length() - 1], x) == ordEq) out\n      \
+         else out.append(x))\n\n",
     )
 }
 
@@ -1068,9 +1071,9 @@ struct Ev<'w, 'a> {
     /// How many sort comparators `sort_q` is translating right now, one
     /// inside another: an ordering of parties or text uses `STR_RANK` there.
     in_cmp: Cell<u32>,
-    /// The Quint constructors of Daml's `Ordering` (LT, EQ, GT), once a
-    /// sort helper is used: the helpers are written into the module then.
-    ordering: RefCell<Option<[String; 3]>>,
+    /// Set once a sort helper is used: the helpers are written into the
+    /// module then.
+    helpers: Cell<bool>,
     /// Set when the current action called a sort helper.
     sorted: Cell<bool>,
     /// Set while an action is translated again without the sort helpers,
@@ -1649,21 +1652,44 @@ impl<'w, 'a> Ev<'w, 'a> {
                 let rest = all.split_off(n);
                 let list = self.force(&all[n - 1]);
                 let known = self.known_length(list.clone(), 100);
+                let len = self.list_len(&list);
                 let r = if self.no_sort.get() {
                     if known {
                         self.apply((*f).clone(), all)
                     } else {
                         V::Opaque("sorting or deduplicating a list of unknown length".into())
                     }
-                } else if known && self.concrete(&list, 0) {
-                    self.apply((*f).clone(), all)
-                } else {
-                    match self.sort_q(&name, &all) {
-                        // A known-length list keeps the Daml definition when
-                        // the helper cannot be written.
-                        V::Opaque(_) if known => self.apply((*f).clone(), all),
+                } else if known {
+                    // Daml's definition keeps the length known, so a later
+                    // loop over the result is exact; parties and text in its
+                    // comparisons are ranked by `STR_RANK`. When it does not
+                    // compute (a merge sort of five symbolic numbers already
+                    // exhausts the budget), the helpers take over, with the
+                    // budget the definition spent given back; a sort's result
+                    // then keeps the list's length, element by element.
+                    self.sorted.set(true);
+                    let fuel = self.fuel.get();
+                    self.in_cmp.set(self.in_cmp.get() + 1);
+                    let r = self.apply((*f).clone(), all.clone());
+                    self.in_cmp.set(self.in_cmp.get() - 1);
+                    // A result can hold the exhausted budget deep inside.
+                    let spent = self.fuel.get() == 0;
+                    match r {
+                        r if spent || matches!(r, V::Opaque(_)) => {
+                            self.fuel.set(fuel);
+                            match self.sort_q(&name, &all) {
+                                V::Opaque(_) => r,
+                                V::Q(q) if name.starts_with("sort") => (0..len).rev().fold(V::Nil, |t, i| {
+                                    V::Cons(Th::done(V::Q(format!("({q})[{i}]"))), Th::done(t))
+                                }),
+                                q => q,
+                            }
+                        }
                         r => r,
                     }
+                } else {
+                    self.sorted.set(true);
+                    self.sort_q(&name, &all)
                 };
                 self.apply(r, rest)
             }
@@ -2256,25 +2282,6 @@ impl<'w, 'a> Ev<'w, 'a> {
         v
     }
 
-    /// Whether `v` is a list whose length is known (at most `max`).
-    /// Whether a value holds no symbolic part: every list in it known to
-    /// the end, every element concrete.
-    fn concrete(&self, v: &V<'a>, depth: usize) -> bool {
-        if depth > 200 {
-            return false;
-        }
-        match v {
-            V::Int(_) | V::Num(..) | V::Text(_) | V::Bool(_) | V::Unit | V::Enum(..) => true,
-            V::Nil | V::None_ => true,
-            V::Rec(fs) => fs.iter().all(|(_, t)| self.concrete(&self.force(t), depth + 1)),
-            V::Variant(_, _, t) | V::Some_(t) => self.concrete(&self.force(t), depth + 1),
-            V::Cons(h, t) => {
-                self.concrete(&self.force(h), depth + 1) && self.concrete(&self.force(t), depth + 1)
-            }
-            _ => false,
-        }
-    }
-
     /// `<`, `<=`, `>`, `>=` on parties or text inside a sort comparator:
     /// their ranks in `STR_RANK`, which orders every string of the model as
     /// Daml does (see `str_rank`).
@@ -2297,7 +2304,7 @@ impl<'w, 'a> Ev<'w, 'a> {
 
     /// A DA.List sort or dedup function on a list that is not fully
     /// concrete: a call of the Quint helper that ports its algorithm
-    /// (`SORT_HELPERS`), with the Daml comparator run on two fresh symbolic
+    /// (`sort_helpers`), with the Daml comparator run on two fresh symbolic
     /// values as a Quint lambda. Issue #70; the definitions are in
     /// `DA/List.daml` (digital-asset/daml, read 2026-12-17). `all` holds the
     /// function's arguments: the `Ord` dictionary or the comparator, the key
@@ -2325,36 +2332,47 @@ impl<'w, 'a> Ev<'w, 'a> {
             },
         };
         // The comparator built Daml's `Ordering` values, so its Quint type
-        // is declared by now.
-        let ord = {
+        // is declared by now. A model with two daml-prim packages has two
+        // such types: the one whose constructors the comparator names, or
+        // the only one.
+        let ords: Vec<[String; 3]> = {
             let ty = self.types.borrow();
-            let i = ty.by_key.iter().find_map(|(k, r)| match r {
-                Ok(i) if k.1 == "GHC.Types" && k.2 == "Ordering" => Some(*i),
-                _ => None,
-            });
-            i.map(|i| ["LT", "EQ", "GT"].map(|c| ty.ctor(i, c)))
+            let mut is: Vec<usize> = ty
+                .by_key
+                .iter()
+                .filter_map(|(k, r)| match r {
+                    Ok(i) if k.1 == "GHC.Types" && k.2 == "Ordering" => Some(*i),
+                    _ => None,
+                })
+                .collect();
+            is.sort();
+            is.dedup();
+            is.into_iter().map(|i| ["LT", "EQ", "GT"].map(|c| ty.ctor(i, c))).collect()
         };
-        let Some([lt, eq, gt]) = ord else {
-            return V::Opaque("a sort comparator without Daml's Ordering".into());
+        let named: Vec<&[String; 3]> = ords.iter().filter(|o| o.iter().any(|c| names(&lam, c))).collect();
+        let [lt, eq, gt] = match (named.as_slice(), ords.as_slice()) {
+            ([o], _) => (*o).clone(),
+            ([], [o]) => o.clone(),
+            ([], []) => return V::Opaque("a sort comparator without Daml's Ordering".into()),
+            _ => return V::Opaque("a sort comparator whose Ordering type is ambiguous".into()),
         };
         // The calls nest the helpers here, not in helpers of their own:
         // Quint infers a pure effect for the list of a `def` that passes it
         // on to another `def`, and the list reads the state.
         let q = match kind {
-            0 => format!("daSortBy({xs}, {lam})"),
-            1 => format!("daGroupHeads(daSortBy({xs}, {lam}), {lam})"),
+            0 => format!("daSortBy({xs}, {lam}, {gt})"),
+            1 => format!("daGroupHeads(daSortBy({xs}, {lam}, {gt}), {lam}, {eq})"),
             // `dedupBy`: index, `dedupSortBy`, re-sort by index.
             2 => format!(
                 "daSortBy(daGroupHeads(daSortBy({xs}.foldl([], (acc, x) => acc.append({{ e: x, i: acc.length() }})), \
-                 {lam}), {lam}), (p, q) => if (p.i < q.i) {lt} else if (p.i == q.i) {eq} else {gt})\
+                 {lam}, {gt}), {lam}, {eq}), (p, q) => if (p.i < q.i) {lt} else if (p.i == q.i) {eq} else {gt}, {gt})\
                  .foldl([], (acc, p) => acc.append(p.e))"
             ),
             // `uniqueBy`: `dedupBy` keeps one element per group of the
             // sorted list; the index plays no part in the comparisons.
-            _ => format!("(daGroupHeads(daSortBy({xs}, {lam}), {lam}).length() == {xs}.length())"),
+            _ => format!("(daGroupHeads(daSortBy({xs}, {lam}, {gt}), {lam}, {eq}).length() == {xs}.length())"),
         };
-        *self.ordering.borrow_mut() = Some([lt, eq, gt]);
-        self.sorted.set(true);
+        self.helpers.set(true);
         V::Q(q)
     }
 
@@ -2393,6 +2411,18 @@ impl<'w, 'a> Ev<'w, 'a> {
         }
     }
 
+    /// The number of known elements at the front of a list.
+    fn list_len(&self, v: &V<'a>) -> usize {
+        let mut cur = v.clone();
+        let mut n = 0;
+        while let V::Cons(_, t) = cur {
+            n += 1;
+            cur = self.force(&t);
+        }
+        n
+    }
+
+    /// Whether `v` is a list whose length is known (at most `max`).
     fn known_length(&self, v: V<'a>, max: usize) -> bool {
         let mut cur = v;
         for _ in 0..=max {
@@ -2762,7 +2792,7 @@ impl<'w, 'a> Gen<'w, 'a> {
     /// earlier action, so any limit counts once a helper has been written.
     fn retry_unsorted<T>(&self, res: &Result<T, String>) -> bool {
         matches!(res, Err(e) if is_limit(e))
-            && (self.ev.sorted.get() || self.ev.ordering.borrow().is_some())
+            && (self.ev.sorted.get() || self.ev.helpers.get())
     }
 
     /// With --any-value, a value the evaluator could not compute (for
@@ -4222,7 +4252,7 @@ fn generate_with<'a>(
         lists: ListBounds::new(opts.max_list),
         unknown_folds: RefCell::new(Vec::new()),
         in_cmp: Cell::new(0),
-        ordering: RefCell::new(None),
+        helpers: Cell::new(false),
         sorted: Cell::new(false),
         no_sort: Cell::new(false),
     };
@@ -4863,8 +4893,8 @@ fn generate_with<'a>(
          }\n  \
          pure def truncMod(n: int, d: int): int = n - d * truncDiv(n, d)\n\n",
     );
-    if let Some(ord) = g.ev.ordering.borrow().as_ref() {
-        s.push_str(&sort_helpers(ord));
+    if g.ev.helpers.get() {
+        s.push_str(&sort_helpers());
     }
     let decls = g.ev.types.borrow().declarations();
     if !decls.is_empty() {

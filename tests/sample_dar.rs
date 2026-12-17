@@ -1668,11 +1668,14 @@ fn sorting_choices_translate() {
         .iter()
         .map(|a| (a["action"].as_str().unwrap().into(), a["reason"].as_str().unwrap().into()))
         .collect();
-    // SortHuge's helper expression passes the size limit, so it is
-    // translated again as before #70: an unknown-length sort drops.
+    // SortHuge's helper expression passes the size limit, and Wide's ensure
+    // clause sorts a list too large to write out (the first sort of the
+    // module), so both are translated again as before #70: an unknown-length
+    // sort drops.
     assert_eq!(
         dropped,
         [
+            ("create Wide".to_string(), "sorting or deduplicating a list of unknown length".to_string()),
             ("Book.SortCids".to_string(), "LESS_EQ on text, parties or structured values".to_string()),
             ("Book.SortHuge".to_string(), "sorting or deduplicating a list of unknown length".to_string()),
         ]
@@ -1685,10 +1688,15 @@ fn sorting_choices_translate() {
         assert_eq!(paths_of(&rep, &format!("Book.{c}")), Some(1), "Book.{c}: {rep}");
     }
     assert_eq!(paths_of(&rep, "Ring.SortRps"), Some(1), "{rep}");
+    // A list of known length keeps it through the sort: the loop over the
+    // five sorted numbers is exact, not bounded by --max-list.
+    assert_eq!(paths_of(&rep, "Ring.SortFive"), Some(1), "{rep}");
+    assert!(!rep["bounded"].as_array().unwrap().iter().any(|a| a == "Ring.SortFive"), "{rep}");
     // With --any-value the retry's unknown sorted list is any list, so
     // SortHuge is translated; without the retry it stays too large.
     let rep = report(&["quint", "--any-value", "--report", "-o", "/dev/null", dar.to_str().unwrap()]);
     assert_eq!(paths_of(&rep, "Book.SortHuge"), Some(1), "{rep}");
+    assert_eq!(paths_of(&rep, "create Wide"), Some(1), "{rep}");
 }
 
 /// Issue #70: party names must be ASCII, as Daml party ids are, because
