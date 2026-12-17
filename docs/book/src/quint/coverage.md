@@ -8,7 +8,7 @@ Each reason has an issue:
 
 | Business choices | Why they are dropped | Plan |
 |---|---|---|
-| 46 | More than 64 paths: forks whose branches each return several paths, mostly a `case` on each element of a loop of updates (see below) | Measured in [#76](https://github.com/gyorgybalazsi/daml-lf-audit/issues/76): run such a loop one element at a time, so that #46 merges each element's fork |
+| 46 | More than 64 paths, or more than 1,024 forks: mostly forks with a branch that returns several paths, the largest group a `case` on each element of a loop of updates (see below) | Run such a loop one element at a time, so that #46 can merge each element's fork ([#87](https://github.com/gyorgybalazsi/daml-lf-audit/issues/87), design first) |
 | 40 | The evaluator's step budget runs out, mostly in `DA.Map` code and long lambdas, and since #54 in the code after a loop over an unknown list | Summarise the expensive functions ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)) |
 | 5 | A value of the recursive type `AnyValue` that #54's loops do not cover | Approximate it ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) |
 | 3 | `if c then x else error ...` inside an expression | Translate exactly, as a guard on `c` ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)) |
@@ -131,28 +131,42 @@ to 1. The counts here take each action name once over the 34 runs, and the
 script counts 370 business choices where the chapter keeps 369.
 
 What forks the choices with more than 64 paths
-([#76](https://github.com/gyorgybalazsi/daml-lf-audit/issues/76))? A scratch
-build logged, for each of them, the forks that the merges of #27 and #46 left
-unmerged and how many paths each one produced. Every fork that multiplied the
-paths stayed unmerged for one reason: each of its branches returned several
-paths, and #46 merges only branches that return one path each.
+([#76](https://github.com/gyorgybalazsi/daml-lf-audit/issues/76))? The same
+error also fires when one action forks more than 1,024 times, merged or not. A
+scratch build logged, for each of these choices, the forks that the merges of
+#27 and #46 left unmerged and how many paths each produced. It logged only
+forks where both branches return at least one path.
 
-The forks fall into these groups, counted with `--any-value` and by default:
+On `splice-amulet`, a second build classified each unmerged fork. All of them
+had a branch that returned several paths, the only case #46 never merges.
+Elsewhere a few forks returned one path on each side and still stayed
+unmerged, because #46's other conditions failed. Examples are
+`ClaimExpiredRewards`, `BuyTrafficRequest_Complete` and
+`MintingDelegation_AssignAndMint`.
+
+A choice is filed below under the fork that produced the most paths. Four
+choices logged no such fork, so they are placed by what they do; they likely
+met the 1,024-fork limit instead. These are an `AllocationFactory_Allocate`,
+an `AllocationRequest_Reject`, and the two proxies' `AllocationFactory_Allocate`.
 
 | Group | --any-value | default | What forks |
 |---|---|---|---|
 | Amulet's transfer inputs | 14 | 10 | a `case` on each transfer input inside a loop of updates; the rest of the loop runs inside every alternative |
-| One path per interface implementer | 4 | 2 | `Holding`, with 6 to 8 implementers |
-| `--any-value` alternatives and map lookups | 10 | 0 | ANS and subscription payment collection |
+| Interface implementers | 4 | 2 | one path per implementer: `Holding` (3 to 8 implementers) and `AllocationFactory` |
+| `--any-value` alternatives and map lookups | 10 | 0 | ANS and subscription payment collection, `ExpireAmuletAllocations` |
 | Weights and beneficiaries | 6 | 2 | `WalletUserProxy`'s choices |
 | Loops up to the list bound | 7 | 6 | `ClaimExpiredRewards`, `ConvertFeaturedAppActivityMarkers` and others |
-| Other | 5 | 0 | allocation cancels and withdrawals with `EventLog` implementers |
+| Other | 5 | 0 | allocation cancels and the V2 `ExpireAmuletAllocations` |
 
-A higher cap is not the fix. At 512 paths, and again at 2048, no choice passes
-the cap, but 39 of the 46 (16 of 20 by default) then exhaust the evaluation
-budget exploring their paths. That gains 4 business choices with `--any-value`
-(256 of 369) and 2 by default (233), the same at both caps. The largest group
-needs the loop run one element at a time: each element's `case` then forks
-into one path per branch, which #46 merges before the next element runs. That
-needs a design document, because it changes how a loop of updates is
-translated.
+A higher cap is not the fix. At 512 paths, and again at 2048 (the fork limit
+raised with it), no choice is dropped for paths. With `--any-value`, 39 of the
+46 then exhaust the evaluation budget exploring their paths. 4 are translated,
+and 3 meet other limits. By default, 16 of the 20 exhaust the budget, 2 are
+translated and 2 stop at `AnyValue`. That gains 4 business choices with
+`--any-value` (256 of 369) and 2 by default (233), the same at both caps.
+
+For the largest group, the loop should run one element at a time. Each
+element's `case` then forks into one path per branch, which #46 can merge
+before the next element runs, unless its other conditions fail. That gains at
+most the group's 14 (10 by default), and needs a design document first
+([#87](https://github.com/gyorgybalazsi/daml-lf-audit/issues/87)).
