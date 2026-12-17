@@ -94,7 +94,8 @@ enum Cmd {
         /// most this many elements, and a loop over a list whose length is
         /// unknown runs at most this many times. Without it these bounds are
         /// 4, 2 and 2. Longer lists are left out, and an action that cuts a
-        /// loop or takes a list argument is listed as bounded.
+        /// loop, or whose choice argument or create payload holds a list, is
+        /// listed as bounded.
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(0..=quint::MAX_LIST_FLAG as i64))]
         max_list: Option<u8>,
         /// Write the module here instead of stdout.
