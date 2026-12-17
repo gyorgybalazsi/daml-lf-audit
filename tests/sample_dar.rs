@@ -501,16 +501,18 @@ fn any_value_keeps_the_choices_the_default_drops() {
             .collect::<Vec<_>>()
             .into()
     };
-    let sorting = "sorting or deduplicating a list of unknown length";
+    // Sorting by a hash, or sorting contract ids, gives an unknown list
+    // (sorting itself is translated, #70).
+    let hash = "builtin SHA256_TEXT";
     let unknown = serde_json::json!([
-        ["create Sealed", "builtin SHA256_TEXT"],
-        ["Club.Archive", sorting],
-        ["Host.Archive", sorting],
-        ["Locker.ArchiveAny", sorting],
+        ["create Sealed", hash],
+        ["Club.Archive", hash],
+        ["Host.Archive", hash],
+        ["Locker.ArchiveAny", "LESS_EQ on text, parties or structured values"],
         ["Locker.Prune", "recursive data type Shape"],
-        ["Locker.TakeSmallest", sorting],
-        ["Locker.Pack", sorting],
-        ["Locker.Unlock", "builtin SHA256_TEXT"],
+        ["Locker.Pack", hash],
+        ["Locker.TakeSmallest", hash],
+        ["Locker.Unlock", hash],
     ]);
     // A limit of the translation: dropped in both modes.
     let budget = serde_json::json!(["Locker.PayCountdown", "evaluation budget exhausted"]);
@@ -524,7 +526,7 @@ fn any_value_keeps_the_choices_the_default_drops() {
     assert!(!qnt.contains("action Locker_Unlock"));
     let rep = report(&["quint", "--report", dar]);
     let mut want = unknown.as_array().unwrap().clone();
-    want.insert(7, budget.clone());
+    want.insert(5, budget.clone());
     assert_eq!(pairs(&rep, "dropped", "reason"), serde_json::Value::from(want));
     assert_eq!(rep["approximated"], serde_json::json!([]));
     assert_eq!(rep["any_value"], false);
@@ -582,7 +584,7 @@ fn any_value_keeps_the_choices_the_default_drops() {
     let b = any_bool(prune);
     assert!(prune.contains(&format!(" = if ({b}) (Payout_acs, 0) else {{ ")), "{prune}");
     assert!(prune.contains("Payout_acs' = j"), "{prune}");
-    // `case sort amounts of`: the empty-list alternative aborts, the other
+    // `case byHash amounts of`: the empty-list alternative aborts, the other
     // pays out an unknown amount.
     let take = action_block(&qnt, "Locker_TakeSmallest");
     assert!(take.contains(&format!("not({}),", any_bool(take))));
@@ -1645,5 +1647,110 @@ fn unknown_list_witnesses_follow_the_bound() {
             })
             .collect();
         assert_eq!(held, [false, false, false, max.is_none()], "{tag} {invs:?}");
+    }
+}
+
+fn sorting_dar() -> PathBuf {
+    root().join("samples/sorting/lfaudit-sorting-1.0.0.dar")
+}
+
+/// Issue #70: every DA.List sort and dedup function translates on a list of
+/// unknown length (a contract field), a known head in front of one, a
+/// conditional list and a known-length list with symbolic elements. Sorting
+/// contract ids stays dropped: the model has no order for them.
+#[test]
+fn sorting_choices_translate() {
+    let dar = sorting_dar();
+    let rep = report(&["quint", "--report", "-o", "/dev/null", dar.to_str().unwrap()]);
+    let dropped: Vec<(String, String)> = rep["dropped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| (a["action"].as_str().unwrap().into(), a["reason"].as_str().unwrap().into()))
+        .collect();
+    // SortHuge's helper expression passes the size limit, and Wide's ensure
+    // clause sorts a list too large to write out (the first sort of the
+    // module), so both are translated again as before #70: an unknown-length
+    // sort drops.
+    assert_eq!(
+        dropped,
+        [
+            ("create Wide".to_string(), "sorting or deduplicating a list of unknown length".to_string()),
+            ("Book.SortCids".to_string(), "LESS_EQ on text, parties or structured values".to_string()),
+            ("Book.SortHuge".to_string(), "sorting or deduplicating a list of unknown length".to_string()),
+        ]
+    );
+    for c in [
+        "Sort", "DedupSort", "Dedup", "Unique", "SortBy", "DedupSortBy", "SortOn", "DedupOn",
+        "DedupBy", "UniqueOn", "UniqueBy", "SortLegs", "SortTags", "SortPrefixed", "UniqueIf",
+        "SortPair", "DedupPair", "UniquePair", "SortStrict",
+    ] {
+        assert_eq!(paths_of(&rep, &format!("Book.{c}")), Some(1), "Book.{c}: {rep}");
+    }
+    assert_eq!(paths_of(&rep, "Ring.SortRps"), Some(1), "{rep}");
+    // A list of known length keeps it through the sort: the loop over the
+    // five sorted numbers is exact, not bounded by --max-list.
+    assert_eq!(paths_of(&rep, "Ring.SortFive"), Some(1), "{rep}");
+    assert!(!rep["bounded"].as_array().unwrap().iter().any(|a| a == "Ring.SortFive"), "{rep}");
+    // With --any-value the retry's unknown sorted list is any list, so
+    // SortHuge is translated; without the retry it stays too large.
+    let rep = report(&["quint", "--any-value", "--report", "-o", "/dev/null", dar.to_str().unwrap()]);
+    assert_eq!(paths_of(&rep, "Book.SortHuge"), Some(1), "{rep}");
+    assert_eq!(paths_of(&rep, "create Wide"), Some(1), "{rep}");
+}
+
+/// Issue #70: party names must be ASCII, as Daml party ids are, because
+/// `STR_RANK` orders parties by code point.
+#[test]
+fn non_ascii_party_names_are_refused() {
+    let dar = sorting_dar();
+    let out = Command::new(env!("CARGO_BIN_EXE_lfaudit"))
+        .args(["quint", dar.to_str().unwrap(), "--parties", "alice,b\u{f3}b", "-o", "/dev/null"])
+        .output()
+        .unwrap();
+    assert_ne!(out.status.code(), Some(0));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("is not ASCII"), "{err}");
+}
+
+/// Issue #70: Quint's verdicts on the sorting fixture
+/// (samples/sorting/props.qnt). `asDaml` checks every Book choice's result
+/// against Daml's behaviour, with lists of up to three elements so that
+/// keeping the first of `[a, b, a]` shows; `rpsAsDaml` checks Daml's merge
+/// sort with a comparator that is not a total preorder, on lists of up to
+/// four (where an insertion sort differs); `concreteAsDaml` is the
+/// differential test, Daml's definitions run by the evaluator on concrete
+/// lists against the helpers on the same lists.
+#[test]
+fn sorting_matches_daml() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let runs: [(&str, &[&str], &str, &str, &str); 2] = [
+        ("book", &["--max-list", "3"], "bookStep", "asDaml", "300"),
+        ("ring", &["--max-list", "4", "--amounts", "0,1,2"], "ringStep", "ringAsDaml", "100"),
+    ];
+    for (tag, opts, step, inv, samples) in runs {
+        let dir = root().join("target/sorting-test").join(tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(root().join("samples/sorting/props.qnt"), dir.join("props.qnt")).unwrap();
+        let (dar, out) = (sorting_dar(), dir.join("sorting.qnt"));
+        let mut args = vec!["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
+        args.extend(opts);
+        assert_eq!(run(&args).0, 0);
+        let out = Command::new(quint[0])
+            .args(&quint[1..])
+            .current_dir(&dir)
+            .args(["run", "props.qnt", "--main=props"])
+            .arg(format!("--step={step}"))
+            .arg(format!("--invariant={inv}"))
+            .arg(format!("--max-samples={samples}"))
+            .args(["--max-steps=20", "--backend=typescript", "--seed=7"])
+            .output()
+            .unwrap();
+        let r = String::from_utf8_lossy(&out.stdout);
+        assert!(r.contains("[ok] No violation found"), "{tag}: {r}");
     }
 }

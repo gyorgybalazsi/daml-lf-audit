@@ -56,8 +56,8 @@ up with two parties, a handful of contracts and lists of length 0, 1 or 2.
 
 A second challenge comes before the first: the Daml code has to be translated
 into Quint at all. Some of it `lfaudit`'s evaluator (a symbolic evaluator of
-the compiled Daml-LF) cannot compute, such as hashes, sorting a list of
-unknown length, text building and values of recursive data types. Each such
+the compiled Daml-LF) cannot compute, such as hashes, text building and
+values of recursive data types. Each such
 value becomes an unknown value ([Approximating unknown values](quint/any-value.md)) or an
 approximation, or its choice is left out of the model
 ([What can't be translated](quint/limits.md)). Most of the work on coverage

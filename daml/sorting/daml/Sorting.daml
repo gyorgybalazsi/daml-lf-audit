@@ -1,0 +1,200 @@
+module Sorting where
+
+import DA.List
+
+-- A leg of a transfer: who, and on which side. The derived Ord compares
+-- `who` first, then `side` (Send before Recv).
+data Side = Send | Recv
+  deriving (Eq, Ord, Show)
+
+data Leg = Leg with
+    who : Party
+    side : Side
+  deriving (Eq, Ord, Show)
+
+-- A comparator that is not a total preorder: 0 < 1 < 2 < 0, like
+-- rock-paper-scissors. Daml's merge sort gives one answer on it, an
+-- insertion sort another.
+rps : Int -> Int -> Ordering
+rps a b
+  | a == b = EQ
+  | (b - a + 3) % 3 == 1 = LT
+  | otherwise = GT
+
+-- Never EQ, and GT both ways on 12 and 15: tells `cmp a b == GT` apart from
+-- `cmp b a == LT`.
+ltgt : Int -> Int -> Ordering
+ltgt a b = if a / 10 < b / 10 then LT else GT
+
+-- EQ on neighbours: groupBy compares with the head of a group, not with the
+-- previous element, which tells the two apart on [1, 2, 3].
+near : Int -> Int -> Ordering
+near a b = if a - b <= 1 && b - a <= 1 then EQ else compare a b
+
+-- The lists a book holds are contract fields, so the model picks them whole
+-- from a domain: their length is not known when the model is generated.
+template Book
+  with
+    clerk : Party
+    owner : Party
+    ps : [Party]
+    tags : [Text]
+    legs : [Leg]
+    cids : [ContractId Out]
+  where
+    signatory clerk
+
+    -- One choice per DA.List function.
+    choice Sort : ContractId Out
+      controller clerk
+      do create (out clerk "sort") with ps = sort ps
+    choice DedupSort : ContractId Out
+      controller clerk
+      do create (out clerk "dedupSort") with ps = dedupSort ps
+    choice Dedup : ContractId Out
+      controller clerk
+      do create (out clerk "dedup") with ps = dedup ps
+    choice Unique : ContractId Out
+      controller clerk
+      do create (out clerk "unique") with ok = unique ps
+    -- Descending, through a comparator passed directly.
+    choice SortBy : ContractId Out
+      controller clerk
+      do create (out clerk "sortBy") with ps = sortBy (\a b -> compare b a) ps
+    choice DedupSortBy : ContractId Out
+      controller clerk
+      do create (out clerk "dedupSortBy") with ps = dedupSortBy (\a b -> compare b a) ps
+    -- By side only: distinct legs tie, so which one is kept shows.
+    choice SortOn : ContractId Out
+      controller clerk
+      do create (out clerk "sortOn") with legs = sortOn (.side) legs
+    choice DedupOn : ContractId Out
+      controller clerk
+      do create (out clerk "dedupOn") with legs = dedupOn (.side) legs
+    choice DedupBy : ContractId Out
+      controller clerk
+      do create (out clerk "dedupBy") with legs = dedupBy (\a b -> compare a.side b.side) legs
+    choice UniqueOn : ContractId Out
+      controller clerk
+      do create (out clerk "uniqueOn") with ok = uniqueOn (.side) legs
+    choice UniqueBy : ContractId Out
+      controller clerk
+      do create (out clerk "uniqueBy") with ok = uniqueBy (\a b -> compare a.side b.side) legs
+    -- A derived Ord on a record (party first, then a variant).
+    choice SortLegs : ContractId Out
+      controller clerk
+      do create (out clerk "sortLegs") with legs = sort legs
+    -- Text, through LESS_EQ on Text.
+    choice SortTags : ContractId Out
+      controller clerk
+      do create (out clerk "sortTags") with tags = sort tags
+    -- The shapes a list can take: a known head in front of the field, a
+    -- conditional list, and a list of known length with symbolic elements.
+    choice SortPrefixed : ContractId Out
+      controller clerk
+      do create (out clerk "sortPrefixed") with ps = sort (owner :: ps)
+    choice UniqueIf : ContractId Out
+      with
+        none : Bool
+      controller clerk
+      do create (out clerk "uniqueIf") with
+           ok = unique (if none then [] else ps)
+           n = if none then 1 else 0
+    choice SortPair : ContractId Out
+      controller clerk
+      do create (out clerk "sortPair") with ps = sort [owner, clerk, owner]
+    choice DedupPair : ContractId Out
+      controller clerk
+      do create (out clerk "dedupPair") with ps = dedup [owner, clerk, owner]
+    choice UniquePair : ContractId Out
+      controller clerk
+      do create (out clerk "uniquePair") with ok = unique [owner, clerk]
+    -- A comparator that may fail: the helpers cannot take it, so a list of
+    -- known length runs Daml's own definition, as before #70.
+    choice SortStrict : ContractId Out
+      with
+        x : Int
+        y : Int
+      controller clerk
+      do create (out clerk "sortStrict") with
+           ns = sortBy (\a b -> if a == b then error "dup" else compare a b) [x, y]
+
+    -- Contract ids have no order in the model: stays dropped.
+    choice SortCids : ContractId Out
+      controller clerk
+      do create (out clerk "sortCids") with n = length (sort cids)
+
+    -- Ten nested sorts of a list joined to itself: the helpers' expression
+    -- doubles at each level and passes the size limit, so the choice is
+    -- translated again without them (as before #70).
+    choice SortHuge : ContractId Out
+      controller clerk
+      do let d z = sort (z ++ z)
+         create (out clerk "sortHuge") with tags = d (d (d (d (d (d (d (d (d (d tags)))))))))
+
+-- Numbers sorted by a comparator that is not a total preorder. A template of
+-- their own keeps the book's domain small when the tests raise --max-list.
+template Ring
+  with
+    clerk : Party
+    ns : [Int]
+  where
+    signatory clerk
+
+    choice SortRps : ContractId Out
+      controller clerk
+      do create (out clerk "sortRps") with ns = sortBy rps ns
+
+    -- Concrete lists run Daml's own definitions in the evaluator; props.qnt
+    -- runs the Quint helpers on the same lists and compares (issue #70).
+    choice Concrete : ContractId Out
+      controller clerk
+      do let xs = [2, 0, 1, 1, 0, 2, 1, 0]
+             ys = [21, 13, 25, 11, 30, 17]
+         create (out clerk "concrete") with
+           ns = concat
+             [ sortBy rps xs, dedupSortBy rps xs, dedupBy rps xs
+             , sortOn (/ 10) ys, dedupOn (/ 10) ys
+             , [if uniqueBy rps [2, 0, 1] then 1 else 0, if unique [3, 1, 3] then 1 else 0]
+             , sortBy ltgt [12, 25, 15, 11, 20], dedupSortBy near [3, 1, 2, 7, 6, 5], dedupBy near [3, 1, 2, 7, 6, 5] ]
+           tags = dedupSort ["b", "a#", "aZ", "c", "a#", "a~", "a b"]
+
+    -- A sort of a list of known length keeps its length known, so the loop
+    -- after it is exact: not bounded by --max-list.
+    choice SortFive : ()
+      with
+        a : Int
+        b : Int
+        c : Int
+        d : Int
+        e : Int
+      controller clerk
+      do _ <- forA (sort [a, b, c, d, e]) (\x -> create (out clerk "five") with n = x)
+         pure ()
+
+-- A create whose ensure clause sorts a list too large for the helpers: the
+-- create is translated again without them, as before #70.
+template Wide
+  with
+    clerk : Party
+    tags : [Text]
+  where
+    signatory clerk
+    ensure let d z = z ++ z in unique (d (d (d (d (d (d (d (d (d (d (d tags)))))))))))
+
+-- The result of one choice, with the input it came from in the book.
+template Out
+  with
+    clerk : Party
+    tag : Text
+    ps : [Party]
+    tags : [Text]
+    legs : [Leg]
+    ns : [Int]
+    ok : Bool
+    n : Int
+  where
+    signatory clerk
+
+out : Party -> Text -> Out
+out clerk tag = Out with clerk; tag; ps = []; tags = []; legs = []; ns = []; ok = False; n = 0

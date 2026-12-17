@@ -62,6 +62,35 @@ Pattern matches on symbolic values become `if` chains over Quint operators
 Quint `foldl`. Nondeterministic arguments are drawn from small domains: lists
 of up to 2 elements and maps of up to 1 entry.
 
+Sorting and deduplicating (`DA.List.sort`, `dedupSort`, `dedup`, `unique`
+and their `By` and `On` forms) run Daml's own definition on a list whose
+elements are all known, such as `[3, 1, 2]`, even with a comparator that
+reads unknown values; such a comparator on parties or text is dropped there,
+as before #70. On any other list, such as a contract field or `[c.a, c.b]`,
+they become calls of Quint helpers (`daSortBy`, `daGroupHeads`) that port the
+algorithms of `DA/List.daml`: its merge sort, and its `groupBy` for the
+dedup functions. A sort of a list of known length keeps that length, so a
+loop over the result stays exact; a dedup of such a list has an unknown length.
+A comparator the helpers cannot take, such as one that may fail, runs
+Daml's definition on a list of known length, as before #70. The comparator is
+Daml's, run on two symbolic values, so
+any `Ord` instance or comparator works, even one that is not a consistent
+order ([#70](https://github.com/gyorgybalazsi/daml-lf-audit/issues/70)).
+Quint cannot order strings, so inside a sort parties and text compare by
+their rank in `STR_RANK`. That map numbers every string literal of the module, `PARTIES`
+included, in Daml's order (by code point). A model holds no other string:
+Quint builds none, and the evaluator drops text built from unknown values.
+For the same reason `--parties` names must be ASCII, as Daml party ids are.
+Sorting contract ids is not translated, because Daml orders them by an
+encoding the model does not have.
+
+A helper call repeats the sorted list and the comparator, so it can make an
+expression pass the size limit, or an action pass another limit of the
+translation, where the action fit before. Such an action is translated again
+without the helpers, as before #70: a list of known length runs Daml's
+definition, and any other sort is an unknown value (dropped by default,
+approximated with `--any-value`).
+
 ## What is left out
 
 Anything the evaluator can't model is listed at the top of the module as "not

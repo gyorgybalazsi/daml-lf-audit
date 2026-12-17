@@ -17,7 +17,7 @@ text building, hashing. Three things keep this from undermining the idea:
   235 ([#27](https://github.com/gyorgybalazsi/daml-lf-audit/issues/27)).
 * **What is left can be approximated soundly.** The two modes fail in
   opposite directions. By default a choice the evaluator cannot fully compute
-  (a hash, a sort of a list of unknown length) is dropped, and a walk over a
+  (a hash, text built from an unknown value) is dropped, and a walk over a
   symbolic list is cut after 4 elements. Everything Quint then reports is
   something the real code can do, so there are no false alarms, but the model
   does strictly less than the ledger: a property can hold only because the
@@ -27,7 +27,7 @@ text building, hashing. Three things keep this from undermining the idea:
   domains the model can then do at least everything the ledger can, so Quint
   cannot miss a violation that goes through such a value. In exchange it may
   report violations the real code cannot produce, because the real hash or
-  sort would never give that value. So the default suits confirming a
+  text would never give that value. So the default suits confirming a
   finding, and `--any-value` suits asking whether a contract is safe.
   Choices that hit a limit of the translation (evaluation budget, too many
   paths) are still dropped in both modes. A loop over a list of unknown

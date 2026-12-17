@@ -59,3 +59,18 @@ A translated choice can still leave out long lists, and is then listed as
 `--any-value` are bounded (25 before), as are 31 of their 114 creates (none
 before) and 34 of their 55 interface choices (14 before). Nothing was
 translated or dropped differently.
+
+Sorting and deduplicating lists of unknown length
+([#70](https://github.com/gyorgybalazsi/daml-lf-audit/issues/70)) matter most
+in the default mode, where such a sort drops the choice: 53 of the 369
+business choices (interface copies counted once) stopped there. 17 of them
+are now translated, so 229 of the 369 are (212 before); among the main
+packages' own, 195 of 319 business choices (179), 111 creates (104) and 39
+interface choices (38). Of the other 36, 26 still stop at a sort, because the
+helper call or the list itself is too large and the action is translated
+again as before; 7 meet `AnyValue`, and 3 compare structured values, or text
+outside a sort, with `<=`. With `--any-value` the counts do not move (214
+business choices, 114 creates, 55 interface choices, 170 archives), because a
+sort there was already an unknown value. Precision does: 28 actions are still
+approximated because of a sort, down from 50, and 55 are approximated at all,
+down from 77 (interface copies counted once, creates included).
