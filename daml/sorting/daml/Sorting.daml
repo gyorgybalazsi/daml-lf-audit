@@ -21,6 +21,15 @@ rps a b
   | (b - a + 3) % 3 == 1 = LT
   | otherwise = GT
 
+-- Never EQ: tells `cmp a b == GT` apart from `cmp b a == LT`.
+ltgt : Int -> Int -> Ordering
+ltgt a b = if a < b then LT else GT
+
+-- EQ on neighbours: groupBy compares with the head of a group, not with the
+-- previous element, which tells the two apart on [1, 2, 3].
+near : Int -> Int -> Ordering
+near a b = if a - b <= 1 && b - a <= 1 then EQ else compare a b
+
 -- The lists a book holds are contract fields, so the model picks them whole
 -- from a domain: their length is not known when the model is generated.
 template Book
@@ -87,7 +96,9 @@ template Book
       with
         none : Bool
       controller clerk
-      do create (out clerk "uniqueIf") with ok = unique (if none then [] else ps)
+      do create (out clerk "uniqueIf") with
+           ok = unique (if none then [] else ps)
+           n = if none then 1 else 0
     choice SortPair : ContractId Out
       controller clerk
       do create (out clerk "sortPair") with ps = sort [owner, clerk]
@@ -128,8 +139,31 @@ template Ring
            ns = concat
              [ sortBy rps xs, dedupSortBy rps xs, dedupBy rps xs
              , sortOn (/ 10) ys, dedupOn (/ 10) ys
-             , [if uniqueBy rps [2, 0, 1] then 1 else 0, if unique [3, 1, 3] then 1 else 0] ]
+             , [if uniqueBy rps [2, 0, 1] then 1 else 0, if unique [3, 1, 3] then 1 else 0]
+             , sortBy ltgt [2, 1, 2, 0, 1], dedupSortBy near [3, 1, 2, 5, 4], dedupBy near [3, 1, 2, 5, 4] ]
            tags = dedupSort ["b", "a#", "aZ", "c", "a#", "a~", "a b"]
+
+    -- A sort of a list of known length keeps its length known, so the loop
+    -- after it is exact: not bounded by --max-list.
+    choice SortFive : ()
+      with
+        a : Int
+        b : Int
+        c : Int
+        d : Int
+        e : Int
+      controller clerk
+      do forA_ (sort [a, b, c, d, e]) (\x -> create (out clerk "five") with n = x)
+
+-- A create whose ensure clause sorts a list too large for the helpers: the
+-- create is translated again without them, as before #70.
+template Wide
+  with
+    clerk : Party
+    tags : [Text]
+  where
+    signatory clerk
+    ensure let d z = z ++ z in unique (d (d (d (d (d (d (d (d (d (d (d tags)))))))))))
 
 -- The result of one choice, with the input it came from in the book.
 template Out
