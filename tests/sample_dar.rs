@@ -1670,14 +1670,15 @@ fn sorting_choices_translate() {
         .collect();
     // SortHuge's helper expression passes the size limit, and Wide's ensure
     // clause sorts a list too large to write out (the first sort of the
-    // module), so both are translated again as before #70: an unknown-length
-    // sort drops.
+    // module), so both are translated again as before #70, where the
+    // unknown-length sort stops them. The report names the limit the
+    // helpers met, which is what keeps them out (#77).
     assert_eq!(
         dropped,
         [
-            ("create Wide".to_string(), "sorting or deduplicating a list of unknown length".to_string()),
+            ("create Wide".to_string(), "expression too large".to_string()),
             ("Book.SortCids".to_string(), "LESS_EQ on text, parties or structured values".to_string()),
-            ("Book.SortHuge".to_string(), "sorting or deduplicating a list of unknown length".to_string()),
+            ("Book.SortHuge".to_string(), "expression too large".to_string()),
         ]
     );
     for c in [
