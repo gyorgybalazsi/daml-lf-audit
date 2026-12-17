@@ -15,8 +15,10 @@ The protos are compiled at build time by [`protox`](https://crates.io/crates/pro
 over a list argument is unrolled N deep (4 without the flag), nondeterministic
 lists and the lists in a domain hold at most N elements (2), and with
 `--any-value` a loop over a list of unknown length runs at most N times (2).
-Longer lists are left out, and an action whose loop is cut is listed as
-"Bounded". The header and `--report`'s `"list_bounds"` state the bounds. To
+Longer lists are left out, and an action that cuts a loop, or whose
+argument holds a list anywhere (a choice argument, or a create's payload,
+through records, optionals, maps and variants), is listed as "Bounded". A
+value of a recursive type is one placeholder value and holds no list here. The header and `--report`'s `"list_bounds"` state the bounds. To
 choose N, ask the model's authors how long a list can be: small lists (0, 1,
 2) find most bugs, because duplicates and order need two elements, but code
 that compares a length or a sum to a constant ("at most 10 accounts") needs N
@@ -24,9 +26,9 @@ above that constant. Each loop over an unknown list multiplies the paths by
 N + 1, and a choice over 64 paths is dropped. The model grows fast with N:
 on the nine-choice sample `lfaudit-unknown-lists` with `--any-value`, N = 6
 gives a 190 KB module that `quint typecheck` takes about a minute on, and
-N = 10 (526 KB) took longer than 100 s, so keep N small. A list choice argument that no
-loop walks is cut at N without being listed as bounded
-([#58](https://github.com/gyorgybalazsi/daml-lf-audit/issues/58)).
+N = 10 (526 KB) took longer than 100 s, so keep N small. A map argument
+holds at most one entry, and is not yet listed as bounded
+([#66](https://github.com/gyorgybalazsi/daml-lf-audit/issues/66)).
 
 The binary is named in one place (`[[bin]]` in `Cargo.toml`); `check` also
 answers to its old name `audit`.

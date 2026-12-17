@@ -565,7 +565,12 @@ fn any_value_keeps_the_choices_the_default_drops() {
     assert!(pack.contains("best: (if (any") && pack.contains("Set() else Set(any"), "{pack}");
     assert!(pack.contains("index: (if (any") && pack.contains("Map() else Map(any"), "{pack}");
     assert!(pack.contains("first: { from_: any"), "{pack}");
-    assert_eq!(rep["bounded"], serde_json::json!(["Locker.Pack"]));
+    // The creates and ArchiveAny take a list argument, so they are bounded
+    // too (#58).
+    assert_eq!(
+        rep["bounded"],
+        serde_json::json!(["create Bag", "create Book", "create Club", "create Host", "create Locker", "Locker.ArchiveAny", "Locker.Pack"])
+    );
     // The hash comparison becomes an unknown condition.
     let unlock = action_block(&qnt, "Locker_Unlock");
     let b = any_bool(unlock);
@@ -1488,6 +1493,26 @@ fn a_loop_over_an_unknown_list_is_dropped_by_default_and_named() {
     assert_eq!(rep["list_bounds"], serde_json::json!({"symbolic": 4, "values": 2, "unknown_loops": 2}));
 }
 
+/// Issue #58: an action whose choice argument or create payload holds a list
+/// is picked from lists of at most 2 elements, so it is listed as bounded
+/// even when no loop walks the list: `Desk.Flags` stores its `[Bool]` in a
+/// `Note`, and `create Note` takes one. `Desk.Pick` loops over its list.
+#[test]
+fn a_list_argument_marks_the_action_bounded() {
+    let dar = unknown_lists_dar();
+    let dar = dar.to_str().unwrap();
+    let rep = report(&["quint", "--report", dar]);
+    assert_eq!(rep["bounded"], serde_json::json!(["create Note", "Desk.Pick", "Desk.Flags"]));
+    let (code, def) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    assert!(def.contains("list arguments\n// longer than 2,"), "{def}");
+    assert!(def.contains("// - create Note\n") && def.contains("// - Desk.Flags\n"), "{def}");
+    // Under --max-list 0 every list argument is empty: still cut.
+    let rep = report(&["quint", "--report", "--max-list", "0", dar]);
+    let b = rep["bounded"].as_array().unwrap();
+    assert!(b.contains(&serde_json::json!("Desk.Flags")), "{rep}");
+}
+
 /// Issue #54: with --any-value the loop runs 0 to N times (N = 2), picked by
 /// N fresh booleans, and the action is listed as bounded. Count's length is
 /// a plain value: it adds no branch and is not bounded.
@@ -1513,7 +1538,7 @@ fn any_value_runs_a_loop_over_an_unknown_list_up_to_the_bound() {
     );
     assert_eq!(
         rep["bounded"],
-        serde_json::json!(["Desk.SweepK", "Desk.SweepA", "Desk.SweepAfter", "Desk.Sweep", "Desk.Split", "Desk.Pick"])
+        serde_json::json!(["create Note", "Desk.SweepK", "Desk.SweepA", "Desk.SweepAfter", "Desk.Sweep", "Desk.Split", "Desk.Pick", "Desk.Flags"])
     );
     for a in ["Desk.Sweep", "Desk.SweepAfter", "Desk.SweepA", "Desk.SweepK"] {
         assert_eq!(paths_of(&rep, a), Some(3), "{a} {rep}");
@@ -1537,7 +1562,7 @@ fn max_list_sets_every_list_bound() {
     let (code, def) = run(&["quint", "--any-value", dar]);
     assert_eq!(code, 0);
     assert!(def.contains("Nondeterministic lists have at most 2 elements") && !def.contains("--max-list"));
-    assert!(def.contains("symbolic list longer than 4, and unknown lists\n// longer than 2"));
+    assert!(def.contains("symbolic list longer than 4, list arguments\n// longer than 2, and unknown lists longer than 2"));
     assert!(def.contains("tuples(Set(true, false), Set(true, false)).map") && !def.contains("tuples(Set(true, false), Set(true, false), Set(true, false))"));
 
     let rep = report(&["quint", "--report", "--any-value", "--max-list", "3", dar]);
@@ -1549,7 +1574,7 @@ fn max_list_sets_every_list_bound() {
     assert_eq!(code, 0);
     assert!(qnt.contains("// - --max-list 3: loops over list arguments are unrolled 3 deep"));
     assert!(qnt.contains("Nondeterministic lists have at most 3 elements"));
-    assert!(qnt.contains("symbolic list longer than 3, and unknown lists\n// longer than 3"));
+    assert!(qnt.contains("symbolic list longer than 3, list arguments\n// longer than 3, and unknown lists longer than 3"));
     assert_eq!(action_block(&qnt, "Desk_Sweep").matches("nondet anyb_").count(), 3);
     // A list in a contract (Note's flags): lists of up to 3 in its domain.
     assert!(qnt.contains("tuples(Set(true, false), Set(true, false), Set(true, false))"));

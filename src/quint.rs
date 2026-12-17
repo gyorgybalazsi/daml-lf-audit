@@ -3710,6 +3710,36 @@ fn domain_raw(g: &Gen, q: &QTy) -> String {
 /// Domains up to this many values are enumerated as a whole.
 const LARGE_DOMAIN: u64 = 1000;
 
+/// Whether a value of type `q` can hold a list. A choice or create argument
+/// of such a type is picked from lists of at most `lists.values` elements
+/// (`leaf_expr`, or the whole domain when it is small), so the action leaves
+/// out longer lists and is listed as bounded (#58).
+fn has_list(g: &Gen, q: &QTy) -> bool {
+    holds_list(&g.ev.types.borrow(), q, 0)
+}
+
+/// `has_list` over the declarations in `ty`. A recursive type is
+/// `Abstract`, one placeholder value, and holds no list here.
+fn holds_list(ty: &Types, q: &QTy, depth: u32) -> bool {
+    // A deep type is only a deeply nested one (recursion is `Abstract`);
+    // count it as holding a list rather than walk on.
+    if depth > 16 {
+        return true;
+    }
+    match q {
+        QTy::List(_) => true,
+        QTy::Rec(fs) => fs.iter().any(|(_, t)| holds_list(ty, t, depth + 1)),
+        QTy::Opt(a) => holds_list(ty, a, depth + 1),
+        QTy::Map(k, v) => holds_list(ty, k, depth + 1) || holds_list(ty, v, depth + 1),
+        QTy::Named(i, args) => {
+            let d = ty.decl(*i);
+            let sub: HashMap<String, QTy> = d.params.iter().cloned().zip(args.iter().cloned()).collect();
+            d.ctors.iter().any(|(_, t)| holds_list(ty, &subst(t, &sub), depth + 1))
+        }
+        _ => false,
+    }
+}
+
 /// An estimate of how many values `domain(q)` has (saturating).
 fn card(g: &Gen, q: &QTy) -> u64 {
     let ty = g.ev.types.borrow();
@@ -4092,7 +4122,8 @@ fn generate_with<'a>(
             nondets.push(("coActor".into(), "PARTIES".into()));
         }
         g.ev.uses_now.set(false);
-        g.ev.bounded.set(false);
+        // A payload with a list is picked from short lists only (#58).
+        g.ev.bounded.set(has_list(&g, &QTy::Rec(t.fields.clone())));
         g.approx.borrow_mut().clear();
         g.ev.approx.borrow_mut().clear();
         g.ev.any_bools.borrow_mut().clear();
@@ -4228,7 +4259,8 @@ fn generate_with<'a>(
                 q => leaves(&g, "a", q, &mut nondets),
             };
             g.ev.uses_now.set(false);
-            g.ev.bounded.set(false);
+            // An argument with a list is picked from short lists only (#58).
+            g.ev.bounded.set(has_list(&g, &arg_ty));
             g.approx.borrow_mut().clear();
             g.ev.approx.borrow_mut().clear();
             g.ev.any_bools.borrow_mut().clear();
@@ -4417,9 +4449,11 @@ fn generate_with<'a>(
     if !bounded.is_empty() {
         let _ = writeln!(
             s,
-            "//\n// Bounded (paths through a symbolic list longer than {}, and unknown lists\n\
-             // longer than {} or maps larger than 1 with --any-value, are left out):",
+            "//\n// Bounded (paths through a symbolic list longer than {}, list arguments\n\
+             // longer than {}, and unknown lists longer than {} or maps larger than 1\n\
+             // with --any-value, are left out):",
             ListBounds::new(opts.max_list).symbolic,
+            ListBounds::new(opts.max_list).values,
             ListBounds::new(opts.max_list).unknown_loops
         );
         for b in &bounded {
@@ -4604,6 +4638,42 @@ fn generate_with<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #58: a list at any depth of an argument's type marks the action
+    /// bounded, through every arm of `holds_list`.
+    #[test]
+    fn a_list_at_any_depth_is_found() {
+        let mut ty = Types::default();
+        let list = |q: QTy| QTy::List(Box::new(q));
+        // data Choice a = None_ | Many a   (a type parameter)
+        ty.decls.push(Some(Decl {
+            name: "Choice".into(),
+            params: vec!["a".into()],
+            ctors: vec![("None_".into(), QTy::Unit), ("Many".into(), QTy::Var("a".into()))],
+        }));
+        // data Bag = Empty | Items [Party]
+        ty.decls.push(Some(Decl {
+            name: "Bag".into(),
+            params: vec![],
+            ctors: vec![("Empty".into(), QTy::Unit), ("Items".into(), list(QTy::Str))],
+        }));
+        let yes = |q: QTy| assert!(holds_list(&ty, &q, 0), "{q:?}");
+        let no = |q: QTy| assert!(!holds_list(&ty, &q, 0), "{q:?}");
+        yes(list(QTy::Bool));
+        yes(QTy::Rec(vec![("x".into(), QTy::Int), ("y".into(), QTy::Rec(vec![("z".into(), list(QTy::Int))]))]));
+        yes(QTy::Opt(Box::new(list(QTy::Str))));
+        yes(QTy::Map(Box::new(QTy::Str), Box::new(list(QTy::Int))));
+        yes(QTy::Map(Box::new(list(QTy::Int)), Box::new(QTy::Int)));
+        yes(QTy::Named(1, vec![]));
+        yes(QTy::Named(0, vec![list(QTy::Int)]));
+        no(QTy::Named(0, vec![QTy::Int]));
+        no(QTy::Rec(vec![("x".into(), QTy::Opt(Box::new(QTy::Int))), ("m".into(), QTy::Map(Box::new(QTy::Str), Box::new(QTy::Int)))]));
+        no(QTy::Abstract("Val".into()));
+        // 16 optionals deep is walked; one more counts as holding a list.
+        let nest = |n: usize| (0..n).fold(QTy::Bool, |q, _| QTy::Opt(Box::new(q)));
+        no(nest(16));
+        yes(nest(17));
+    }
 
     #[test]
     fn numeric_literals_are_fixed_point() {

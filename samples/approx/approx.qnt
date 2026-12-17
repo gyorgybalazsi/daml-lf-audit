@@ -25,6 +25,15 @@
 // - Mode default: a choice that needs a value the evaluator cannot compute is left out
 //   of the model ("Not translated"); `--any-value` keeps it with an unknown value.
 //
+// Bounded (paths through a symbolic list longer than 4, list arguments
+// longer than 2, and unknown lists longer than 2 or maps larger than 1
+// with --any-value, are left out):
+// - create Bag
+// - create Book
+// - create Club
+// - create Host
+// - create Locker
+//
 // Not translated:
 // - create Sealed: builtin SHA256_TEXT
 // - Club.Archive: sorting or deduplicating a list of unknown length

@@ -45,7 +45,9 @@ it with `Redeem`, whose controller is a choice argument
 * Where a choice walks a symbolic list (a recursive function or a fold whose
   step is an update), lists are unrolled up to 4 elements (or `--max-list N`,
   see [Command line](../reference/command-line.md)) and longer ones are left
-  out. Such actions are listed as "Bounded" at the top of the module.
+  out. Such actions are listed as "Bounded" at the top of the module, and so
+  is every action whose choice argument or create payload holds a list, since
+  such an argument is picked from lists of at most 2 elements (or N).
 * The simulator samples random runs, so "none found" is evidence, not proof.
   Symbolic checking with Apalache needs bounded integers ([#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3)).
 * Visibility follows a Daml 3 ledger: a submitter must be a stakeholder of

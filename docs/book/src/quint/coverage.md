@@ -51,3 +51,11 @@ how far coverage gets. They are limits of the translator itself, so
 fixing them helps both modes. Interface choices (55 of 101 translated) and
 archives have the same reasons. Among interface choices the budget is now the
 largest group (26), where `AnyValue` was (28 before #54, 4 after).
+
+A translated choice can still leave out long lists, and is then listed as
+"Bounded". Since list arguments count too
+([#58](https://github.com/gyorgybalazsi/daml-lf-audit/issues/58)), 37 of the
+214 business choices that the main packages translate themselves with
+`--any-value` are bounded (25 before), as are 31 of their 114 creates (none
+before) and 34 of their 55 interface choices (14 before). Nothing was
+translated or dropped differently.
