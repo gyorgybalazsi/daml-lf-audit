@@ -1,0 +1,121 @@
+module Sorting where
+
+import DA.List
+
+-- A leg of a transfer: who, and on which side. The derived Ord compares
+-- `who` first, then `side` (Send before Recv).
+data Side = Send | Recv
+  deriving (Eq, Ord, Show)
+
+data Leg = Leg with
+    who : Party
+    side : Side
+  deriving (Eq, Ord, Show)
+
+-- A comparator that is not a total preorder: 0 < 1 < 2 < 0, like
+-- rock-paper-scissors. Daml's merge sort gives one answer on it, an
+-- insertion sort another.
+rps : Int -> Int -> Ordering
+rps a b
+  | a == b = EQ
+  | (b - a + 3) % 3 == 1 = LT
+  | otherwise = GT
+
+-- The lists a book holds are contract fields, so the model picks them whole
+-- from a domain: their length is not known when the model is generated.
+template Book
+  with
+    clerk : Party
+    owner : Party
+    ps : [Party]
+    tags : [Text]
+    legs : [Leg]
+    ns : [Int]
+    cids : [ContractId Book]
+  where
+    signatory clerk
+
+    -- One choice per DA.List function.
+    choice Sort : ContractId Out
+      controller clerk
+      do create (out clerk "sort") with ps = sort ps
+    choice DedupSort : ContractId Out
+      controller clerk
+      do create (out clerk "dedupSort") with ps = dedupSort ps
+    choice Dedup : ContractId Out
+      controller clerk
+      do create (out clerk "dedup") with ps = dedup ps
+    choice Unique : ContractId Out
+      controller clerk
+      do create (out clerk "unique") with ok = unique ps
+    -- Descending, through a comparator passed directly.
+    choice SortBy : ContractId Out
+      controller clerk
+      do create (out clerk "sortBy") with ps = sortBy (\a b -> compare b a) ps
+    choice DedupSortBy : ContractId Out
+      controller clerk
+      do create (out clerk "dedupSortBy") with ps = dedupSortBy (\a b -> compare b a) ps
+    -- By side only: distinct legs tie, so which one is kept shows.
+    choice SortOn : ContractId Out
+      controller clerk
+      do create (out clerk "sortOn") with legs = sortOn (.side) legs
+    choice DedupOn : ContractId Out
+      controller clerk
+      do create (out clerk "dedupOn") with legs = dedupOn (.side) legs
+    choice DedupBy : ContractId Out
+      controller clerk
+      do create (out clerk "dedupBy") with legs = dedupBy (\a b -> compare a.side b.side) legs
+    choice UniqueOn : ContractId Out
+      controller clerk
+      do create (out clerk "uniqueOn") with ok = uniqueOn (.side) legs
+    choice UniqueBy : ContractId Out
+      controller clerk
+      do create (out clerk "uniqueBy") with ok = uniqueBy (\a b -> compare a.side b.side) legs
+    -- A derived Ord on a record (party first, then a variant).
+    choice SortLegs : ContractId Out
+      controller clerk
+      do create (out clerk "sortLegs") with legs = sort legs
+    -- Text, through LESS_EQ on Text.
+    choice SortTags : ContractId Out
+      controller clerk
+      do create (out clerk "sortTags") with tags = sort tags
+    -- A comparator that is not a total preorder.
+    choice SortRps : ContractId Out
+      controller clerk
+      do create (out clerk "sortRps") with ns = sortBy rps ns
+
+    -- The shapes a list can take: a known head in front of the field, a
+    -- conditional list, and a list of known length with symbolic elements.
+    choice SortPrefixed : ContractId Out
+      controller clerk
+      do create (out clerk "sortPrefixed") with ps = sort (owner :: ps)
+    choice UniqueIf : ContractId Out
+      with
+        none : Bool
+      controller clerk
+      do create (out clerk "uniqueIf") with ok = unique (if none then [] else ps)
+    choice SortPair : ContractId Out
+      controller clerk
+      do create (out clerk "sortPair") with ps = sort [owner, clerk]
+
+    -- Contract ids have no order in the model: stays dropped.
+    choice SortCids : ContractId Out
+      controller clerk
+      do create (out clerk "sortCids") with n = length (sort cids)
+
+-- The result of one choice, with the input it came from in the book.
+template Out
+  with
+    clerk : Party
+    tag : Text
+    ps : [Party]
+    tags : [Text]
+    legs : [Leg]
+    ns : [Int]
+    ok : Bool
+    n : Int
+  where
+    signatory clerk
+
+out : Party -> Text -> Out
+out clerk tag = Out with clerk; tag; ps = []; tags = []; legs = []; ns = []; ok = False; n = 0
