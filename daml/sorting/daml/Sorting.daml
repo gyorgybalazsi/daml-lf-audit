@@ -21,9 +21,10 @@ rps a b
   | (b - a + 3) % 3 == 1 = LT
   | otherwise = GT
 
--- Never EQ: tells `cmp a b == GT` apart from `cmp b a == LT`.
+-- Never EQ, and GT both ways on 12 and 15: tells `cmp a b == GT` apart from
+-- `cmp b a == LT`.
 ltgt : Int -> Int -> Ordering
-ltgt a b = if a < b then LT else GT
+ltgt a b = if a / 10 < b / 10 then LT else GT
 
 -- EQ on neighbours: groupBy compares with the head of a group, not with the
 -- previous element, which tells the two apart on [1, 2, 3].
@@ -101,7 +102,7 @@ template Book
            n = if none then 1 else 0
     choice SortPair : ContractId Out
       controller clerk
-      do create (out clerk "sortPair") with ps = sort [owner, clerk]
+      do create (out clerk "sortPair") with ps = sort [owner, clerk, owner]
 
     -- Contract ids have no order in the model: stays dropped.
     choice SortCids : ContractId Out
@@ -140,7 +141,7 @@ template Ring
              [ sortBy rps xs, dedupSortBy rps xs, dedupBy rps xs
              , sortOn (/ 10) ys, dedupOn (/ 10) ys
              , [if uniqueBy rps [2, 0, 1] then 1 else 0, if unique [3, 1, 3] then 1 else 0]
-             , sortBy ltgt [2, 1, 2, 0, 1], dedupSortBy near [3, 1, 2, 7, 6, 5], dedupBy near [3, 1, 2, 7, 6, 5] ]
+             , sortBy ltgt [12, 25, 15, 11, 20], dedupSortBy near [3, 1, 2, 7, 6, 5], dedupBy near [3, 1, 2, 7, 6, 5] ]
            tags = dedupSort ["b", "a#", "aZ", "c", "a#", "a~", "a b"]
 
     -- A sort of a list of known length keeps its length known, so the loop

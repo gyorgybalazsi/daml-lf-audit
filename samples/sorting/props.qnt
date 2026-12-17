@@ -64,7 +64,7 @@ module props {
       else if (o.tag == "sortPrefixed") perm([b.owner].concat(b.ps), o.ps) and nondec(o.ps, x => R.get(x))
       // unique (if none then [] else ps): true whenever ps is unique.
       else if (o.tag == "uniqueIf") o.ok == (o.n == 1 or uniq(b.ps))
-      else if (o.tag == "sortPair") perm([b.owner, b.clerk], o.ps) and nondec(o.ps, x => R.get(x))
+      else if (o.tag == "sortPair") perm([b.owner, b.clerk, b.owner], o.ps) and nondec(o.ps, x => R.get(x))
       else false
     }
 
@@ -118,7 +118,7 @@ module props {
   def rpsCmp(a: int, b: int): Ordering =
     if (a == b) Ordering_EQ else if ((b - a + 3) % 3 == 1) Ordering_LT else Ordering_GT
   def byTen(a: int, b: int): Ordering = intCmp(a / 10, b / 10)
-  def ltgt(a: int, b: int): Ordering = if (a < b) Ordering_LT else Ordering_GT
+  def ltgt(a: int, b: int): Ordering = if (a / 10 < b / 10) Ordering_LT else Ordering_GT
   def near(a: int, b: int): Ordering = if (a - b <= 1 and b - a <= 1) Ordering_EQ else intCmp(a, b)
   def sortQ(l: List[a], c: (a, a) => Ordering): List[a] = daSortBy(l, c, Ordering_GT)
   def strCmp(a: str, b: str): Ordering =
@@ -147,7 +147,7 @@ module props {
             if (heads([2, 0, 1], rpsCmp).length() == 3) 1 else 0,
             if (heads([3, 1, 3], intCmp).length() == 3) 1 else 0,
           ])
-          .concat(sortQ([2, 1, 2, 0, 1], ltgt))
+          .concat(sortQ([12, 25, 15, 11, 20], ltgt))
           .concat(heads([3, 1, 2, 7, 6, 5], near))
           .concat(dedupQ([3, 1, 2, 7, 6, 5], near)),
         o.tags == heads(["b", "a#", "aZ", "c", "a#", "a~", "a b"], strCmp),
