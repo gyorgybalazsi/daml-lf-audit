@@ -89,6 +89,15 @@ enum Cmd {
         /// model only as implementers and as templates those choices use.
         #[arg(long = "with", value_name = "DAR", value_delimiter = ',')]
         with: Vec<PathBuf>,
+        /// The longest list the model considers, 0 to 16: loops over a list
+        /// argument are unrolled this deep, nondeterministic lists hold at
+        /// most this many elements, and a loop over a list whose length is
+        /// unknown runs at most this many times. Without it these bounds are
+        /// 4, 2 and 2. Longer lists are left out; actions whose loops are cut
+        /// are listed as bounded, but a list argument that no loop walks is
+        /// not yet (issue #58).
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(0..=quint::MAX_LIST_FLAG as i64))]
+        max_list: Option<u8>,
         /// Write the module here instead of stdout.
         #[arg(short, long)]
         out: Option<PathBuf>,
@@ -326,6 +335,7 @@ fn main() -> Result<()> {
             any_value,
             no_merge,
             with,
+            max_list,
             out,
             report,
         } => {
@@ -369,9 +379,11 @@ fn main() -> Result<()> {
                             any_value,
                             with: with_names.clone(),
                             merge_paths: !no_merge,
+                            max_list: max_list.map(usize::from),
                         },
                     )
                     .map(|o| {
+                        let b = quint::ListBounds::new(max_list.map(usize::from));
                         let rep = serde_json::json!({
                             "package": main.name(),
                             "version": main.version(),
@@ -379,6 +391,11 @@ fn main() -> Result<()> {
                             "any_value": any_value,
                             "merge_paths": !no_merge,
                             "with": with_names,
+                            "list_bounds": {
+                                "symbolic": b.symbolic,
+                                "values": b.values,
+                                "unknown_loops": b.unknown_loops,
+                            },
                             "imported_templates": o.imported,
                             "bounded": o.bounded,
                             "approximated": o.approximated.iter()

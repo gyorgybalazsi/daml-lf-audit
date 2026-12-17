@@ -1,0 +1,9 @@
+# Daml written for the lfaudit tests of issue #54: loops over lists whose
+# length the evaluator cannot know, and the list bounds of `--max-list`.
+sdk-version: 3.7.1
+name: lfaudit-unknown-lists
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib

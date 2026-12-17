@@ -1,0 +1,105 @@
+module UnknownLists where
+
+import DA.Action (foldlA)
+import DA.Foldable qualified as F
+import DA.Text qualified as T
+
+-- A recursive value, as Splice's AnyValue is: lfaudit cannot inspect it,
+-- so a list read out of one has a length it cannot know.
+data Val = VCid (ContractId Item) | VList [Val]
+  deriving (Eq, Show)
+
+ids : Val -> [ContractId Item]
+ids (VCid c) = [c]
+ids (VList vs) = concatMap ids vs
+
+template Item
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+-- Records a list of flags: a list inside a contract, whose domain the
+-- model picks whole lists from.
+template Note
+  with
+    clerk : Party
+    bs : [Bool]
+  where
+    signatory clerk
+
+template Tally
+  with
+    clerk : Party
+    n : Int
+  where
+    signatory clerk
+
+template Desk
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+    nonconsuming choice Make : ContractId Item
+      controller clerk
+      do create Item with clerk
+
+    -- Archives every id in the value: a loop over a list of unknown length.
+    nonconsuming choice Sweep : ()
+      with
+        v : Val
+      controller clerk
+      do F.mapA_ archive (ids v)
+
+    -- The same, behind one known id: a known prefix, then an unknown tail.
+    nonconsuming choice SweepAfter : ()
+      with
+        own : ContractId Item
+        v : Val
+      controller clerk
+      do F.mapA_ archive (own :: ids v)
+
+    -- The same with a monadic left fold.
+    nonconsuming choice SweepA : ()
+      with
+        v : Val
+      controller clerk
+      do foldlA (\() cid -> archive cid) () (ids v)
+
+    -- The same in continuation-passing style: the fold builds a function
+    -- that runs the archives when it is applied.
+    nonconsuming choice SweepK : ()
+      with
+        v : Val
+      controller clerk
+      do foldr (\cid k -> \() -> do archive cid; k ()) (\() -> pure ()) (ids v) ()
+
+    -- A loop over a list that a builtin cannot compute (the characters of a
+    -- text argument), with no `case` on an unknown value before it.
+    nonconsuming choice Split : ()
+      with
+        t : Text
+      controller clerk
+      do F.forA_ (T.explode t) (\_ -> create Item with clerk)
+
+    -- The list's length, a plain value: no loop decides an update here.
+    nonconsuming choice Count : ContractId Tally
+      with
+        v : Val
+      controller clerk
+      do create Tally with clerk; n = length (ids v)
+
+    -- A loop over a list argument, unrolled up to the symbolic bound.
+    nonconsuming choice Pick : ()
+      with
+        cids : [ContractId Item]
+      controller clerk
+      do F.mapA_ archive cids
+
+    -- A list argument stored in a contract.
+    nonconsuming choice Flags : ContractId Note
+      with
+        bs : [Bool]
+      controller clerk
+      do create Note with clerk; bs
