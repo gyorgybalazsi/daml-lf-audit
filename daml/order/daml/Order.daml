@@ -1,0 +1,38 @@
+module Order where
+
+data Info = Info
+  with
+    amount : Decimal
+    note : Text
+  deriving (Eq, Show)
+
+template Holding
+  with
+    owner : Party
+    info : Info
+  where
+    signatory owner
+
+    -- Adds to the amount of an updated copy of the contract's record, and
+    -- refuses a result above 100.
+    choice Grow : ContractId Holding
+      with
+        d : Decimal
+      controller owner
+      do
+        let info2 = info with amount = info.amount + d
+        assertMsg "too large" (info2.amount <= 100.0)
+        create this with info = info2
+
+    -- Compares a field the update left alone (Decimal), and the updated
+    -- field (Text), of a record from the choice argument.
+    choice Check : ContractId Holding
+      with
+        other : Info
+        note : Text
+      controller owner
+      do
+        let o2 = other with note
+        assertMsg "over" (o2.amount <= info.amount)
+        assertMsg "late" (o2.note <= "m")
+        create this with info = o2
