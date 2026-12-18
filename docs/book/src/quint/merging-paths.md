@@ -26,10 +26,19 @@ branch's checks hold, and reads only what the unmerged path would read.
 tuple, so a read of a missing contract would stop the run with an error
 instead of disabling the action.) The branch with fewer creates skips the
 contract ids the other one uses: ids only need to be new, but a merged model's
-ids can differ from an unmerged one's. The two values must have the same
-shape (a record, `Some`, a constructor, a list cell) wherever they name
-something a branch read; an `if` that builds lists of different lengths keeps
-two paths. A merged action writes each branch's reads twice, in `ok` and in `j` (once
+ids can differ from an unmerged one's. Where the two values have the same
+shape (a record, `Some`, a constructor, a list cell), they are joined part by
+part. Where a part that names something a branch read has different forms on
+the two sides (a Numeric literal against a computed amount, `None` against
+`Some`, `[]` against a longer list, two constructors), each side is written
+whole as a Quint expression in its branch
+([#87](https://github.com/gyorgybalazsi/daml-lf-audit/issues/87)). That is
+exact, but a list written so has a length the translation no longer knows, so
+a later loop over it is unrolled to the list bound and the action is listed as
+bounded. Two records with different fields, and a part no Quint expression
+writes (a function), keep two paths. A limit met while writing a part, or later in an
+action that wrote one, translates the action again without such joins, so
+no action that translated before #87 is lost. A merged action writes each branch's reads twice, in `ok` and in `j` (once
 more per enclosing merged fork), but the rest of the choice is written once
 instead of once per path: of the 21 Splice packages whose default model
 changes, 20 shrink (by up to 68%) and one grows by 20 bytes.

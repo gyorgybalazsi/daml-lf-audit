@@ -3315,6 +3315,10 @@ struct Gen<'w, 'a> {
     missing: RefCell<Vec<Key>>,
     /// Path splits in the current action.
     forks: Cell<usize>,
+    /// Whether a merged fork may write a part of different forms whole
+    /// (issue #87), and whether the current action did.
+    joins_whole: Cell<bool>,
+    joined_whole: Cell<bool>,
     /// Shared nondeterministic domains: (type, Quint set expression).
     doms: RefCell<Vec<(QTy, String)>>,
     /// The parties that submit the transaction, as a Quint set.
@@ -3334,6 +3338,19 @@ struct Gen<'w, 'a> {
 }
 
 impl<'w, 'a> Gen<'w, 'a> {
+    /// Whether an action that met a limit after a merged fork wrote a part
+    /// whole (issue #87) is translated again without such joins, as before
+    /// #87: a part written whole can make the action larger, so #87 must
+    /// lose no action that translated before. Switches the joins off.
+    fn retry_unjoined<T>(&self, res: &Result<T, String>) -> bool {
+        let again = matches!(res, Err(e) if is_limit(e)) && self.joins_whole.get() && self.joined_whole.get();
+        if again {
+            self.joins_whole.set(false);
+            self.ev.globals.borrow_mut().clear();
+        }
+        again
+    }
+
     /// Whether an action that met a limit is translated again as before
     /// issue #70 (`Ev::no_sort`). A helper call repeats the sorted list and
     /// the comparator, so an action that fit before can pass a limit. With
@@ -3944,13 +3961,19 @@ impl<'w, 'a> Gen<'w, 'a> {
         // (issue #87). A limit met there is the action's limit; any other
         // failure only leaves the fork unmerged, as before.
         let limit = RefCell::new(None);
-        let render = |v: &V<'a>| match self.ev.qv(v.clone()) {
-            Ok(q) => q,
-            Err(e) => {
-                if is_limit(&e) {
-                    limit.borrow_mut().get_or_insert(e);
+        let render = |v: &V<'a>| {
+            if !self.joins_whole.get() {
+                return None;
+            }
+            self.joined_whole.set(true);
+            match self.ev.qv(v.clone()) {
+                Ok(q) => q,
+                Err(e) => {
+                    if is_limit(&e) {
+                        limit.borrow_mut().get_or_insert(e);
+                    }
+                    None
                 }
-                None
             }
         };
         let joined = join_val(&force, c, &j, va, vb, &locals, &mut elems, 8, &render);
@@ -4875,6 +4898,8 @@ fn generate_with<'a>(
         fresh: Cell::new(0),
         missing: RefCell::new(Vec::new()),
         forks: Cell::new(0),
+        joins_whole: Cell::new(true),
+        joined_whole: Cell::new(false),
         doms: RefCell::new(Vec::new()),
         submitters: if opts.multi_party {
             "Set(actor, coActor)"
@@ -5053,6 +5078,7 @@ fn generate_with<'a>(
                 g.ev.globals.borrow_mut().clear();
             }
             g.forks.set(0);
+            g.joined_whole.set(false);
             if trace {
                 eprintln!("lfaudit: {label}");
             }
@@ -5063,6 +5089,9 @@ fn generate_with<'a>(
                 seen: vec![],
             };
             let res = g.create(tx, ti, payload.clone(), auth);
+            if g.retry_unjoined(&res) {
+                continue;
+            }
             if !no_sort && g.retry_unsorted(&res) {
                 first = res.err();
                 no_sort = true;
@@ -5072,6 +5101,7 @@ fn generate_with<'a>(
                 g.ev.no_sort.set(false);
                 g.ev.globals.borrow_mut().clear();
             }
+            g.joins_whole.set(true);
             break after_unsorted(first, res);
         };
         match res {
@@ -5211,6 +5241,7 @@ fn generate_with<'a>(
                     g.ev.globals.borrow_mut().clear();
                 }
                 g.forks.set(0);
+                g.joined_whole.set(false);
                 if trace {
                     eprintln!("lfaudit: {label}");
                 }
@@ -5244,6 +5275,9 @@ fn generate_with<'a>(
                     )?;
                     Ok(paths.into_iter().map(|p| p.0).collect())
                 })();
+                if g.retry_unjoined(&res) {
+                    continue;
+                }
                 if !no_sort && g.retry_unsorted(&res) {
                     first = res.err();
                     no_sort = true;
@@ -5253,6 +5287,7 @@ fn generate_with<'a>(
                     g.ev.no_sort.set(false);
                     g.ev.globals.borrow_mut().clear();
                 }
+                g.joins_whole.set(true);
                 break after_unsorted(first, res);
             };
             match res {

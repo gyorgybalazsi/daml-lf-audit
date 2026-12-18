@@ -54,6 +54,8 @@ module props {
 
   val applyOk = applied.forall(l => l.out == (if (l.a) l.n + 1 else l.n * 2))
 
+  val allOk = tallyOk and buildOk and applyOk
+
   // Witnesses.
   val noCoinAndSkip = tallied.forall(l => not(l.items.select(isCoin).length() > 0 and l.items.select(isSkip).length() > 0))
   val noTwoCoins = tallied.forall(l => l.items.select(isCoin).length() < 2)
