@@ -2649,7 +2649,13 @@ impl<'w, 'a> Ev<'w, 'a> {
             },
             // IMPLODE_TEXT: the texts of a known list, concatenated. A
             // symbolic element is a concatenation Quint cannot write, as
-            // for APPEND_TEXT; so is a list of unknown length.
+            // for APPEND_TEXT; so is a list of unknown length, and a joined
+            // element (`if`), which APPEND_TEXT would lift per branch. The
+            // elements are read in order: a failing element after a
+            // symbolic one gives the concatenation reason, not the failure
+            // Daml (which evaluates every element first) would give; with
+            // --any-value that keeps a path Daml would abort, which
+            // over-approximates.
             BF::ImplodeText => {
                 let mut out = String::new();
                 let mut l = vs[0].clone();

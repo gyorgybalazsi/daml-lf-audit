@@ -29,6 +29,26 @@ template Desk
       do
         create StampLog with clerk; tag = T.implode ["lot-", name]; list = ""; n = 0
 
+    -- The pieces of an unknown text split on ",": a list whose length the
+    -- translation does not know, so imploding it is a concatenation Quint
+    -- cannot write (dropped by default, approximated with --any-value).
+    nonconsuming choice Rejoin : ContractId StampLog
+      with
+        name : Text
+      controller clerk
+      do
+        create StampLog with clerk; tag = T.implode (T.splitOn "," name); list = ""; n = 0
+
+    -- A failing element fails the whole implode, as in Daml: with the flag
+    -- set the choice aborts, so only the other branch is a path.
+    nonconsuming choice Boom : ContractId StampLog
+      with
+        flag : Bool
+      controller clerk
+      do
+        let tag = if flag then T.implode ["a", error "no tag"] else "ok"
+        create StampLog with clerk; tag; list = ""; n = 0
+
 template StampLog
   with
     clerk : Party
