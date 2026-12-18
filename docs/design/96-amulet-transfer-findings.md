@@ -8,7 +8,8 @@ Quint model is written path by path, and a value that Daml computes once is
 written out in full wherever it is used. The document then measures the
 obvious fix, writing each repeated value once as a named `val`, and finds that
 it cannot win the transfer: it shrinks the transfer 5 to 6 times, and the
-transfer needs about 150 times. György parked #96 on 2026-12-18 on these
+transfer needs about 150 times (its full action is 154 MB, against a
+limit of 1 MB). György parked #96 on 2026-12-18 on these
 findings. The sections below keep the sharing design that was measured, as a
 record, not as a plan.
 
@@ -46,10 +47,10 @@ With rows 1 to 5 in place and the size limits raised 50× (`--any-value`), the
 transfer **translates**, with 21 paths. It took 1,498 forks, of which 875 keep
 both branches (627 effect merges, 246 guard merges, 2 splits): under today's
 cap of 1,024 if only those count. Its Quint action is **154 MB**.
-Compressed with xz it is 83 KB: the action says the same few things about
-1,900 times over. By default (without `--any-value`) it is then dropped by
+Compressed with xz (`-6 -T1`) it is 83 KB, a ratio of about 1,900. By default (without `--any-value`) it is then dropped by
 "update over a list of unknown length (builtin NUMERIC_TO_TEXT)": an amount
-turned into text inside a loop, at a place not yet found (filed as #98).
+turned into text inside a loop, at a place not yet found (filed as #98; it
+matters only once something lets the transfer reach that point).
 
 Rows 1 to 5 alone, at today's limits, gain little: Splice default 243/369 (from
 242), `--any-value` 258/369 (from 256), nothing lost. The transfer group
@@ -85,34 +86,42 @@ limit. Two later measurements decided the issue:
   154 MB Quint action. xz compresses it to 83 KB, so it is almost all
   repetition, but **near-repetition**: the same text with different val names
   and slightly different conditions, which a named `val` cannot merge.
-- **Limits raised 5×, the gain sharing gives.** With the four small fixes and
-  every size limit raised 5× (`MAX_EXPR`, the action limit and the budget
+- **Limits raised 5×, about the gain sharing gives.** With all five prototype
+  rows (1 to 5) on and every size limit raised 5× (`MAX_EXPR`, the action limit and the budget
   4×), the transfer still drops with `--any-value`: its first attempt reaches
   7.3 MB of steps. The same textual pass shrinks those 7.3 MB to 1.39 MB, and
   to 1.14 MB with every val name made equal (`r123` read as `r#`). So exact
-  sharing gains 5 to 6 times, where the transfer needs about 150 times.
+  sharing gains 5 to 6 times on that cut-off prefix, where the whole action
+  (154 MB) would need about 150 times to fit the 1 MB limit.
 - **Splice, default mode, at the 5× limits:** 246/369 business choices (from
   242), nothing lost. The gains are `AmuletRules_UpdateExternalPartyConfigStates`,
   `DsoRules_UpdateExternalPartyConfigStates`, `OTCTrade_RequestAllocations`,
   `AllocationRequest_Reject` and `BatchedMarkersProxy_CreateMarkersV2`, all
-  bounded (the last was already gained by the small fixes alone). The
+  bounded (the last was already gained by the five rows alone). The
   `--any-value` run at 5× did not finish in the sandbox (a run with the limits
   fully lifted needed more than 13 GB for one package and was killed); in
   `splice-amulet` alone it gained `UpdateExternalPartyConfigStates` and
   `AmuletAllocation…Allocation_Cancel`, and the transfer group stayed dropped.
 
-So the build of this design would gain about +4 choices by default and leave
-the transfer dropped. The remaining `--any-value` drops for "more than 64
-paths" (49) and the budget (40) are almost all the transfer, the choices that
-exercise it, and the allocation and transfer-instruction flows on top of it.
+So, taking 5× headroom as a stand-in for sharing (not shown to be equal), a
+build of this design would gain about +3 choices by default beyond the five
+rows alone, and leave the transfer dropped. The remaining `--any-value` drops for "more than 64
+paths" (49) and the budget (40) are mostly the transfer, the choices that
+exercise it, and the allocation and transfer-instruction flows on top of it;
+the rest are config and bootstrap choices (`AmuletRules_SetConfig`,
+`DsoRules_AddSv`, `DsoBootstrap_Bootstrap` and others) that exhaust the budget
+within a few forks.
 What would reach them is a different translation, not cheaper paths: one Quint
 `pure def` per Daml-LF definition, with an update as a function from state to
 (ok, result, state), so that the model grows with the code and not with its
 paths. That would be an issue of its own, starting with a spike on the
 transfer, if György takes it up.
 
-The four small fixes (rows 1, 3, 4 and 5) gave +1 by default and +2 with
-`--any-value` at today's limits, and are filed as #100.
+The five rows together gave +1 by default and +2 with `--any-value` at
+today's limits. Rows 1, 4 and 5 are filed as #100, row 3 is #95, and row 2
+(naming the argument list once) needs the sharing above. #100 narrows row 5
+to `+`, `-` and `MUL_INT64`, where the prototype also rewrote comparisons, so
+its own gain is unmeasured.
 
 ## The sharing design that was measured
 
