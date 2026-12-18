@@ -654,16 +654,32 @@ enum Order {
     Int,
     /// Party and Text: Quint strings, ranked by `STR_RANK`.
     Text,
-    /// Any other type, or a type variable bound to no known type: only
-    /// concrete values are compared.
+    /// Any other type, a type variable included: only concrete values are
+    /// compared.
     Other,
 }
 
-/// The order of a model type.
-fn order_of(t: &QTy) -> Order {
-    match t {
-        QTy::Int | QTy::Num | QTy::Time => Order::Int,
-        QTy::Str => Order::Text,
+/// How a comparison at the Daml-LF type `t` orders its operands. A type
+/// variable is `Other`: no comparison in Splice's 34 packages, nor in the
+/// fixtures, is at one (checked for #95), so the evaluator does not look up
+/// what it is bound to, and keeps only concrete results.
+fn order(p: P, t: &lf::Type) -> Order {
+    use lf::r#type::Sum as T;
+    use lf::BuiltinType as B;
+    let mut head = p.ty(t);
+    // `Numeric n` is the builtin applied to a scale.
+    while let Some(T::Tapp(a)) = head.sum.as_ref() {
+        match a.lhs.as_deref() {
+            Some(l) => head = p.ty(l),
+            None => return Order::Other,
+        }
+    }
+    match head.sum.as_ref() {
+        Some(T::Builtin(b)) => match B::try_from(b.builtin) {
+            Ok(B::Int64 | B::Numeric | B::Date | B::Timestamp) => Order::Int,
+            Ok(B::Party | B::Text) => Order::Text,
+            _ => Order::Other,
+        },
         _ => Order::Other,
     }
 }
@@ -1757,7 +1773,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                 // The comparison's type decides how it is written, not
                 // the operands' Quint text (issue #95).
                 let order = ord.map(|_| match a.types.first() {
-                    Some(t) => self.order(p, env, t),
+                    Some(t) => order(p, t),
                     None => Order::Other,
                 });
                 match (ord, order) {
@@ -2718,42 +2734,6 @@ impl<'w, 'a> Ev<'w, 'a> {
             env = &n.next;
         }
         false
-    }
-
-    /// How a comparison at the Daml-LF type `t`, written in `p` under
-    /// `env`, orders its operands. A type variable takes the type the
-    /// innermost binding gives it; one bound to no known type is `Other`.
-    fn order(&self, p: P<'a>, mut env: &Env<'a>, t: &'a lf::Type) -> Order {
-        use lf::r#type::Sum as T;
-        use lf::BuiltinType as B;
-        let mut head = p.ty(t);
-        // `Numeric n` is the builtin applied to a scale.
-        while let Some(T::Tapp(a)) = head.sum.as_ref() {
-            match a.lhs.as_deref() {
-                Some(l) => head = p.ty(l),
-                None => return Order::Other,
-            }
-        }
-        match head.sum.as_ref() {
-            Some(T::Builtin(b)) => match B::try_from(b.builtin) {
-                Ok(B::Int64 | B::Numeric | B::Date | B::Timestamp) => Order::Int,
-                Ok(B::Party | B::Text) => Order::Text,
-                _ => Order::Other,
-            },
-            Some(T::Var(v)) if v.args.is_empty() && std::ptr::eq(head, p.ty(t)) => {
-                let name = tyname(&p.id(v.var_interned_str));
-                while let Some(n) = env {
-                    if n.name == name {
-                        if let V::Ty(q) = self.force(&n.val) {
-                            return q.as_ref().as_ref().map_or(Order::Other, order_of);
-                        }
-                    }
-                    env = &n.next;
-                }
-                Order::Other
-            }
-            _ => Order::Other,
-        }
     }
 
     /// The type variables bound in `env` (see `TyClo`), as `qty` takes them.
