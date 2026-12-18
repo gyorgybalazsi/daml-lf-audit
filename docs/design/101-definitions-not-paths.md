@@ -75,15 +75,25 @@ value, an abort inside, a fresh `--any-value` boolean) keeps today's
 inlining, so the change only writes in one place what was already written
 inline.
 
-- The transfer's call tree gives 334 defs, 87 KB in all.
-- The transfer action shrinks from 154 MB to 88 MB (limits raised 5×).
+- The splice-amulet module gets 334 defs, 87 KB in all; the transfer action
+  calls 73 of them (about 12 KB, counting the defs they call).
+- The transfer action shrinks from 154 MB to 88 MB. Both are complete
+  translations with 21 paths: the 154 MB one needed the limits raised 50×,
+  the 88 MB one 5×.
 - **Splice at today's limits: default 244/369 (from 242), `--any-value`
-  262/369 (from 256).** Gained with `--any-value`:
+  262/369 (from 256)** (the counting script finds 370, the gap CLAUDE.md
+  names). Gained with `--any-value`:
   `TransferPreapproval_Send`, `TransferPreapproval_SendV2`,
   `TransferCommand_Send` (the transfer group's first members, all
   approximated through `NUMERIC_TO_TEXT`), `Allocation_Cancel`,
   `AllocationRequest_Reject` and `OTCTrade_RequestAllocations`. Lost:
   `AllocationRequest_Withdraw`, which now exhausts the budget.
+- `BatchedMarkersProxy_CreateMarkersV2` is no longer approximated: its
+  `<=` on a sum is now `pd20_…(…) <= 100000000000000`, an int comparison
+  the structured-value check (#95's first-character heuristic) let through
+  because a def call starts with neither `{` nor `[`. Here that is a correct
+  gain; in general a def returning a record or list could now reach Quint's
+  `<=`, so the build must decide that check by type (#95) first.
 - Six choices gain one path (4 → 5, `AmuletRules_Mint` and others). A value
   that was known becomes a def call, so a later `if` on it is no longer
   decided while translating.
@@ -97,6 +107,41 @@ inline.
   translated DAR now differ. The last is not yet explained, and the build
   must explain it before anything merges.
 
+#### Typecheck and run
+
+- The ten fixture DARs' models, with defs, typecheck.
+- A real Splice model: `splice-util-featured-app-proxies` alone (14 KB, 8
+  defs, among them the validity check and signatory and observer helpers)
+  typechecks in 1 s, and `quint run --max-steps=5 --max-samples=50` finds no
+  violation in 22 s. The same package with every other Splice DAR as
+  `--with` (2.7 MB, 302 defs) did not typecheck within 600 s, and neither
+  can the 151 MB splice-amulet model: CLAUDE.md records that multi-MB Splice
+  models do not typecheck in the cloud sandbox, with or without defs.
+
+#### Where stage 1 falls back
+
+Call sites in one `--any-value` run of `splice-amulet` (every other DAR as
+`--with`, limits ×5), by the reason `try_pure_def` kept inlining. One call
+site is counted each time it is evaluated, so these are evaluation counts,
+not distinct calls.
+
+| Reason | Call sites | What would lift it |
+|---|---|---|
+| A daml-stdlib callee (by design) | 238,957 | stdlib keeps today's summaries |
+| A definition that already failed (memo) | 49,889 | follows the rows below |
+| An argument is a function (a type-class dictionary, a lambda) | 16,679 + 654 bodies | specialising on function arguments |
+| An argument is an interface value | 6,792 | the same, for interface dictionaries |
+| An abort inside an argument's `if` | 3,363 + 9 bodies | an `ok` flag in the def's result |
+| An argument or body is an `Update` | 1,632 + 175 bodies | updates as state functions |
+| Text the model cannot write (`NUMERIC_TO_TEXT`, `EXPLODE_TEXT`, symbolic concatenation, `IMPLODE_TEXT`, `SHA256_TEXT`, text of an Int) | 2,147 | unchanged (#98, #52) |
+| A recursive `AnyValue` | 227 | unchanged (#24) |
+| An argument over 4,000 characters | 218 | sharing |
+| Recursion | 0 in this run | |
+
+So stage 1 reaches only the first-order part. The largest remaining causes
+are function arguments (dictionaries) and updates, which are the two things
+specialisation and state passing are for.
+
 ### Stage 2: an action as one tree (estimated)
 
 Today an action with several paths is `any { path 1, path 2, … }`, and each
@@ -105,8 +150,9 @@ tree (`val`s and guards up to a fork written once, then
 `if (c) { … } else { … }`) writes each shared step once. Quint accepts `if`
 over actions and `val`s inside nested blocks.
 
-Counting each distinct step prefix once, the transfer's 21 paths fall from
-88 MB to **4.2 MB**. `TransferCommand_Send` falls from 17 MB to 0.86 MB, and
+Counting each distinct step prefix once (a `PROF96` count in the `emit`
+closure of the prototype), the transfer's 21 paths fall from 88 MB to
+**4.2 MB**. `TransferCommand_Send` falls from 17 MB to 0.86 MB, and
 `TransferPreapproval_Send` from 17 MB to 0.84 MB. This is a count over the
 paths that stage 1 produced, not a built emitter.
 
@@ -136,6 +182,35 @@ the inputs list.
   a few choices gain a path. A def call could keep the value when the
   arguments are all known; the build should measure that.
 - **The nested-bind bug** does not arise: specialised defs are not generic.
+
+## What a stage 1 build must fix
+
+The review of the prototype found these, none of which the prototype
+handles:
+
+- **Per-action state.** The memo lives for the whole run, but `bounded` and
+  the approximation reasons are per action. A def whose body hit the list
+  bound or was approximated marks only the first action that made it. The
+  build records those flags with each def and replays them at every call, and
+  clears the memo whenever `globals` is cleared (`--any-value` per action,
+  the retry without sorting).
+- **Keys and names.** The memo key uses the call site's type arguments as
+  printed, which are relative to their package, and def names reuse a number
+  when a nested def is written first (`pd0_scvalidProxy1`, `pd0_validProxy`
+  and `pd0_censure` in the proxies model). Keys use absolute type names, and
+  each def gets its own number.
+- **Arguments evaluated twice.** On a fallback, inlining evaluates the
+  arguments again, which costs budget (a likely cause of
+  `AllocationRequest_Withdraw`'s loss). Evaluating arguments first is
+  Daml-LF's own order, since application is strict, so the build keeps the
+  evaluated arguments for the fallback.
+- **The `<=` check** above, by type (#95).
+- **The default and `--any-value` models** of a fully translated DAR now
+  differ (a failing test); explained before anything merges.
+- **Authorization.** Signatory, observer and controller expressions become
+  def calls (`pd3_csignatory(…)`), and the guards are built from those calls
+  as before. A test pins that the authorization guards' verdicts do not
+  change.
 
 ## Proposal
 
