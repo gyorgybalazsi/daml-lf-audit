@@ -1,0 +1,10 @@
+# Daml written for the lfaudit tests of issue #100: a chain of arithmetic
+# over joined amounts, and a choice with many forks of which one side
+# aborts.
+sdk-version: 3.7.1
+name: lfaudit-forks
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib

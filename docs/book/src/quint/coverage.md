@@ -132,7 +132,11 @@ script counts 370 business choices where the chapter keeps 369.
 
 What forks the choices with more than 64 paths
 ([#76](https://github.com/gyorgybalazsi/daml-lf-audit/issues/76))? The same
-error also fires when one action forks more than 1,024 times, merged or not. A
+error also fires when one action forks more than 1,024 times, merged or not
+(since [#100](https://github.com/gyorgybalazsi/daml-lf-audit/issues/100),
+counting only forks that keep both sides: one whose other side aborts adds a
+check, not a path, and one whose two sides both abort ends the path; such
+forks are then bounded only by the evaluation budget and the size limit). A
 scratch build logged, for each of these choices, the forks that the merges of
 #27 and #46 left unmerged and how many paths each produced. It logged only
 forks where both branches return at least one path.
@@ -290,3 +294,21 @@ paths, for example `OTCTrade_Archive` and
 `OTCTrade_AllocationRequest_Archive` at 6.3 to 6.4 MB, which the tree does
 not touch. What makes those large is one value written out in full where
 it is used, which is a question for the next stage, not for the tree.
+
+Cheaper merged forks
+([#100](https://github.com/gyorgybalazsi/daml-lf-audit/issues/100)) translate
+6 more business choices with `--any-value`, 263 of 369, all bounded and
+approximated: `TransferCommand_Send`, `TransferPreapproval_Send` and
+`TransferPreapproval_SendV2` (the Amulet transfer's callers),
+`MintingDelegation_Mint`, `Allocation_Cancel` and `AllocationRequest_Reject`.
+By default the count stays at 244. No choice is lost, and no path, bound or
+approximation moves. Each fix turned off in turn, with `--any-value`:
+writing a merged fork once (one `val r` instead of `ok` and `j`, see
+[Merging paths](merging-paths.md)) gives the four transfer and minting
+choices (259 without it); counting only forks that keep both sides gives
+`Allocation_Cancel` and `AllocationRequest_Reject` (261 without it); writing
+a joined operand of `+`, `-` or an Int64 `*` as one Quint `if` gains nothing
+on Splice, but turns the exponential chain of the `forks` fixture's
+`Desk.Spend` into one expression. An operand whose branches, up to 8 levels
+of `if`, are all known numbers is still applied branch by branch, so each
+branch keeps a known result.

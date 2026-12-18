@@ -703,11 +703,12 @@ module lfaudit_approx {
           Set(x35.owner).subseteq(Set(actor)),
           {
             val Locker_36 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
-            val ok40 = if (anyb_16) true else { val c37 = { guardian: x35.guardian, owner: x35.owner, amount: 1 } (if (Set(c37.owner, c37.guardian).subseteq(Set(x35.guardian).union(Set(x35.owner)))) { val Payout_38 = Payout_acs.put((nextCid + 0), c37) true } else false) }
+            val r40 = if (anyb_16) (true, Set((Payout_acs, 0))) else { val c37 = { guardian: x35.guardian, owner: x35.owner, amount: 1 } (if (Set(c37.owner, c37.guardian).subseteq(Set(x35.guardian).union(Set(x35.owner)))) { val Payout_38 = Payout_acs.put((nextCid + 0), c37) (true, Set((Payout_38, 0))) } else (false, Set())) }
+            val ok41 = r40._1
             all {
-              ok40,
+              ok41,
               {
-                val j39 = if (anyb_16) (Payout_acs, 0) else { val c37 = { guardian: x35.guardian, owner: x35.owner, amount: 1 } val Payout_38 = Payout_acs.put((nextCid + 0), c37) (Payout_38, 0) }
+                val j39 = r40._2.getOnlyElement()
                 all {
                   Bag_acs' = Bag_acs,
                   Book_acs' = Book_acs,
@@ -750,53 +751,60 @@ module lfaudit_approx {
       (DISCLOSED or Set(Locker_acs.get(self).guardian).union(Set(Locker_acs.get(self).owner)).contains(actor)),
       Locker_acs.keys().contains(self),
       {
-        val x41 = Locker_acs.get(self)
+        val x42 = Locker_acs.get(self)
         all {
-          Set(x41.guardian).subseteq(Set(actor)),
+          Set(x42.guardian).subseteq(Set(actor)),
           {
-            val Locker_42 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
-            val ok46 = if (a_a) { val c43 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } (if (Set(c43.owner, c43.guardian).subseteq(Set(x41.guardian).union(Set(x41.guardian)))) { val Payout_44 = Payout_acs.put((nextCid + 0), c43) true } else false) } else true
+            val Locker_43 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
+            val r47 = if (a_a) { val c44 = { guardian: x42.guardian, owner: x42.guardian, amount: 1 } (if (Set(c44.owner, c44.guardian).subseteq(Set(x42.guardian).union(Set(x42.guardian)))) { val Payout_45 = Payout_acs.put((nextCid + 0), c44) (true, Set((Payout_45, 0))) } else (false, Set())) } else (true, Set((Payout_acs, 0)))
+            val ok48 = r47._1
             all {
-              ok46,
+              ok48,
               {
-                val j45 = if (a_a) { val c43 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } val Payout_44 = Payout_acs.put((nextCid + 0), c43) (Payout_44, 0) } else (Payout_acs, 0)
-                val ok50 = if (a_b) { val c47 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } (if (Set(c47.owner, c47.guardian).subseteq(Set(x41.guardian).union(Set(x41.guardian)))) { val Payout_48 = j45._1.put((nextCid + 1), c47) true } else false) } else true
+                val j46 = r47._2.getOnlyElement()
+                val r52 = if (a_b) { val c49 = { guardian: x42.guardian, owner: x42.guardian, amount: 1 } (if (Set(c49.owner, c49.guardian).subseteq(Set(x42.guardian).union(Set(x42.guardian)))) { val Payout_50 = j46._1.put((nextCid + 1), c49) (true, Set((Payout_50, 0))) } else (false, Set())) } else (true, Set((j46._1, 0)))
+                val ok53 = r52._1
                 all {
-                  ok50,
+                  ok53,
                   {
-                    val j49 = if (a_b) { val c47 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } val Payout_48 = j45._1.put((nextCid + 1), c47) (Payout_48, 0) } else (j45._1, 0)
-                    val ok54 = if (a_c) { val c51 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } (if (Set(c51.owner, c51.guardian).subseteq(Set(x41.guardian).union(Set(x41.guardian)))) { val Payout_52 = j49._1.put((nextCid + 2), c51) true } else false) } else true
+                    val j51 = r52._2.getOnlyElement()
+                    val r57 = if (a_c) { val c54 = { guardian: x42.guardian, owner: x42.guardian, amount: 1 } (if (Set(c54.owner, c54.guardian).subseteq(Set(x42.guardian).union(Set(x42.guardian)))) { val Payout_55 = j51._1.put((nextCid + 2), c54) (true, Set((Payout_55, 0))) } else (false, Set())) } else (true, Set((j51._1, 0)))
+                    val ok58 = r57._1
                     all {
-                      ok54,
+                      ok58,
                       {
-                        val j53 = if (a_c) { val c51 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } val Payout_52 = j49._1.put((nextCid + 2), c51) (Payout_52, 0) } else (j49._1, 0)
-                        val ok58 = if (a_d) { val c55 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } (if (Set(c55.owner, c55.guardian).subseteq(Set(x41.guardian).union(Set(x41.guardian)))) { val Payout_56 = j53._1.put((nextCid + 3), c55) true } else false) } else true
+                        val j56 = r57._2.getOnlyElement()
+                        val r62 = if (a_d) { val c59 = { guardian: x42.guardian, owner: x42.guardian, amount: 1 } (if (Set(c59.owner, c59.guardian).subseteq(Set(x42.guardian).union(Set(x42.guardian)))) { val Payout_60 = j56._1.put((nextCid + 3), c59) (true, Set((Payout_60, 0))) } else (false, Set())) } else (true, Set((j56._1, 0)))
+                        val ok63 = r62._1
                         all {
-                          ok58,
+                          ok63,
                           {
-                            val j57 = if (a_d) { val c55 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } val Payout_56 = j53._1.put((nextCid + 3), c55) (Payout_56, 0) } else (j53._1, 0)
-                            val ok62 = if (a_e) { val c59 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } (if (Set(c59.owner, c59.guardian).subseteq(Set(x41.guardian).union(Set(x41.guardian)))) { val Payout_60 = j57._1.put((nextCid + 4), c59) true } else false) } else true
+                            val j61 = r62._2.getOnlyElement()
+                            val r67 = if (a_e) { val c64 = { guardian: x42.guardian, owner: x42.guardian, amount: 1 } (if (Set(c64.owner, c64.guardian).subseteq(Set(x42.guardian).union(Set(x42.guardian)))) { val Payout_65 = j61._1.put((nextCid + 4), c64) (true, Set((Payout_65, 0))) } else (false, Set())) } else (true, Set((j61._1, 0)))
+                            val ok68 = r67._1
                             all {
-                              ok62,
+                              ok68,
                               {
-                                val j61 = if (a_e) { val c59 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } val Payout_60 = j57._1.put((nextCid + 4), c59) (Payout_60, 0) } else (j57._1, 0)
-                                val ok66 = if (a_f) { val c63 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } (if (Set(c63.owner, c63.guardian).subseteq(Set(x41.guardian).union(Set(x41.guardian)))) { val Payout_64 = j61._1.put((nextCid + 5), c63) true } else false) } else true
+                                val j66 = r67._2.getOnlyElement()
+                                val r72 = if (a_f) { val c69 = { guardian: x42.guardian, owner: x42.guardian, amount: 1 } (if (Set(c69.owner, c69.guardian).subseteq(Set(x42.guardian).union(Set(x42.guardian)))) { val Payout_70 = j66._1.put((nextCid + 5), c69) (true, Set((Payout_70, 0))) } else (false, Set())) } else (true, Set((j66._1, 0)))
+                                val ok73 = r72._1
                                 all {
-                                  ok66,
+                                  ok73,
                                   {
-                                    val j65 = if (a_f) { val c63 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } val Payout_64 = j61._1.put((nextCid + 5), c63) (Payout_64, 0) } else (j61._1, 0)
-                                    val ok70 = if (a_g) { val c67 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } (if (Set(c67.owner, c67.guardian).subseteq(Set(x41.guardian).union(Set(x41.guardian)))) { val Payout_68 = j65._1.put((nextCid + 6), c67) true } else false) } else true
+                                    val j71 = r72._2.getOnlyElement()
+                                    val r77 = if (a_g) { val c74 = { guardian: x42.guardian, owner: x42.guardian, amount: 1 } (if (Set(c74.owner, c74.guardian).subseteq(Set(x42.guardian).union(Set(x42.guardian)))) { val Payout_75 = j71._1.put((nextCid + 6), c74) (true, Set((Payout_75, 0))) } else (false, Set())) } else (true, Set((j71._1, 0)))
+                                    val ok78 = r77._1
                                     all {
-                                      ok70,
+                                      ok78,
                                       {
-                                        val j69 = if (a_g) { val c67 = { guardian: x41.guardian, owner: x41.guardian, amount: 1 } val Payout_68 = j65._1.put((nextCid + 6), c67) (Payout_68, 0) } else (j65._1, 0)
+                                        val j76 = r77._2.getOnlyElement()
                                         all {
                                           Bag_acs' = Bag_acs,
                                           Book_acs' = Book_acs,
                                           Club_acs' = Club_acs,
                                           Host_acs' = Host_acs,
-                                          Locker_acs' = Locker_42,
-                                          Payout_acs' = j69._1,
+                                          Locker_acs' = Locker_43,
+                                          Payout_acs' = j76._1,
                                           Sealed_acs' = Sealed_acs,
                                           prev_Bag_acs' = Bag_acs,
                                           prev_Book_acs' = Book_acs,
@@ -837,23 +845,23 @@ module lfaudit_approx {
       (DISCLOSED or Set(Locker_acs.get(self).guardian).union(Set(Locker_acs.get(self).owner)).contains(actor)),
       Locker_acs.keys().contains(self),
       {
-        val x71 = Locker_acs.get(self)
+        val x79 = Locker_acs.get(self)
         all {
-          Set(x71.guardian).subseteq(Set(actor)),
+          Set(x79.guardian).subseteq(Set(actor)),
           {
-            val Locker_72 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
-            val c73 = { guardian: x71.guardian, owner: x71.guardian, amount: 1 }
+            val Locker_80 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
+            val c81 = { guardian: x79.guardian, owner: x79.guardian, amount: 1 }
             all {
-              Set(c73.owner, c73.guardian).subseteq(Set(x71.guardian).union(Set(x71.guardian))),
+              Set(c81.owner, c81.guardian).subseteq(Set(x79.guardian).union(Set(x79.guardian))),
               {
-                val Payout_74 = Payout_acs.put((nextCid + 0), c73)
+                val Payout_82 = Payout_acs.put((nextCid + 0), c81)
                 all {
                   Bag_acs' = Bag_acs,
                   Book_acs' = Book_acs,
                   Club_acs' = Club_acs,
                   Host_acs' = Host_acs,
-                  Locker_acs' = Locker_72,
-                  Payout_acs' = Payout_74,
+                  Locker_acs' = Locker_80,
+                  Payout_acs' = Payout_82,
                   Sealed_acs' = Sealed_acs,
                   prev_Bag_acs' = Bag_acs,
                   prev_Book_acs' = Book_acs,
@@ -882,34 +890,34 @@ module lfaudit_approx {
       (DISCLOSED or Set(Locker_acs.get(self).guardian).union(Set(Locker_acs.get(self).owner)).contains(actor)),
       Locker_acs.keys().contains(self),
       {
-        val x77 = Locker_acs.get(self)
+        val x85 = Locker_acs.get(self)
         all {
-          Set(x77.guardian).subseteq(Set(actor)),
+          Set(x85.guardian).subseteq(Set(actor)),
           {
-            val Locker_78 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
-            nondet any79 = Set(0, 1, 2).oneOf()
-            nondet any80 = AMOUNTS.oneOf()
-            nondet any81 = AMOUNTS.oneOf()
-            nondet any82 = Set(true, false).oneOf()
-            nondet any83 = AMOUNTS.oneOf()
-            nondet any84 = Set(true, false).oneOf()
-            nondet any85 = PARTIES.oneOf()
-            nondet any86 = AMOUNTS.oneOf()
-            nondet any87 = PARTIES.oneOf()
-            nondet any88 = PARTIES.oneOf()
+            val Locker_86 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
+            nondet any87 = Set(0, 1, 2).oneOf()
+            nondet any88 = AMOUNTS.oneOf()
             nondet any89 = AMOUNTS.oneOf()
-            nondet any90 = AMOUNTS.oneOf()
-            val c91 = { guardian: x77.guardian, items: [any80, any81].slice(0, any79), best: (if (any82) Set() else Set(any83)), index: (if (any84) Map() else Map(any85 -> any86)), first: { from_: any87, to: any88, qty: any89, price: any90 } }
+            nondet any90 = Set(true, false).oneOf()
+            nondet any91 = AMOUNTS.oneOf()
+            nondet any92 = Set(true, false).oneOf()
+            nondet any93 = PARTIES.oneOf()
+            nondet any94 = AMOUNTS.oneOf()
+            nondet any95 = PARTIES.oneOf()
+            nondet any96 = PARTIES.oneOf()
+            nondet any97 = AMOUNTS.oneOf()
+            nondet any98 = AMOUNTS.oneOf()
+            val c99 = { guardian: x85.guardian, items: [any88, any89].slice(0, any87), best: (if (any90) Set() else Set(any91)), index: (if (any92) Map() else Map(any93 -> any94)), first: { from_: any95, to: any96, qty: any97, price: any98 } }
             all {
-              Set(c91.guardian).subseteq(Set(x77.guardian).union(Set(x77.guardian))),
+              Set(c99.guardian).subseteq(Set(x85.guardian).union(Set(x85.guardian))),
               {
-                val Bag_92 = Bag_acs.put((nextCid + 0), c91)
+                val Bag_100 = Bag_acs.put((nextCid + 0), c99)
                 all {
-                  Bag_acs' = Bag_92,
+                  Bag_acs' = Bag_100,
                   Book_acs' = Book_acs,
                   Club_acs' = Club_acs,
                   Host_acs' = Host_acs,
-                  Locker_acs' = Locker_78,
+                  Locker_acs' = Locker_86,
                   Payout_acs' = Payout_acs,
                   Sealed_acs' = Sealed_acs,
                   prev_Bag_acs' = Bag_acs,
@@ -940,27 +948,27 @@ module lfaudit_approx {
       (DISCLOSED or Set(Locker_acs.get(self).guardian).union(Set(Locker_acs.get(self).owner)).contains(actor)),
       Locker_acs.keys().contains(self),
       {
-        val x93 = Locker_acs.get(self)
+        val x101 = Locker_acs.get(self)
         all {
-          Set(x93.owner).subseteq(Set(actor)),
+          Set(x101.owner).subseteq(Set(actor)),
           {
-            val Locker_94 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
+            val Locker_102 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
             all {
               not(anyb_21),
               {
-                nondet any95 = AMOUNTS.oneOf()
-                val c96 = { guardian: x93.guardian, owner: x93.owner, amount: any95 }
+                nondet any103 = AMOUNTS.oneOf()
+                val c104 = { guardian: x101.guardian, owner: x101.owner, amount: any103 }
                 all {
-                  Set(c96.owner, c96.guardian).subseteq(Set(x93.guardian).union(Set(x93.owner))),
+                  Set(c104.owner, c104.guardian).subseteq(Set(x101.guardian).union(Set(x101.owner))),
                   {
-                    val Payout_97 = Payout_acs.put((nextCid + 0), c96)
+                    val Payout_105 = Payout_acs.put((nextCid + 0), c104)
                     all {
                       Bag_acs' = Bag_acs,
                       Book_acs' = Book_acs,
                       Club_acs' = Club_acs,
                       Host_acs' = Host_acs,
-                      Locker_acs' = Locker_94,
-                      Payout_acs' = Payout_97,
+                      Locker_acs' = Locker_102,
+                      Payout_acs' = Payout_105,
                       Sealed_acs' = Sealed_acs,
                       prev_Bag_acs' = Bag_acs,
                       prev_Book_acs' = Book_acs,
@@ -993,11 +1001,11 @@ module lfaudit_approx {
       (DISCLOSED or Set(Locker_acs.get(self).guardian).union(Set(Locker_acs.get(self).owner)).contains(actor)),
       Locker_acs.keys().contains(self),
       {
-        val x98 = Locker_acs.get(self)
+        val x106 = Locker_acs.get(self)
         all {
-          Set(x98.owner).subseteq(Set(actor)),
+          Set(x106.owner).subseteq(Set(actor)),
           {
-            val Locker_99 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
+            val Locker_107 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
             all {
               anyb_22,
               all {
@@ -1005,7 +1013,7 @@ module lfaudit_approx {
                 Book_acs' = Book_acs,
                 Club_acs' = Club_acs,
                 Host_acs' = Host_acs,
-                Locker_acs' = Locker_99,
+                Locker_acs' = Locker_107,
                 Payout_acs' = Payout_acs,
                 Sealed_acs' = Sealed_acs,
                 prev_Bag_acs' = Bag_acs,
@@ -1034,18 +1042,18 @@ module lfaudit_approx {
       (DISCLOSED or Set(Payout_acs.get(self).owner, Payout_acs.get(self).guardian).contains(actor)),
       Payout_acs.keys().contains(self),
       {
-        val x100 = Payout_acs.get(self)
+        val x108 = Payout_acs.get(self)
         all {
-          Set(x100.owner, x100.guardian).subseteq(Set(actor)),
+          Set(x108.owner, x108.guardian).subseteq(Set(actor)),
           {
-            val Payout_101 = Payout_acs.keys().exclude(Set(self)).mapBy(k => Payout_acs.get(k))
+            val Payout_109 = Payout_acs.keys().exclude(Set(self)).mapBy(k => Payout_acs.get(k))
             all {
               Bag_acs' = Bag_acs,
               Book_acs' = Book_acs,
               Club_acs' = Club_acs,
               Host_acs' = Host_acs,
               Locker_acs' = Locker_acs,
-              Payout_acs' = Payout_101,
+              Payout_acs' = Payout_109,
               Sealed_acs' = Sealed_acs,
               prev_Bag_acs' = Bag_acs,
               prev_Book_acs' = Book_acs,
@@ -1072,11 +1080,11 @@ module lfaudit_approx {
       (DISCLOSED or Set(Sealed_acs.get(self).guardian).contains(actor)),
       Sealed_acs.keys().contains(self),
       {
-        val x102 = Sealed_acs.get(self)
+        val x110 = Sealed_acs.get(self)
         all {
-          Set(x102.guardian).subseteq(Set(actor)),
+          Set(x110.guardian).subseteq(Set(actor)),
           {
-            val Sealed_103 = Sealed_acs.keys().exclude(Set(self)).mapBy(k => Sealed_acs.get(k))
+            val Sealed_111 = Sealed_acs.keys().exclude(Set(self)).mapBy(k => Sealed_acs.get(k))
             all {
               Bag_acs' = Bag_acs,
               Book_acs' = Book_acs,
@@ -1084,7 +1092,7 @@ module lfaudit_approx {
               Host_acs' = Host_acs,
               Locker_acs' = Locker_acs,
               Payout_acs' = Payout_acs,
-              Sealed_acs' = Sealed_103,
+              Sealed_acs' = Sealed_111,
               prev_Bag_acs' = Bag_acs,
               prev_Book_acs' = Book_acs,
               prev_Club_acs' = Club_acs,

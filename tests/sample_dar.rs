@@ -600,7 +600,7 @@ fn any_value_keeps_the_choices_the_default_drops() {
     // the one alternative's or the other's.
     let prune = action_block(&qnt, "Locker_Prune");
     let b = any_bool(prune);
-    assert!(prune.contains(&format!(" = if ({b}) (Payout_acs, 0) else {{ ")), "{prune}");
+    assert!(prune.contains(&format!(" = if ({b}) (true, Set((Payout_acs, 0))) else {{ ")), "{prune}");
     assert!(prune.contains("Payout_acs' = j"), "{prune}");
     // `case byHash amounts of`: the empty-list alternative aborts, the other
     // pays out an unknown amount.
@@ -1291,16 +1291,21 @@ fn effect_forks_merge_into_one_path() {
     // guards on `src`, one per branch that uses it.
     let route = action_block(&qnt, "Hub_Route");
     assert_eq!(route.matches("(DISCLOSED or a_src >= nextCid or ").count(), 2, "{route}");
-    // Follow: the guard `ok` (the fetch's guards, in the branch that
-    // fetches) comes before the tuple `j` that reads the note, so `j` is
-    // never built for a missing note.
+    // Follow: the fork is written once (issue #100), as `r`, whose branch
+    // that fetches ends in `(false, Set())` where the fetch's guards fail.
+    // The guard on `ok = r._1` comes before `j` reads the note, so
+    // `getOnlyElement` never meets the empty set.
     let follow = action_block(&qnt, "Hub_Follow");
+    let r = follow.find("val r").expect(follow);
     let ok = follow.find("val ok").expect(follow);
     let j = follow.find("val j").expect(follow);
     let gate = follow[ok..j].lines().map(str::trim).find(|l| l.starts_with("ok")).unwrap();
-    assert!(ok < j && gate.ends_with(','), "{follow}");
+    assert!(r < ok && ok < j && gate.ends_with(','), "{follow}");
+    let one = follow[r..].lines().next().unwrap();
+    assert!(one.contains(" else (false, Set())") && one.ends_with(" else (true, Set((0, 0)))"), "{one}");
+    assert_eq!(follow.matches("Note_acs.get(").count(), 1, "{follow}");
     let tuple = follow[j..].lines().next().unwrap();
-    assert!(tuple.contains(" else (0, 0)"), "{tuple}");
+    assert!(tuple.ends_with("._2.getOnlyElement()"), "{tuple}");
 }
 
 /// Runs `samples/effects/props.qnt` on the effects model, merged or not, and
@@ -2247,4 +2252,38 @@ fn paths_sharing_their_first_steps_are_one_tree() {
     assert_eq!(small.matches("lastAction' = \"Desk.SettleSmall\"").count(), 8, "{small}");
     assert_eq!(small.matches("a_express,").count(), 10, "{small}");
     assert_eq!(small.matches("(a_amount > 0),").count(), 2, "{small}");
+}
+
+fn forks_dar() -> PathBuf {
+    root().join("samples/forks/lfaudit-forks-1.0.0.dar")
+}
+
+/// Issue #100, rows 2 and 3. Desk.Spend sums and subtracts sixteen joined
+/// amounts: applying `+` and `-` once per branch of each operand made 2^16
+/// results, and the choice was dropped; each joined operand is now one Quint
+/// `if`, so the total is one expression, without a fork. Desk.Screen makes
+/// 1100 checks on one unknown number; each fork's failing side aborts, so
+/// only the passing side is a path. Counting every fork toward the limit
+/// (16 × 64) dropped it as "more than 64 paths"; only forks that keep both
+/// sides count now, and it translates with one path. Both in both modes.
+#[test]
+fn joined_chains_and_one_sided_forks_translate() {
+    let dar = forks_dar();
+    let dar = dar.to_str().unwrap();
+    for mode in [&[][..], &["--any-value"][..]] {
+        let mut args = vec!["quint", "--report"];
+        args.extend_from_slice(mode);
+        args.push(dar);
+        let rep = report(&args);
+        assert_eq!(rep["dropped"], serde_json::json!([]), "{mode:?} {rep}");
+        assert_eq!(paths_of(&rep, "Desk.Spend"), Some(1), "{mode:?} {rep}");
+        assert_eq!(paths_of(&rep, "Desk.Screen"), Some(1), "{mode:?} {rep}");
+    }
+    let (code, qnt) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    let spend = action_block(&qnt, "Desk_Spend");
+    // One `if` per operand: 16 of them, in one expression.
+    assert_eq!(spend.matches("(if (a_flags_f").count(), 16, "{spend}");
+    let screen = action_block(&qnt, "Desk_Screen");
+    assert_eq!(screen.matches("not((a_n == ").count(), 1100, "{screen}");
 }

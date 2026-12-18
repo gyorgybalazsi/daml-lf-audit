@@ -1623,6 +1623,18 @@ impl<'w, 'a> Ev<'w, 'a> {
         }
     }
 
+    /// Issue #100: whether every branch of `v`, up to `depth` levels of
+    /// `if`, is a known number.
+    fn known_number(&self, v: &V<'a>, depth: usize) -> bool {
+        match v {
+            V::Int(_) | V::Num(..) => true,
+            V::Ite(_, x, y) if depth > 0 => {
+                self.known_number(&self.force(x), depth - 1) && self.known_number(&self.force(y), depth - 1)
+            }
+            _ => false,
+        }
+    }
+
     fn force(&self, t: &Th<'a>) -> V<'a> {
         let st = std::mem::replace(&mut *t.0.borrow_mut(), TS::Busy);
         match st {
@@ -2334,6 +2346,27 @@ impl<'w, 'a> Ev<'w, 'a> {
         }
         if let Some(v) = vs.iter().find(|v| matches!(v, V::Fail(_) | V::Opaque(_))) {
             return v.clone();
+        }
+        // Issue #100: a joined operand of `+`, `-` or an Int64 `*` is
+        // written as one Quint `if`, instead of applying the builtin once
+        // per branch below: a chain of such operations over joined amounts
+        // grew exponentially. MUL_NUMERIC, divisions and comparisons keep
+        // the per-branch lifting, as #100 scoped it (one `if` would mean the
+        // same there; a comparison at a record or text type is decided by
+        // its type before it gets here, #95). An operand `qv` cannot write
+        // (a failing branch, say) is lifted as before. An operand whose
+        // branches, up to 8 levels of `if`, are all known numbers is still
+        // lifted, so each branch keeps a known result (a later `show` or
+        // comparison can then be decided).
+        let mut vs = vs;
+        if matches!(b, BF::AddInt64 | BF::AddNumeric | BF::SubInt64 | BF::SubNumeric | BF::MulInt64) {
+            for v in vs.iter_mut() {
+                if matches!(v, V::Ite(..)) && !self.known_number(v, 8) {
+                    if let Ok(Some(q)) = self.qv(v.clone()) {
+                        *v = V::Q(q);
+                    }
+                }
+            }
         }
         if let Some(i) = vs.iter().position(|v| matches!(v, V::Ite(..))) {
             let V::Ite(c, x, y) = &vs[i] else {
@@ -4197,6 +4230,39 @@ impl<'w, 'a> Gen<'w, 'a> {
         };
         let guarded = |s: &[Step]| s.iter().any(|x| matches!(x, Step::Guard(_)));
         let mut m = base.clone();
+        if (guarded(sa) || guarded(sb)) && !elems.is_empty() {
+            // Issue #100: a fork with guards and effects is written once,
+            // as `r = if (c) <branch a> else <branch b>`, each branch
+            // ending in `(true, Set(<its maps>))`, or `(false, Set())`
+            // where a guard fails. The maps are read only after the guard
+            // on `r._1`, so `getOnlyElement` never meets the empty set and
+            // no guard sits inside a tuple (#51's QNT507). Before, the
+            // branches were written twice, in an `ok` val and a `j` val,
+            // and twice again at every level of nested merges.
+            if elems.len() == 1 {
+                // Quint has no one-element tuple.
+                elems.push(("0".into(), "0".into()));
+            }
+            let tuple = |x: Vec<&String>| format!("({})", x.into_iter().cloned().collect::<Vec<_>>().join(", "));
+            let leaf = |t: String| format!("(true, Set({t}))");
+            let la = leaf(tuple(elems.iter().map(|e| &e.0).collect()));
+            let lb = leaf(tuple(elems.iter().map(|e| &e.1).collect()));
+            let (r, ok) = (self.fresh("r"), self.fresh("ok"));
+            let fail = "(false, Set())";
+            m.steps.push(Step::Let(
+                r.clone(),
+                format!("if ({c}) {} else {}", render_branch(sa, &la, fail), render_branch(sb, &lb, fail)),
+            ));
+            m.steps.push(Step::Let(ok.clone(), format!("{r}._1")));
+            m.guard(ok);
+            m.steps.push(Step::Let(j.clone(), format!("{r}._2.getOnlyElement()")));
+            for (i, &ti) in keys.iter().enumerate() {
+                m.maps.insert(ti, format!("{j}._{}", i + 1));
+            }
+            m.created = ta.created.max(tb.created);
+            m.seen = ta.seen.iter().filter(|x| tb.seen.contains(x)).cloned().collect();
+            return Ok(Some((m, v)));
+        }
         if guarded(sa) || guarded(sb) {
             let ok = self.fresh("ok");
             let side = |s: &[Step]| if guarded(s) { render_branch(s, "true", "false") } else { "true".into() };
@@ -4237,8 +4303,10 @@ impl<'w, 'a> Gen<'w, 'a> {
             V::Fail(_) => Ok(vec![]),
             V::Opaque(r) => Err(r),
             V::Ite(c, a, b) => {
-                self.forks.set(self.forks.get() + 1);
-                if self.forks.get() > 16 * MAX_PATHS {
+                // Issue #100: only a fork that keeps both of its sides
+                // counts (below); one whose other side aborts adds a guard,
+                // not a path.
+                if self.forks.get() >= 16 * MAX_PATHS {
                     return Err(format!("more than {MAX_PATHS} paths"));
                 }
                 if tx
@@ -4261,6 +4329,9 @@ impl<'w, 'a> Gen<'w, 'a> {
                 let (ma, mb) = (tx.steps.len(), t2.steps.len());
                 let ra = self.run(tx, self.ev.force(&a), auth)?;
                 let rb = self.run(t2, self.ev.force(&b), auth)?;
+                if !ra.is_empty() && !rb.is_empty() {
+                    self.forks.set(self.forks.get() + 1);
+                }
                 if self.merge_paths {
                     if let Some(m) = merge_guard_only(&c, pre, (&ra, ma), (&rb, mb)) {
                         return Ok(vec![m]);

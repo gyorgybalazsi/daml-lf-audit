@@ -24,7 +24,14 @@ The path checks `ok` before it reads `j`, so `j` is built only when the
 branch's checks hold, and reads only what the unmerged path would read.
 (A tuple cannot carry the check itself: Quint builds every element of a
 tuple, so a read of a missing contract would stop the run with an error
-instead of disabling the action.) The branch with fewer creates skips the
+instead of disabling the action.) Since
+[#100](https://github.com/gyorgybalazsi/daml-lf-audit/issues/100), a branch
+that both checks and changes the ledger is written once: a `val r` is
+`if (c) <branch a> else <branch b>`, each branch ending in
+`(true, Set(<its tuple>))`, or `(false, Set())` where one of its checks
+fails. `ok` is `r._1`, and `j` is `r._2.getOnlyElement()`, read only after
+the path checks `ok`, so it never meets the empty set and no check sits
+inside a tuple. The branch with fewer creates skips the
 contract ids the other one uses: ids only need to be new, but a merged model's
 ids can differ from an unmerged one's. Where the two values have the same
 shape (a record, `Some`, a constructor, a list cell), they are joined part by
@@ -41,8 +48,8 @@ part whole (a limit met while writing it or later, or an operation that
 needs a concrete value, such as text concatenation) is translated again
 without such joins. With `--any-value`, such an operation approximates
 instead of failing, so a part written whole can make an exact action
-approximated; on Splice none is. A merged action writes each branch's reads twice, in `ok` and in `j` (once
-more per enclosing merged fork), but the rest of the choice is written once
+approximated; on Splice none is. Before #100 a merged action wrote each branch's reads twice, in `ok` and
+in `j` (twice again per enclosing merged fork); either way the rest of the choice is written once
 instead of once per path: of the 21 Splice packages whose default model
 changes, 20 shrink (by up to 68%) and one grows by 20 bytes.
 A merged value is handled less exactly in a few places that the design
