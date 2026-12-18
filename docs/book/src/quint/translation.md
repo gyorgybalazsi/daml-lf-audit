@@ -30,6 +30,9 @@ because damlc 3.x lifts them into `$$sc_…` helpers and type-class dictionaries
   * every created contract's signatories being among the authorizers.
 * A path that ends in an exception is dropped, because the ledger would
   reject the transaction.
+* Some calls of functions outside the Daml standard library become calls of Quint
+  `pure def`s instead of being followed at each use (see
+  [Functions as pure defs](#functions-as-pure-defs)).
 
 The generated module has:
 
@@ -147,6 +150,43 @@ builtin, so a generic function such as `DA.Map.keys` knows its key type. A
 map whose keys are contract ids, lists, maps or of a recursive type, or of a
 type the evaluator cannot name, is not listed: the choice is dropped by default and the list is
 approximated with `--any-value`.
+
+## Functions as pure defs
+
+A call of a function of any package but the SDK's (daml-prim, daml-stdlib,
+ghc-stdlib) can be written as a call of a Quint `pure def`, written once in
+the module for each function, type instantiation, number of arguments and
+evaluator mode
+([#104](https://github.com/gyorgybalazsi/daml-lf-audit/issues/104), the
+first stage of [101-definitions-not-paths.md](https://github.com/gyorgybalazsi/daml-lf-audit/blob/main/docs/design/101-definitions-not-paths.md)).
+The def's body is the function's result on symbolic parameters
+(`pd12_scWord9_p0`), so it holds for every argument. The evaluator writes a
+def only where that is exact and worth it:
+
+* every argument is a value Quint can write, of at most 4,000 characters;
+* the body evaluates to one Quint expression within 20,000 evaluation steps
+  of its own, without anything the action records: an unknown value
+  (`--any-value`), a list cut at its bound, a sort helper, an exploded text,
+  the ledger time;
+* the body is longer than 200 characters, so short helpers such as a field
+  read stay inlined;
+* the function is not a class method (`$c…`: `$cshow`, `$c==`, and what
+  damlc writes for a template, `$csignatory`, `$cobserver`, `$censure`,
+  `$carchive`).
+
+Everything else is followed as before, and `--no-defs` follows every call,
+to compare the two models. Two things differ from following the call:
+
+* The arguments of a call that may become a def are evaluated before the
+  call, as Daml-LF itself does; following the call evaluates an argument only
+  where it is used. A failed attempt costs the action no evaluation budget.
+* A def's result is a Quint expression even where its arguments would let
+  the evaluator compute it, so a branch on it is a fork rather than one known
+  way. On the fixtures and Splice this adds no path. It can also be more
+  exact: maporder's `SideKeys` builds a map from two `if`s, and followed, the
+  evaluator unrolls the loop over the map's keys (a list of unknown length)
+  up to the list bound and lists the action as bounded, while the def folds
+  over the whole list.
 
 ## What is left out
 

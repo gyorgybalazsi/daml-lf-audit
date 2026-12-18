@@ -403,33 +403,51 @@ fn quint_tells_the_vault_variants_apart() {
         return;
     };
     let quint: Vec<&str> = quint.split_whitespace().collect();
-    let check = |variant: &str, inv: &str| {
-        let out = Command::new(quint[0])
-            .args(&quint[1..])
-            .current_dir(root().join("samples/vault"))
-            .args(["run", "props.qnt", "--main=props"])
-            .arg(format!("--init=init{variant}"))
-            .arg(format!("--step=step{variant}"))
-            .arg(format!("--invariant={inv}"))
-            .args([
-                "--max-steps=6",
-                "--max-samples=500",
-                "--backend=typescript",
-                "--seed=7",
-            ])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
-    let r = check("Correct", "neverEmptied");
-    assert!(r.contains("lastAction: \"Vault.Vault_Withdraw\""), "{r}");
-    let r = check("AlwaysSplit", "neverEmptied");
-    assert!(r.contains("[ok] No violation found"), "{r}");
-    let r = check("NoArchive", "singleVault");
-    assert!(
-        r.contains("lastAction: \"VaultNoArchive.VaultNoArchive_Deposit\""),
-        "{r}"
-    );
+    // Issue #104: the same verdicts when every call that can be a `pure
+    // def` is one (the hidden `--all-defs`), the signatories and
+    // controllers that the authorization guards read included.
+    let defs = root().join("target/vault-all-defs");
+    std::fs::create_dir_all(&defs).unwrap();
+    std::fs::copy(root().join("samples/vault/props.qnt"), defs.join("props.qnt")).unwrap();
+    let out = defs.join("vault.qnt");
+    let dar = vault_dar();
+    let args = ["quint", "--multi-party", "--all-defs", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
+    assert_eq!(run(&args).0, 0);
+    let qnt = std::fs::read_to_string(&out).unwrap();
+    // The defs themselves: a body that named other parties would pass the
+    // verdicts below that only a too strict guard changes.
+    assert!(qnt.contains("  pure def pd3_ctoParties(pd3_ctoParties_p0) = [pd3_ctoParties_p0]\n"), "{qnt}");
+    assert!(qnt.contains("  pure def pd2_csignatory(pd2_csignatory_p0) = pd3_ctoParties(pd2_csignatory_p0.operator)\n"), "{qnt}");
+    assert!(qnt.contains("pd2_csignatory(c1).foldl(Set(), (ps_1, p_2) => ps_1.union(Set(p_2))).subseteq(Set(actor, coActor))"), "{qnt}");
+    for dir in [root().join("samples/vault"), defs] {
+        let check = |variant: &str, inv: &str| {
+            let out = Command::new(quint[0])
+                .args(&quint[1..])
+                .current_dir(&dir)
+                .args(["run", "props.qnt", "--main=props"])
+                .arg(format!("--init=init{variant}"))
+                .arg(format!("--step=step{variant}"))
+                .arg(format!("--invariant={inv}"))
+                .args([
+                    "--max-steps=6",
+                    "--max-samples=500",
+                    "--backend=typescript",
+                    "--seed=7",
+                ])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let r = check("Correct", "neverEmptied");
+        assert!(r.contains("lastAction: \"Vault.Vault_Withdraw\""), "{dir:?} {r}");
+        let r = check("AlwaysSplit", "neverEmptied");
+        assert!(r.contains("[ok] No violation found"), "{dir:?} {r}");
+        let r = check("NoArchive", "singleVault");
+        assert!(
+            r.contains("lastAction: \"VaultNoArchive.VaultNoArchive_Deposit\""),
+            "{dir:?} {r}"
+        );
+    }
 }
 
 /// A model without its "Mode" paragraph, the one part of the header that
@@ -1811,7 +1829,9 @@ fn map_order_choices_translate() {
 /// Issue #74: Quint's verdicts on the maporder fixture
 /// (samples/maporder/props.qnt). `asDaml` checks every Book choice's result
 /// against Daml's key order; the witnesses show that the runs reach lists
-/// where Quint's own set order differs from Daml's.
+/// where Quint's own set order differs from Daml's. Issue #104: the same
+/// verdicts with the package's own functions written as `pure def`s (the
+/// default) and inlined (`--no-defs`).
 #[test]
 fn map_order_matches_daml() {
     let Ok(quint) = std::env::var("QUINT") else {
@@ -1823,19 +1843,25 @@ fn map_order_matches_daml() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(root().join("samples/maporder/props.qnt"), dir.join("props.qnt")).unwrap();
     let (dar, out) = (maporder_dar(), dir.join("maporder.qnt"));
-    assert_eq!(run(&["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()]).0, 0);
-    for (inv, holds) in [("asDaml", true), ("noBothSides", false), ("noMixedLegs", false)] {
-        let out = Command::new(quint[0])
-            .args(&quint[1..])
-            .current_dir(&dir)
-            .args(["run", "props.qnt", "--main=props", "--step=bookStep"])
-            .arg(format!("--invariant={inv}"))
-            .args(["--max-samples=300", "--max-steps=20", "--backend=typescript", "--seed=7"])
-            .output()
-            .unwrap();
-        let r = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(r.contains("[ok] No violation found"), holds, "{inv}: {r}");
-        assert!(holds || r.contains("[violation]"), "{inv}: {r}");
+    for flags in [&[][..], &["--no-defs"][..]] {
+        let mut args = vec!["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
+        args.extend(flags);
+        assert_eq!(run(&args).0, 0);
+        let qnt = std::fs::read_to_string(&out).unwrap();
+        assert_eq!(qnt.contains("  pure def pd"), flags.is_empty(), "{flags:?}");
+        for (inv, holds) in [("asDaml", true), ("noBothSides", false), ("noMixedLegs", false)] {
+            let out = Command::new(quint[0])
+                .args(&quint[1..])
+                .current_dir(&dir)
+                .args(["run", "props.qnt", "--main=props", "--step=bookStep"])
+                .arg(format!("--invariant={inv}"))
+                .args(["--max-samples=300", "--max-steps=20", "--backend=typescript", "--seed=7"])
+                .output()
+                .unwrap();
+            let r = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(r.contains("[ok] No violation found"), holds, "{inv} {flags:?}: {r}");
+            assert!(holds || r.contains("[violation]"), "{inv} {flags:?}: {r}");
+        }
     }
 }
 
@@ -2124,5 +2150,72 @@ fn comparisons_follow_the_daml_type() {
         let r = String::from_utf8_lossy(&out.stdout);
         let seen = if holds { r.contains("[ok] No violation found") } else { r.contains(&format!("❌ {inv}")) };
         assert!(seen, "{inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+/// Issue #104: writing the package's own functions as `pure def`s changes
+/// no fixture's translation for the worse, in either mode: the same
+/// actions are translated, dropped (for the same reasons) and approximated
+/// (for the same reasons), and an action bounded with defs is bounded
+/// without them. Maporder's SideKeys is bounded only without defs: inlined,
+/// the loop over the keys of a map built from two `if`s (a list of unknown
+/// length) is unrolled up to the list bound, while the def folds over the
+/// whole list.
+#[test]
+fn pure_defs_lose_nothing_on_the_fixtures() {
+    let mut dars = Vec::new();
+    for dir in std::fs::read_dir(root().join("samples")).unwrap() {
+        let dir = dir.unwrap().path();
+        for f in std::fs::read_dir(&dir).unwrap() {
+            let f = f.unwrap().path();
+            if f.extension().is_some_and(|x| x == "dar") {
+                dars.push(f);
+            }
+        }
+    }
+    assert!(dars.len() >= 15, "{dars:?}");
+    let mut fewer_bounds = Vec::new();
+    for dar in &dars {
+        for mode in [&[][..], &["--any-value"][..]] {
+            let rep = |defs: bool| {
+                let mut args = vec!["quint", "--report", "-o", "/dev/null"];
+                args.extend(mode);
+                if !defs {
+                    args.push("--no-defs");
+                }
+                args.push(dar.to_str().unwrap());
+                report(&args)
+            };
+            let (with, without) = (rep(true), rep(false));
+            assert_eq!(with["pure_defs"], true);
+            assert_eq!(without["pure_defs"], false);
+            for k in ["dropped", "approximated"] {
+                assert_eq!(with[k], without[k], "{dar:?} {mode:?} {k}");
+            }
+            assert_eq!(actions(&with, "translated"), actions(&without, "translated"), "{dar:?} {mode:?}");
+            let bounded = |r: &serde_json::Value| r["bounded"].as_array().unwrap().clone();
+            let (b, nb) = (bounded(&with), bounded(&without));
+            assert!(b.iter().all(|x| nb.contains(x)), "{dar:?} {mode:?}: {b:?} {nb:?}");
+            for x in nb.iter().filter(|x| !b.contains(x)) {
+                fewer_bounds.push(format!("{} {mode:?} {x}", dar.file_name().unwrap().to_string_lossy()));
+            }
+        }
+    }
+    assert_eq!(
+        fewer_bounds,
+        [
+            "lfaudit-maporder-1.0.0.dar [] \"Book.SideKeys\"",
+            "lfaudit-maporder-1.0.0.dar [\"--any-value\"] \"Book.SideKeys\""
+        ]
+    );
+    // A body that sorts or explodes a text records that for its action, so
+    // it stays inlined: no def of the sorting and text fixtures, whose own
+    // functions do both, calls a sort helper or `STR_CHARS`.
+    for dar in ["samples/sorting/lfaudit-sorting-1.0.0.dar", "samples/text/lfaudit-text-1.0.0.dar"] {
+        let (code, qnt) = run(&["quint", root().join(dar).to_str().unwrap()]);
+        assert_eq!(code, 0);
+        for d in qnt.lines().filter(|l| l.starts_with("  pure def pd")) {
+            assert!(!d.contains("daSortBy") && !d.contains("STR_CHARS"), "{dar}: {d}");
+        }
     }
 }

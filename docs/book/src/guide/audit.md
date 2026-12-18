@@ -104,6 +104,7 @@ false alarms). Each row says which.
 | `--max-list N` | 4 / 2 / 2 | The unrolling depth of loops, the length of list values, and the length of unknown lists | How long can a list be, and which length does the code compare to a constant? |
 | `--multi-party` | off | A second submitter, `coActor` | Do several controllers act together? |
 | `--no-merge` | merging on | Keeps every path of a fork instead of merging them ([Merging paths](../quint/merging-paths.md)) | Only to compare two translations |
+| `--no-defs` | defs on | Inlines every function call instead of writing some as Quint `pure def`s ([From the DAR to a Quint model](../quint/translation.md#functions-as-pure-defs)) | Only to compare two translations |
 | `DISCLOSED` (in the model) | `false` | Any party may use any contract | Are contracts shared by explicit disclosure? |
 | `quint run --max-steps`, `--max-samples` | Quint's own; `just quint` sets them per property | How long and how many runs the simulator tries | How many steps does an attack need? |
 
