@@ -2063,3 +2063,66 @@ fn joined_values_keep_daml_results_and_every_branch() {
     let any = ["--max-list", "3", "--any-value"];
     assert_eq!(joins_verdicts(&quint, "any", &any, &["allOk"]), [true]);
 }
+
+fn order_dar() -> PathBuf {
+    root().join("samples/order/lfaudit-order-1.0.0.dar")
+}
+
+/// Issue #95: a comparison is written by its Daml type, not by its
+/// operands' Quint text. Grow compares a Decimal field read from an updated
+/// record, which the model writes as a record expression
+/// (`{ ...r, amount: x }.amount`); before #95 an operand starting with `{`
+/// dropped the choice by default and approximated it with --any-value.
+/// Check compares a Text field of an updated record: by default ranked by
+/// `STR_RANK`, with --any-value an unknown value, as for any text. Quint
+/// keeps Grow's check: no amount passes 100, and 100 is reached
+/// (samples/order/props.qnt).
+#[test]
+fn comparisons_follow_the_daml_type() {
+    let dar = order_dar();
+    let rep = report(&["quint", "--report", "-o", "/dev/null", dar.to_str().unwrap()]);
+    assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
+    assert_eq!(rep["approximated"], serde_json::json!([]), "{rep}");
+    for c in ["Grow", "Check"] {
+        assert_eq!(paths_of(&rep, &format!("Holding.{c}")), Some(1), "Holding.{c}: {rep}");
+    }
+    let (code, qnt) = run(&["quint", dar.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    let grow = action_block(&qnt, "Holding_Grow");
+    assert!(grow.contains("({ ...x3.info, amount: (x3.info.amount + a_d) }.amount <= 1000000000000)"), "{grow}");
+    let check = action_block(&qnt, "Holding_Check");
+    assert!(check.contains("(STR_RANK.get(a_note) <= STR_RANK.get(\"m\"))"), "{check}");
+    let rep = report(&["quint", "--any-value", "--report", "-o", "/dev/null", dar.to_str().unwrap()]);
+    assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
+    assert_eq!(
+        rep["approximated"],
+        serde_json::json!([
+            {"action": "Holding.Check", "why": ["LESS_EQ on text, parties or structured values"]}
+        ]),
+        "{rep}"
+    );
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let dir = root().join("target/order-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root().join("samples/order/props.qnt"), dir.join("props.qnt")).unwrap();
+    let out = dir.join("order.qnt");
+    let args = vec!["quint", dar.to_str().unwrap(), "--amounts", "0,50", "-o", out.to_str().unwrap()];
+    assert_eq!(run(&args).0, 0);
+    for (inv, holds) in [("atMost100", true), ("below100", false)] {
+        let out = Command::new(quint[0])
+            .args(&quint[1..])
+            .current_dir(&dir)
+            .args(["run", "props.qnt", "--main=props", "--step=holdingStep"])
+            .arg(format!("--invariant={inv}"))
+            .args(["--max-samples=300", "--max-steps=6", "--backend=typescript", "--seed=7"])
+            .output()
+            .unwrap();
+        let r = String::from_utf8_lossy(&out.stdout);
+        let seen = if holds { r.contains("[ok] No violation found") } else { r.contains(&format!("❌ {inv}")) };
+        assert!(seen, "{inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
+    }
+}

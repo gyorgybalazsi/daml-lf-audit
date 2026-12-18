@@ -250,3 +250,13 @@ among them. In the design's scratch runs, with every fork merged it met the
 fork count, then the action's size, then the budget; the likely cause is
 that each input's summary is written again inside the next input's fork.
 #87 stays open for it.
+
+Deciding a comparison by its Daml type
+([#95](https://github.com/gyorgybalazsi/daml-lf-audit/issues/95)): before,
+`<=` and its kin were written only when an operand's Quint text did not start
+with `{` or `[`, so a Numeric field read from an updated record
+(`{ ...r, amount: x }.amount`) dropped the choice by default and approximated
+it with `--any-value`. That translates 1 more business choice by default (243
+of 369), `BatchedMarkersProxy_CreateMarkersV2`, which is bounded; with
+`--any-value` the count stays at 256, and the same choice is no longer
+approximated. No choice is lost, and none has more or fewer paths.

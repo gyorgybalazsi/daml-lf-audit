@@ -647,32 +647,40 @@ fn lf_has_var(p: P, t: &lf::Type) -> bool {
     }
 }
 
-/// Whether a Daml-LF type is Party or Text, which the model holds as Quint
-/// strings.
-fn is_text(p: P, t: &lf::Type) -> bool {
-    use lf::r#type::Sum as T;
-    use lf::BuiltinType as B;
-    matches!(
-        p.ty(t).sum.as_ref(),
-        Some(T::Builtin(b)) if matches!(B::try_from(b.builtin), Ok(B::Party | B::Text))
-    )
+/// How `<`, `<=`, `>` and `>=` order the values of a type (issue #95).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Order {
+    /// Int64, Numeric, Date and Timestamp: Quint ints, which Quint orders.
+    Int,
+    /// Party and Text: Quint strings, ranked by `STR_RANK`.
+    Text,
+    /// Any other type, a type variable included: only concrete values are
+    /// compared.
+    Other,
 }
 
-/// Whether values of this type are Quint ints that `<` can compare:
-/// Int64, Numeric, Date and Timestamp. A type variable counts as an int
-/// (the comparison is then on whatever the caller passes).
-fn orders_as_int(p: P, t: &lf::Type) -> bool {
+/// How a comparison at the Daml-LF type `t` orders its operands. A type
+/// variable is `Other`: no comparison in Splice's 34 packages, nor in the
+/// fixtures, is at one (checked for #95), so the evaluator does not look up
+/// what it is bound to, and keeps only concrete results.
+fn order(p: P, t: &lf::Type) -> Order {
     use lf::r#type::Sum as T;
     use lf::BuiltinType as B;
-    match p.ty(t).sum.as_ref() {
-        Some(T::Builtin(b)) => matches!(
-            B::try_from(b.builtin),
-            Ok(B::Int64 | B::Numeric | B::Date | B::Timestamp)
-        ),
-        Some(T::Var(_)) => true,
-        // `Numeric n` is the builtin applied to a scale.
-        Some(T::Tapp(a)) => a.lhs.as_deref().is_some_and(|l| orders_as_int(p, l)),
-        _ => false,
+    let mut head = p.ty(t);
+    // `Numeric n` is the builtin applied to a scale.
+    while let Some(T::Tapp(a)) = head.sum.as_ref() {
+        match a.lhs.as_deref() {
+            Some(l) => head = p.ty(l),
+            None => return Order::Other,
+        }
+    }
+    match head.sum.as_ref() {
+        Some(T::Builtin(b)) => match B::try_from(b.builtin) {
+            Ok(B::Int64 | B::Numeric | B::Date | B::Timestamp) => Order::Int,
+            Ok(B::Party | B::Text) => Order::Text,
+            _ => Order::Other,
+        },
+        _ => Order::Other,
     }
 }
 
@@ -1762,11 +1770,14 @@ impl<'w, 'a> Ev<'w, 'a> {
                 let keys = a.expr.as_deref().map(|x| p.expr(x)).is_some_and(|x| {
                     matches!(&x.sum, Some(S::Builtin(b)) if matches!(BF::try_from(*b), Ok(BF::GenmapKeys | BF::GenmapValues)))
                 });
-                match ord {
-                    Some(bf) if a.types.first().is_some_and(|t| !orders_as_int(p, t)) => {
-                        let text = a.types.first().is_some_and(|t| is_text(p, t));
-                        V::OrdPrim(bf, Rc::new(vec![]), text)
-                    }
+                // The comparison's type decides how it is written, not
+                // the operands' Quint text (issue #95).
+                let order = ord.map(|_| match a.types.first() {
+                    Some(t) => order(p, t),
+                    None => Order::Other,
+                });
+                match (ord, order) {
+                    (Some(bf), Some(o)) if o != Order::Int => V::OrdPrim(bf, Rc::new(vec![]), o == Order::Text),
                     _ if keys => match (ev(&a.expr), a.types.first()) {
                         (V::Prim(bf, have), Some(t)) if have.is_empty() => {
                             let kt = self.qty(p, t, &self.ty_sub(env), 0);
@@ -2370,15 +2381,10 @@ impl<'w, 'a> Ev<'w, 'a> {
                         ">=" => o.is_ge(),
                         _ => o.is_eq(),
                     }),
-                    None if op == "==" => bin(op),
-                    // Ordering is only modelled on ints, text and booleans.
-                    None => match (q(0), q(1)) {
-                        (Ok(x), Ok(y)) if !x.starts_with('{') && !x.starts_with('[') => {
-                            let _ = y;
-                            bin(op)
-                        }
-                        _ => V::Opaque(format!("{op} on structured values")),
-                    },
+                    // An ordering reaches here as `V::Prim` only at a type
+                    // the model holds as ints (see `Order`); at any other
+                    // type `V::OrdPrim` keeps only a concrete result.
+                    None => bin(op),
                 }
             }
             BF::EqualList => match (q(1), q(2)) {

@@ -1,0 +1,10 @@
+# Daml written for the lfaudit tests of issue #95: comparisons whose operands
+# are fields read from updated records, which lfaudit writes as Quint record
+# expressions (`{ ...r, f: x }.amount`).
+sdk-version: 3.7.1
+name: lfaudit-order
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib
