@@ -1,0 +1,110 @@
+module Joins where
+
+import DA.Action (foldlA)
+import DA.Foldable (forA_)
+
+data Item = Coin Decimal | Fee Decimal | Bad
+  deriving (Eq, Show)
+
+data Summary = Summary with
+    total : Decimal
+    first : Optional Decimal
+    fees : [Decimal]
+  deriving (Eq, Show)
+
+template Desk
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+    -- A loop of updates over a list of variants. Each element forks on its
+    -- constructor; the branches return summaries whose fields differ in
+    -- form: a Numeric literal against a computed amount, None against
+    -- Some, [] against a longer list. A Coin creates a note, so the fork
+    -- has effects (issue #46) and its branches name their own `val`s.
+    nonconsuming choice Tally : ContractId TallyLog
+      with
+        items : [Item]
+      controller clerk
+      do
+        s <- foldlA
+          (\acc item -> case item of
+            Coin a -> do
+              _ <- create Note with clerk; amount = a
+              pure acc with
+                total = acc.total + a
+                first = case acc.first of
+                  None -> Some a
+                  Some f -> Some f
+            Fee a -> pure acc with fees = a :: acc.fees
+            Bad -> abort "bad item")
+          (Summary with total = 0.0; first = None; fees = [])
+          items
+        create TallyLog with clerk; items; summary = s
+
+    -- No list argument: the list is built inside the choice, two new notes
+    -- on one branch and none on the other, and a later loop archives
+    -- them. Joined, the list is one Quint expression whose length the
+    -- translation does not know, so the loop is unrolled to a bound and
+    -- the choice must be listed as bounded.
+    nonconsuming choice Build : ContractId BuildLog
+      with
+        a : Bool
+      controller clerk
+      do
+        xs <- if a
+          then do
+            c1 <- create Note with clerk; amount = 1.0
+            c2 <- create Note with clerk; amount = 2.0
+            pure [c1, c2]
+          else pure []
+        forA_ xs archive
+        create BuildLog with clerk; a; count = length xs
+
+    -- A function value on both branches, which the translation cannot
+    -- write as a Quint expression: the fork must stay unmerged, two paths.
+    nonconsuming choice Apply : ContractId ApplyLog
+      with
+        a : Bool
+        n : Int
+      controller clerk
+      do
+        f <- if a
+          then do
+            c <- create Note with clerk; amount = 1.0
+            pure (\x -> x + 1)
+          else pure (\x -> x * 2)
+        create ApplyLog with clerk; a; n; out = f n
+
+template Note
+  with
+    clerk : Party
+    amount : Decimal
+  where
+    signatory clerk
+
+template TallyLog
+  with
+    clerk : Party
+    items : [Item]
+    summary : Summary
+  where
+    signatory clerk
+
+template BuildLog
+  with
+    clerk : Party
+    a : Bool
+    count : Int
+  where
+    signatory clerk
+
+template ApplyLog
+  with
+    clerk : Party
+    a : Bool
+    n : Int
+    out : Int
+  where
+    signatory clerk
