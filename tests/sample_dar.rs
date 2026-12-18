@@ -2219,3 +2219,32 @@ fn pure_defs_lose_nothing_on_the_fixtures() {
         }
     }
 }
+
+/// Issue #105: paths that share their first steps are written as one tree.
+/// Unmerged, Desk.Stamp has two paths that share the controller check and the
+/// fetch, so the check is written once, followed by `any` over the two. The
+/// verdicts are pinned by `merging_does_not_change_quint_verdicts` and
+/// `merging_effects_does_not_change_quint_verdicts` (unmerged models
+/// are trees too).
+#[test]
+fn paths_sharing_their_first_steps_are_one_tree() {
+    let dir = root().join("target/paths-test/tree");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (dar, out) = (paths_dar(), dir.join("paths.qnt"));
+    let args = ["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap(), "--no-merge"];
+    assert_eq!(run(&args).0, 0);
+    let qnt = std::fs::read_to_string(&out).unwrap();
+    let start = qnt.find("  action Desk_Stamp = {").unwrap();
+    let stamp = &qnt[start..start + qnt[start..].find("\n  }\n").unwrap()];
+    assert_eq!(stamp.matches("lastAction' = \"Desk.Stamp\"").count(), 2, "{stamp}");
+    assert_eq!(stamp.matches("Set(x9.clerk).subseteq(Set(actor)),").count(), 1, "{stamp}");
+    assert!(stamp.contains("Set(x9.clerk).subseteq(Set(actor)),\n          any {\n"), "{stamp}");
+    // Paths whose first steps differ are grouped by their first step, and
+    // each group shares again: SettleSmall's 8 paths write `a_express` 10
+    // times and `(a_amount > 0)` twice (12 and 4 without the grouping).
+    let start = qnt.find("  action Desk_SettleSmall = {").unwrap();
+    let small = &qnt[start..start + qnt[start..].find("\n  }\n").unwrap()];
+    assert_eq!(small.matches("lastAction' = \"Desk.SettleSmall\"").count(), 8, "{small}");
+    assert_eq!(small.matches("a_express,").count(), 10, "{small}");
+    assert_eq!(small.matches("(a_amount > 0),").count(), 2, "{small}");
+}

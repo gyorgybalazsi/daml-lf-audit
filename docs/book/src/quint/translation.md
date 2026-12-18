@@ -40,6 +40,14 @@ The generated module has:
 * a `create_T` action per template,
 * one action per choice, with `self`, the submitting `actor` and every
   argument field chosen nondeterministically,
+* in an action with several paths, the steps that paths start with in
+  common (guards, `val`s, `nondet`s) written once, followed by `any` over
+  what each path does next
+  ([#105](https://github.com/gyorgybalazsi/daml-lf-audit/issues/105)).
+  `all { g, any { A, B } }` allows the same transitions as
+  `any { all { g, A }, all { g, B } }`, so the tree changes the model's
+  size, not its meaning. Two steps are shared only when their text is the
+  same after the same steps,
 * `prev_…` copies of the maps and `lastActor` / `lastAction`, so a state
   invariant can talk about a single transaction.
 
