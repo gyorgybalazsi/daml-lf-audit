@@ -14,7 +14,8 @@ front page that links to it, and this file holds the rules for working here.
 ## How we work
 
 These are György's rules, adopted from the alt-canton repository on 2026-12-15, without its
-shift cadence. The Bun, Nushell, own-Daml and NOTICE rules below are this project's own.
+shift cadence. The Bun, Nushell, own-Daml and NOTICE rules, the merge rule, and the sections on
+where things run and on Splice are this project's own.
 
 **Backlog**
 - GitHub issues in this repo are the only backlog. A new idea from György, or work that is
@@ -25,11 +26,13 @@ shift cadence. The Bun, Nushell, own-Daml and NOTICE rules below are this projec
   the "blocking" side on the other issue by itself.
 - A task too complex for an issue's description gets a design document,
   `docs/design/<issue number>-<short-name>.md`, as its own PR. The issue keeps a summary, the
-  acceptance criteria and a link to the design. No implementation starts until György has merged
-  the design.
+  acceptance criteria and a link to the design. No implementation starts until the design is
+  merged, by the merge rule under Pull requests. A design that leaves a choice to György waits
+  for his pick before it merges.
 - Grooming is always allowed: refine, split and prioritize issues, and add acceptance criteria.
   Claude may suggest a priority, but György sets it. A proposal of what to work on next follows
-  his priorities, together with the dependencies.
+  his priorities, together with the dependencies. Where György leaves the order of some issues to
+  Claude, Claude picks it and says which order it chose, and why, in the thread.
 - An issue's acceptance criteria are its scope, and once work starts the scope is closed. Nothing
   is added to it, and only György can widen it. Urgency judged by Claude does not open it: a new
   finding becomes an issue of its own.
@@ -61,9 +64,10 @@ shift cadence. The Bun, Nushell, own-Daml and NOTICE rules below are this projec
   issue's Development sidebar and closes the issue on merge; `Part of` only cross-references it in
   the issue's timeline. A closing keyword in a commit message closes its issue too, because the
   squash carries it to `main`: write one only in a PR that completes the issue.
-- **`main` takes squash merges only**, and György merges every PR, because he reviews each one.
-  Claude does not merge. A squash merge builds its body from the branch's commit messages, not
-  the PR body, each subject `*`-prefixed, so every commit message reaches `main`, closing keywords
+- **`main` takes squash merges only.** Claude squash-merges a PR itself once its independent
+  reviews are done, their findings are fixed and CI is green, then goes on to the next issue
+  without waiting (György, standing since 2026-12-16, confirmed 2026-12-18). A squash merge
+  builds its body from the branch's commit messages, not the PR body, each subject `*`-prefixed, so every commit message reaches `main`, closing keywords
   included. Write each one with care. A commit subject runs to about 70 characters, with no
   `fix:`/`docs:` prefix.
 - A PR body is short: what changed and why, how it was tested, and what György should look at
@@ -81,8 +85,8 @@ shift cadence. The Bun, Nushell, own-Daml and NOTICE rules below are this projec
   Say exactly what each key word means, in the code's sense ("a dropped choice (one `lfaudit
   quint` cannot model and leaves out of the model)"). Jargon is fine, but explain it in brackets
   at first use.
-- Watch each PR's CI, where the repository has CI, until it passes, and fix failures. Where it has
-  none, the body pastes the result lines of a local `just test` run.
+- Watch each PR's CI until it passes, and fix failures. A claim that rests on a run CI does not
+  make (the Splice measurement, a Mac build) pastes that run's result lines in the body.
 - The book (`docs/book/src/`) describes the tool as it behaves, including expected results such
   as the number of `check` findings, the Quint property table and the Splice coverage numbers.
   Change the chapter in the PR that changes the behaviour, and `README.md`'s short status where a
@@ -120,6 +124,10 @@ shift cadence. The Bun, Nushell, own-Daml and NOTICE rules below are this projec
   **A small high-risk fix keeps one reviewer, on the session's own model**, whose checklist adds:
   what did this change remove or weaken, and which remaining check now guards it? Name the test
   that pins that check. Every other PR keeps one reviewer, on the session's own model.
+- A reviewer subagent starts without the author's setup. Tell it where `just` and `nu` are on
+  PATH (in the cloud sandbox, often `/root/tools/bin`), where the author's Splice DARs are (a
+  reviewer has none by default), and that the cloud sandbox has no Daml SDK, so it can rerun
+  `just test` and the Splice measurement rather than trust the author's numbers.
 - **The PR body lists the findings and their status**, and each reviewer with its model and token
   count (the Agent tool's `subagent_tokens`, re-checks included), so review cost can be compared
   across PRs.
@@ -150,6 +158,13 @@ shift cadence. The Bun, Nushell, own-Daml and NOTICE rules below are this projec
   field. **Ask what a fixture's every value is, not only which types it names.** In the protobuf
   decoder, a dropped `repeated` field decodes to an empty list without error, so only a non-empty
   fixture catches it.
+- **A dropped choice is never safe.** By default `lfaudit quint` leaves out a choice it cannot
+  translate, which under-approximates: Quint then misses any violation that choice causes.
+  `--any-value` over-approximates instead. A change that drops more, or approximates in the wrong
+  direction, is a correctness change, whatever it does to the coverage count.
+- **Never stand in for an unknown value with a known one.** An unknown text modelled as a name
+  drawn from `PARTIES` makes a comparison such as `t == "10"` take one branch only (the #50
+  review). Keep it opaque, so `--any-value` approximates it where it is used.
 - **Sum test counts with a whole-line pattern**, `rg -o '^test result: ok\. [0-9]+ passed'`. A
   quietly low count looks exactly like tests that were lost.
 - **An unchanged output has two causes**: the build or run reproduced, or it never ran. Check that
@@ -160,7 +175,9 @@ shift cadence. The Bun, Nushell, own-Daml and NOTICE rules below are this projec
 Verified, not aspirational. `just` lists the recipes, and each runs a Nushell script in
 `scripts/`. A new runnable demo or workflow is a `justfile` recipe calling a `.nu` script, never a
 bash script or a list of commands to paste. JavaScript tooling such as Quint runs on Bun first,
-npm only when Bun is missing.
+npm only when Bun is missing. György prefers Rust to TypeScript: new tooling is Rust. Quint
+should run on its Rust evaluator, with TypeScript only as a fallback (#20, open); today every
+recipe and test passes `--backend=typescript`.
 
 - Build: `cargo build --release`, or `just build`.
 - Tests: **`just test` is the gate.** It sets `QUINT`, so the Quint tests run. A plain
@@ -182,6 +199,39 @@ npm only when Bun is missing.
   to this repository's `main`, that names no tracked file. `.github/workflows/docs.yml` runs the
   link check and builds the book on every pull request, and publishes it to
   GitHub Pages from `main`. Its check is not required by the ruleset.
+
+## Where things run
+
+- **Daml builds run only on György's Mac**, which has `dpm` (SDK 3.7.1). The cloud sandbox and the
+  Mac's linked VM have no Daml SDK, and get.digitalasset.com is blocked from the cloud. A cloud
+  thread writes the Daml source through folder access, then starts a Remote Control session for
+  the build alone.
+- **In the cloud sandbox, Quint's Rust evaluator cannot be used**: the proxy refuses its download
+  (QNT516), so #20 must keep the TypeScript fallback working there. `quint typecheck` on a merged
+  Splice model (several MB) does not finish there either, so check a translation rule on a small
+  fixture.
+- **Canton sources**: in the cloud, `gh api repos/digital-asset/canton/...` is refused (the
+  repository is not attached to the session); read single files from
+  `https://raw.githubusercontent.com/digital-asset/canton/main/<path>`.
+- If `just` or `nu` cannot be downloaded in the cloud, install them with `pip install rust-just`
+  and `cargo install nu --locked` (a Nushell whose rustc requirement the sandbox meets).
+- `cargo test --release` rebuilds `target/release/lfaudit`, so a measurement running in the
+  background uses a copy of the binary.
+- The repository's rulesets and GitHub Pages settings cannot be written through the cloud proxy;
+  György changes them by hand.
+
+## Splice, the real-world test set
+
+- **Splice's DARs come from `canton-network/splice`** (`daml/dars`), never `hyperledger-labs/splice`.
+- **Every merged PR that changes the translator reports Splice coverage**, in its body and in the
+  thread's result: business choices translated out of the total, by default and with
+  `--any-value`, and the number listed as "Bounded" where it moves. A business choice is an action
+  other than `create X` and `*.Archive`; an interface choice copied into several templates
+  (`T.I.C`) counts once, as `I.C`, translated if any copy is. Take the highest version of each
+  package name in `daml/dars`, and run `lfaudit quint --report` on each with every other one as
+  `--with`. Until #55 (leave the token-standard examples out) is settled, measure all 34 package
+  names in `daml/dars`, test and token-standard example packages included, so the numbers compare
+  with the book's (369 business choices; the counting script finds 370, a gap not yet explained).
 
 ## Licensing and reference
 
