@@ -44,6 +44,8 @@ module props {
 
   val buildOk = built.forall(l => and {
     l.count == (if (l.a) 2 else 0),
+    l.total == (if (l.a) prev_Note_acs.get(l.src).amount else 0),
+    l.first == (if (l.a) Set(prev_Note_acs.get(l.src).amount) else Set()),
     if (l.a) prev_Note_acs.keys().contains(l.src)
       and newNotes.map(k => Note_acs.get(k).amount)
         == Set(prev_Note_acs.get(l.src).amount, prev_Note_acs.get(l.src).amount + SCALE)

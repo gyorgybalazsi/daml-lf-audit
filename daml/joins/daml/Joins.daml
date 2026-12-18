@@ -22,7 +22,9 @@ template Desk
     -- form: a Numeric literal against a computed amount, None against
     -- Some. A Coin creates a note, so the fork has effects (issue #46) and
     -- its branches name their own `val`s. A Coin of 0.0 aborts, so one
-    -- path of that branch fails.
+    -- path of that branch fails. Written whole, the summaries of later
+    -- elements repeat the earlier ones and the action meets the expression
+    -- limit: it must then translate as before #87, with the forks kept.
     nonconsuming choice Tally : ContractId TallyLog
       with
         items : [Item]
@@ -45,22 +47,24 @@ template Desk
 
     -- No list argument: the list is built inside the choice from a note
     -- the branch fetches, two amounts on one branch and none on the other,
-    -- and a later loop creates a note per amount. Joined, the list is one
-    -- Quint expression whose length the translation does not know, so the
-    -- loop is unrolled to a bound and the choice must be listed as bounded.
+    -- and a later loop creates a note per amount. The branches also return
+    -- a Numeric literal against the fetched amount, and None against Some.
+    -- Joined, the list is one Quint expression whose length the
+    -- translation does not know, so the loop is unrolled to a bound and the
+    -- choice must be listed as bounded.
     nonconsuming choice Build : ContractId BuildLog
       with
         a : Bool
         src : ContractId Note
       controller clerk
       do
-        xs <- if a
+        (xs, total, first) <- if a
           then do
             n <- fetch src
-            pure [n.amount, n.amount + 1.0]
-          else pure []
+            pure ([n.amount, n.amount + 1.0], n.amount, Some n.amount)
+          else pure ([], 0.0, None)
         forA_ xs (\x -> create Note with clerk; amount = x)
-        create BuildLog with clerk; a; src; count = length xs
+        create BuildLog with clerk; a; src; count = length xs; total; first
 
     -- A function value on both branches, which the translation cannot
     -- write as a Quint expression: the fork must stay unmerged, two paths.
@@ -98,6 +102,8 @@ template BuildLog
     a : Bool
     src : ContractId Note
     count : Int
+    total : Decimal
+    first : Optional Decimal
   where
     signatory clerk
 
