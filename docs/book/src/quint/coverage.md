@@ -280,9 +280,11 @@ Writing an action's paths as a tree
 369 by default and 257 of 369 with `--any-value`, the same paths, bounds and
 approximations. It changes the size. The 34 models together shrink from
 104.5 MB to 102.3 MB by default and from 178.9 MB to 161.0 MB with
-`--any-value`. An action with forks shrinks by up to half: by default
-`LockedAmulet_ExpireAmuletV2` falls from 0.12 to 0.06 MB, and with
-`--any-value` `Allocation_Cancel` from 1.4 to 0.9 MB. Merging (#27) already
+`--any-value`. An action with forks shrinks by up to half: in
+splice-api-token-allocation-instruction-v2's model,
+`LockedAmulet_ExpireAmuletV2` falls from 0.12 to 0.06 MB by default, and
+`AmuletAllocationV2`'s `Allocation_Cancel` from 1.4 to 0.9 MB with
+`--any-value` (sizes of the action's body). Merging (#27) already
 leaves most actions with one path, and the largest actions are single
 paths, for example `OTCTrade_Archive` and
 `OTCTrade_AllocationRequest_Archive` at 6.3 to 6.4 MB, which the tree does
