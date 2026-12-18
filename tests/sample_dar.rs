@@ -600,7 +600,7 @@ fn any_value_keeps_the_choices_the_default_drops() {
     // the one alternative's or the other's.
     let prune = action_block(&qnt, "Locker_Prune");
     let b = any_bool(prune);
-    assert!(prune.contains(&format!(" = if ({b}) (Payout_acs, 0) else {{ ")), "{prune}");
+    assert!(prune.contains(&format!(" = if ({b}) (true, Set((Payout_acs, 0))) else {{ ")), "{prune}");
     assert!(prune.contains("Payout_acs' = j"), "{prune}");
     // `case byHash amounts of`: the empty-list alternative aborts, the other
     // pays out an unknown amount.
@@ -1291,16 +1291,21 @@ fn effect_forks_merge_into_one_path() {
     // guards on `src`, one per branch that uses it.
     let route = action_block(&qnt, "Hub_Route");
     assert_eq!(route.matches("(DISCLOSED or a_src >= nextCid or ").count(), 2, "{route}");
-    // Follow: the guard `ok` (the fetch's guards, in the branch that
-    // fetches) comes before the tuple `j` that reads the note, so `j` is
-    // never built for a missing note.
+    // Follow: the fork is written once (issue #100), as `r`, whose branch
+    // that fetches ends in `(false, Set())` where the fetch's guards fail.
+    // The guard on `ok = r._1` comes before `j` reads the note, so
+    // `getOnlyElement` never meets the empty set.
     let follow = action_block(&qnt, "Hub_Follow");
+    let r = follow.find("val r").expect(follow);
     let ok = follow.find("val ok").expect(follow);
     let j = follow.find("val j").expect(follow);
     let gate = follow[ok..j].lines().map(str::trim).find(|l| l.starts_with("ok")).unwrap();
-    assert!(ok < j && gate.ends_with(','), "{follow}");
+    assert!(r < ok && ok < j && gate.ends_with(','), "{follow}");
+    let one = follow[r..].lines().next().unwrap();
+    assert!(one.contains(" else (false, Set())") && one.ends_with(" else (true, Set((0, 0)))"), "{one}");
+    assert_eq!(follow.matches("Note_acs.get(").count(), 1, "{follow}");
     let tuple = follow[j..].lines().next().unwrap();
-    assert!(tuple.contains(" else (0, 0)"), "{tuple}");
+    assert!(tuple.ends_with("._2.getOnlyElement()"), "{tuple}");
 }
 
 /// Runs `samples/effects/props.qnt` on the effects model, merged or not, and
