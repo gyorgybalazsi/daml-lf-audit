@@ -84,10 +84,10 @@ enum Cmd {
         /// transactions, up to the ids of new contracts).
         #[arg(long)]
         no_merge: bool,
-        /// Inline every call of the package's own functions, instead of
-        /// writing calls on values that are not all known as calls of Quint
-        /// `pure def`s (for comparing models: both should allow the same
-        /// transactions).
+        /// Inline every function call, instead of writing calls of
+        /// functions outside the Daml standard library as calls of Quint
+        /// `pure def`s where it can (for comparing models: both should
+        /// allow the same transactions).
         #[arg(long)]
         no_defs: bool,
         /// Tests only: write every call that can be a `pure def` as one.

@@ -261,7 +261,7 @@ of 369), `BatchedMarkersProxy_CreateMarkersV2`, which is bounded; with
 `--any-value` the count stays at 256, and the same choice is no longer
 approximated. No choice is lost, and none has more or fewer paths.
 
-Calls of the package's own functions as Quint `pure def`s
+Calls of functions outside the Daml standard library as Quint `pure def`s
 ([#104](https://github.com/gyorgybalazsi/daml-lf-audit/issues/104), see
 [Functions as pure defs](translation.md#functions-as-pure-defs)) translate 1
 more business choice in each mode, `OTCTrade_RequestAllocations` (bounded):

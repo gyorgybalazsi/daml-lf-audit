@@ -414,6 +414,10 @@ fn quint_tells_the_vault_variants_apart() {
     let args = ["quint", "--multi-party", "--all-defs", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
     assert_eq!(run(&args).0, 0);
     let qnt = std::fs::read_to_string(&out).unwrap();
+    // The defs themselves: a body that named other parties would pass the
+    // verdicts below that only a too strict guard changes.
+    assert!(qnt.contains("  pure def pd3_ctoParties(pd3_ctoParties_p0) = [pd3_ctoParties_p0]\n"), "{qnt}");
+    assert!(qnt.contains("  pure def pd2_csignatory(pd2_csignatory_p0) = pd3_ctoParties(pd2_csignatory_p0.operator)\n"), "{qnt}");
     assert!(qnt.contains("pd2_csignatory(c1).foldl(Set(), (ps_1, p_2) => ps_1.union(Set(p_2))).subseteq(Set(actor, coActor))"), "{qnt}");
     for dir in [root().join("samples/vault"), defs] {
         let check = |variant: &str, inv: &str| {

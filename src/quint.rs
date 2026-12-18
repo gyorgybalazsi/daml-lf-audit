@@ -1386,7 +1386,7 @@ struct Ev<'w, 'a> {
     /// Set once a sort helper is used: the helpers are written into the
     /// module then.
     helpers: Cell<bool>,
-    /// Issue #104: whether calls of the package's own functions become
+    /// Issue #104: whether calls of functions outside the SDK packages become
     /// calls of Quint `pure def`s (false is `--no-defs`).
     defs: bool,
     /// Tests only: write every call it can as a def, the SDK's, class
@@ -1402,6 +1402,10 @@ struct Ev<'w, 'a> {
     pd_text: RefCell<Vec<String>>,
     /// The number of the next def's name.
     pd_next: Cell<usize>,
+    /// What failed def attempts may still give back to this action's
+    /// budget: at most one more `FUEL`, so trying never more than doubles
+    /// an action's work.
+    pd_refund: Cell<u64>,
     /// Set when the current action called a sort helper.
     sorted: Cell<bool>,
     /// Set when the current action looked up a symbolic text's code points
@@ -2135,13 +2139,15 @@ impl<'w, 'a> Ev<'w, 'a> {
                         self.pd_memo.borrow_mut().insert(mk, Some(n.clone()));
                         n
                     }
-                    // The action's own budget ran out: another action may
-                    // still write the def.
-                    // A failed attempt costs the action nothing: the call is
-                    // inlined with the budget it had. One that ran out of the
-                    // action's own budget may still succeed in another action.
+                    // A failed attempt is given back to the action, from a
+                    // refund of one `FUEL` per action, so the inlined call
+                    // runs with the budget it had. One that ran out of the
+                    // action's own budget is not memoised: it may still
+                    // succeed in another action.
                     _ => {
-                        self.fuel.set(fuel);
+                        let back = (fuel - left).min(self.pd_refund.get());
+                        self.pd_refund.set(self.pd_refund.get() - back);
+                        self.fuel.set(left + back);
                         if !(spent && cap == fuel) {
                             self.pd_memo.borrow_mut().insert(mk, None);
                         }
@@ -4662,7 +4668,7 @@ pub struct Options {
     /// `--max-list N`: every list bound (issue #54); `None` keeps the
     /// defaults.
     pub max_list: Option<usize>,
-    /// Write calls of the package's own functions as calls of Quint
+    /// Write calls of functions outside the SDK packages as calls of Quint
     /// `pure def`s (issue #104); false is `--no-defs`.
     pub defs: bool,
     /// Tests only (the hidden `--all-defs`): write every call the rules
@@ -5071,6 +5077,7 @@ fn generate_with<'a>(
         pd_busy: RefCell::new(HashSet::new()),
         pd_text: RefCell::new(Vec::new()),
         pd_next: Cell::new(0),
+        pd_refund: Cell::new(FUEL),
         sorted: Cell::new(false),
         exploded: Cell::new(false),
         no_sort: Cell::new(false),
@@ -5292,6 +5299,7 @@ fn generate_with<'a>(
             g.ev.approx.borrow_mut().clear();
             g.ev.any_bools.borrow_mut().clear();
             g.ev.fuel.set(FUEL);
+            g.ev.pd_refund.set(FUEL);
             // A cached global may hold an `anyb` declared in another action,
             // or a sort helper's call.
             if g.ev.any_value || no_sort {
@@ -5456,6 +5464,7 @@ fn generate_with<'a>(
                 g.ev.approx.borrow_mut().clear();
                 g.ev.any_bools.borrow_mut().clear();
                 g.ev.fuel.set(FUEL);
+                g.ev.pd_refund.set(FUEL);
                 // A cached global may also hold a sort helper's call.
                 if g.ev.any_value || no_sort {
                     g.ev.globals.borrow_mut().clear();
@@ -5743,7 +5752,7 @@ fn generate_with<'a>(
         }
         s.push('\n');
     }
-    // The package's own functions (issue #104).
+    // Functions outside the SDK packages (issue #104).
     if !g.ev.pd_text.borrow().is_empty() {
         for d in g.ev.pd_text.borrow().iter() {
             s.push_str(d);

@@ -30,7 +30,7 @@ because damlc 3.x lifts them into `$$sc_…` helpers and type-class dictionaries
   * every created contract's signatories being among the authorizers.
 * A path that ends in an exception is dropped, because the ledger would
   reject the transaction.
-* Some calls of the package's own functions become calls of Quint
+* Some calls of functions outside the Daml standard library become calls of Quint
   `pure def`s instead of being followed at each use (see
   [Functions as pure defs](#functions-as-pure-defs)).
 
