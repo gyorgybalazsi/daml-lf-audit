@@ -39,6 +39,16 @@ template Desk
       do
         create StampLog with clerk; tag = T.implode (T.splitOn "," name); list = ""; n = 0
 
+    -- The code points of an unknown text, imploded again: by default the
+    -- list is the model's table entry for the text, a list of unknown
+    -- length, so this is a concatenation Quint cannot write either.
+    nonconsuming choice Echo : ContractId StampLog
+      with
+        name : Text
+      controller clerk
+      do
+        create StampLog with clerk; tag = T.implode (T.explode name); list = ""; n = 0
+
     -- A failing element fails the whole implode, as in Daml: with the flag
     -- set the choice aborts, so only the other branch is a path.
     nonconsuming choice Boom : ContractId StampLog
