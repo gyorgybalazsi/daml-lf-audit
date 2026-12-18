@@ -2253,3 +2253,37 @@ fn paths_sharing_their_first_steps_are_one_tree() {
     assert_eq!(small.matches("a_express,").count(), 10, "{small}");
     assert_eq!(small.matches("(a_amount > 0),").count(), 2, "{small}");
 }
+
+fn forks_dar() -> PathBuf {
+    root().join("samples/forks/lfaudit-forks-1.0.0.dar")
+}
+
+/// Issue #100, rows 2 and 3. Desk.Spend sums and subtracts sixteen joined
+/// amounts: applying `+` and `-` once per branch of each operand made 2^16
+/// results, and the choice was dropped; each joined operand is now one Quint
+/// `if`, so the total is one expression, without a fork. Desk.Screen makes
+/// 1100 checks on one unknown number; each fork's failing side aborts, so
+/// only the passing side is a path. Counting every fork toward the limit
+/// (16 × 64) dropped it as "more than 64 paths"; only forks that keep both
+/// sides count now, and it translates with one path. Both in both modes.
+#[test]
+fn joined_chains_and_one_sided_forks_translate() {
+    let dar = forks_dar();
+    let dar = dar.to_str().unwrap();
+    for mode in [&[][..], &["--any-value"][..]] {
+        let mut args = vec!["quint", "--report"];
+        args.extend_from_slice(mode);
+        args.push(dar);
+        let rep = report(&args);
+        assert_eq!(rep["dropped"], serde_json::json!([]), "{mode:?} {rep}");
+        assert_eq!(paths_of(&rep, "Desk.Spend"), Some(1), "{mode:?} {rep}");
+        assert_eq!(paths_of(&rep, "Desk.Screen"), Some(1), "{mode:?} {rep}");
+    }
+    let (code, qnt) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    let spend = action_block(&qnt, "Desk_Spend");
+    // One `if` per operand: 16 of them, in one expression.
+    assert_eq!(spend.matches("(if (a_flags_f").count(), 16, "{spend}");
+    let screen = action_block(&qnt, "Desk_Screen");
+    assert_eq!(screen.matches("not((a_n == ").count(), 1100, "{screen}");
+}
