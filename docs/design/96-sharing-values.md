@@ -154,15 +154,15 @@ the transfer's limits come from repeated values, and the largest repeats (the
 config lookup, the argument list) are not inside a loop. Sharing is needed
 with or without the library.
 
-Recognising the loops is also harder than it looks, because the library would
-work on Daml-LF, not Daml source. Daml-LF still calls daml-stdlib by name,
-and lfaudit already summarises some stdlib globals that way (sorting,
-`Map.toList`). But in the transfer the compiler specialised `forA`: the
-profile shows `GHC.Base:foldr` over a specialised copy of Update's
-applicative (`$$sc_$fApplicativeUpdate_1`), inside
-`$$sc_summarizeAndConsumeInputs_2`, not a call to `forA`. A library operator
-would have to recognise that shape, which can change with the SDK. Sharing
-works on whatever the evaluator runs. The library stays the next step if the transfer
+Working from Daml-LF does not stand in the library's way. The compiler keeps
+the stdlib loop as a reference to its definition: the transfer's loop over
+its inputs is `$$sc_summarizeAndConsumeInputs_26`, a specialised helper whose
+body is `DA.Action:foldlA @Update … $fActionUpdate` in daml-stdlib (package
+27c6c2fa… in splice-amulet 0.1.26, read with `lfaudit inspect`). So a library
+operator can be matched by package, module and name one definition down (the
+by-package check of #84), with the stdlib's package id taken per SDK. It
+still needs the loop body as a pure Quint function, and it does not remove
+the repeats outside loops, so it stays second to sharing. The library stays the next step if the transfer
 still meets the path cap after sharing (rows 4 and 5 counted fewer forks, but
 the choices that exercise the transfer meet the 64-path cap on their final
 paths: 21 transfer paths times their own).
