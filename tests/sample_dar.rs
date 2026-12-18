@@ -403,33 +403,47 @@ fn quint_tells_the_vault_variants_apart() {
         return;
     };
     let quint: Vec<&str> = quint.split_whitespace().collect();
-    let check = |variant: &str, inv: &str| {
-        let out = Command::new(quint[0])
-            .args(&quint[1..])
-            .current_dir(root().join("samples/vault"))
-            .args(["run", "props.qnt", "--main=props"])
-            .arg(format!("--init=init{variant}"))
-            .arg(format!("--step=step{variant}"))
-            .arg(format!("--invariant={inv}"))
-            .args([
-                "--max-steps=6",
-                "--max-samples=500",
-                "--backend=typescript",
-                "--seed=7",
-            ])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
-    let r = check("Correct", "neverEmptied");
-    assert!(r.contains("lastAction: \"Vault.Vault_Withdraw\""), "{r}");
-    let r = check("AlwaysSplit", "neverEmptied");
-    assert!(r.contains("[ok] No violation found"), "{r}");
-    let r = check("NoArchive", "singleVault");
-    assert!(
-        r.contains("lastAction: \"VaultNoArchive.VaultNoArchive_Deposit\""),
-        "{r}"
-    );
+    // Issue #104: the same verdicts when every call that can be a `pure
+    // def` is one (the hidden `--all-defs`), the signatories and
+    // controllers that the authorization guards read included.
+    let defs = root().join("target/vault-all-defs");
+    std::fs::create_dir_all(&defs).unwrap();
+    std::fs::copy(root().join("samples/vault/props.qnt"), defs.join("props.qnt")).unwrap();
+    let out = defs.join("vault.qnt");
+    let dar = vault_dar();
+    let args = ["quint", "--multi-party", "--all-defs", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
+    assert_eq!(run(&args).0, 0);
+    let qnt = std::fs::read_to_string(&out).unwrap();
+    assert!(qnt.contains("pd2_csignatory(c1).foldl(Set(), (ps_1, p_2) => ps_1.union(Set(p_2))).subseteq(Set(actor, coActor))"), "{qnt}");
+    for dir in [root().join("samples/vault"), defs] {
+        let check = |variant: &str, inv: &str| {
+            let out = Command::new(quint[0])
+                .args(&quint[1..])
+                .current_dir(&dir)
+                .args(["run", "props.qnt", "--main=props"])
+                .arg(format!("--init=init{variant}"))
+                .arg(format!("--step=step{variant}"))
+                .arg(format!("--invariant={inv}"))
+                .args([
+                    "--max-steps=6",
+                    "--max-samples=500",
+                    "--backend=typescript",
+                    "--seed=7",
+                ])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let r = check("Correct", "neverEmptied");
+        assert!(r.contains("lastAction: \"Vault.Vault_Withdraw\""), "{dir:?} {r}");
+        let r = check("AlwaysSplit", "neverEmptied");
+        assert!(r.contains("[ok] No violation found"), "{dir:?} {r}");
+        let r = check("NoArchive", "singleVault");
+        assert!(
+            r.contains("lastAction: \"VaultNoArchive.VaultNoArchive_Deposit\""),
+            "{dir:?} {r}"
+        );
+    }
 }
 
 /// A model without its "Mode" paragraph, the one part of the header that
@@ -2140,8 +2154,9 @@ fn comparisons_follow_the_daml_type() {
 /// actions are translated, dropped (for the same reasons) and approximated
 /// (for the same reasons), and an action bounded with defs is bounded
 /// without them. Maporder's SideKeys is bounded only without defs: inlined,
-/// its two-element list of `if`s is unrolled up to the list bound, while
-/// the def folds over the list whatever its length.
+/// the loop over the keys of a map built from two `if`s (a list of unknown
+/// length) is unrolled up to the list bound, while the def folds over the
+/// whole list.
 #[test]
 fn pure_defs_lose_nothing_on_the_fixtures() {
     let mut dars = Vec::new();

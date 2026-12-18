@@ -1389,6 +1389,9 @@ struct Ev<'w, 'a> {
     /// Issue #104: whether calls of the package's own functions become
     /// calls of Quint `pure def`s (false is `--no-defs`).
     defs: bool,
+    /// Tests only: write every call it can as a def, the SDK's, class
+    /// methods' and short ones included (`--all-defs`).
+    all_defs: bool,
     /// Each function and instantiation tried as a `pure def` (see
     /// `pure_def`): its def's name, or `None` when its body cannot be one.
     pd_memo: RefCell<HashMap<String, Option<String>>>,
@@ -1988,18 +1991,16 @@ impl<'w, 'a> Ev<'w, 'a> {
         })
     }
 
-    /// Issue #104: a call of one of the package's own functions (not
-    /// daml-stdlib's or daml-prim's, which have summaries or run as before)
-    /// as a call of a Quint `pure def`, written once for each function and
-    /// instantiation. The def's body is the function's result on symbolic
-    /// parameters, so it is used only where that result is exact: the body
-    /// evaluates to a Quint expression without changing anything the
-    /// current action records (an unknown value, a bound list, a sort,
-    /// an exploded text, the ledger time). Every argument must be data Quint
-    /// can write, and at least one not fully known; a call on known values
-    /// is evaluated as before, so the evaluator still computes it. `Err`
-    /// means the call is evaluated as before, with the arguments evaluated
-    /// so far, if any.
+    /// Issue #104: a call of a function of any package but the SDK's
+    /// (daml-prim, daml-stdlib, ghc-stdlib, whose functions have summaries
+    /// or run as before) as a call of a Quint `pure def`, written once for each function,
+    /// instantiation, arity and evaluator mode. The def's body is the
+    /// function's result on symbolic parameters, so it is used only where
+    /// that result is exact: the body evaluates to a Quint expression
+    /// without changing anything the current action records (an unknown
+    /// value, a bound list, a sort, an exploded text, the ledger time).
+    /// Every argument must be data Quint can write. `Err` means the call is
+    /// evaluated as before, with the arguments evaluated so far, if any.
     #[allow(clippy::type_complexity)]
     fn pure_def(&self, p: P<'a>, env: &Env<'a>, a: &'a lf::expr::App) -> Result<V<'a>, Option<Vec<Th<'a>>>> {
         use lf::expr::Sum as S;
@@ -2012,24 +2013,31 @@ impl<'w, 'a> Ev<'w, 'a> {
         }
         let Some(S::Val(v)) = &head.sum else { return Err(None) };
         let key = p.value_ref(v).absolute(&p.id);
-        if key.1.starts_with("DA.") || key.1.starts_with("GHC.") || is_sorting(&key) || native_name(&key).is_some() {
+        let sdk = self.w.value(p, v).is_none_or(|(vp, _)| crate::audit::is_sdk_package(&vp.name()));
+        if (sdk && !self.all_defs) || is_sorting(&key) || native_name(&key).is_some() {
             return Err(None);
         }
-        // What the compiler writes for a template (`$csignatory`,
-        // `$cobserver`, `$censure`, `$carchive`, and their
-        // specialisations) stays inlined: the authorization checks read
-        // the parties it computes.
-        if key.2.contains("$c") {
+        // Class methods (`$c…`: `$cshow`, `$c==`, and what damlc writes for
+        // a template, `$csignatory`, `$cobserver`, `$censure`, `$carchive`,
+        // with their specialisations) stay inlined.
+        if key.2.contains("$c") && !self.all_defs {
             return Err(None);
         }
         // What the body's value depends on besides the function: the
         // types it is applied to, as bound here, and the evaluator's modes.
-        let sub = if types.is_empty() { HashMap::new() } else { self.ty_sub(env) };
-        let tys: Vec<String> = types.iter().map(|t| format!("{:?}", self.qty(p, t, &sub, 0))).collect();
+        // The types as written, with what the type variables in scope are
+        // bound to (`qty` would declare the types it meets in the module).
+        let tys = if types.is_empty() {
+            String::new()
+        } else {
+            let sub: BTreeMap<String, QTy> = self.ty_sub(env).into_iter().collect();
+            // Interned names are the calling package's own.
+            format!("{}{types:?}{sub:?}", p.id)
+        };
         let mk = format!(
             "{:?}|{}|{}|{}|{}|{}",
             key,
-            tys.join(","),
+            tys,
             a.args.len(),
             self.no_sort.get(),
             self.in_cmp.get() > 0,
@@ -2040,14 +2048,12 @@ impl<'w, 'a> Ev<'w, 'a> {
         }
         let mut done = Vec::new();
         let mut qs = Vec::new();
-        let mut known = true;
         for x in &a.args {
             let v = self.eval(p, env, x);
             let q = match self.qv(v.clone()) {
                 Ok(Some(q)) if q.len() <= MAX_DEF_ARG => Some(q),
                 _ => None,
             };
-            known = known && self.known(&v);
             done.push(Th::done(v));
             match q {
                 Some(q) => qs.push(q),
@@ -2056,9 +2062,6 @@ impl<'w, 'a> Ev<'w, 'a> {
                     return Err(Some(done.into_iter().chain(rest).collect()));
                 }
             }
-        }
-        if known {
-            return Err(Some(done));
         }
         let cached = self.pd_memo.borrow().get(&mk).cloned().flatten();
         let name = match cached {
@@ -2098,7 +2101,7 @@ impl<'w, 'a> Ev<'w, 'a> {
                 let body = self.qv(r);
                 self.pd_busy.borrow_mut().remove(&mk);
                 let spent = self.fuel.get() == 0;
-                self.fuel.set(fuel - (cap - self.fuel.get()));
+                let left = fuel - (cap - self.fuel.get());
                 if spent {
                     // A global forced when the budget ran out holds no
                     // value.
@@ -2122,22 +2125,28 @@ impl<'w, 'a> Ev<'w, 'a> {
                 self.sorted.set(mark.4);
                 self.exploded.set(mark.5);
                 match body {
-                    // A body no longer than a call stays inlined: a def
-                    // would only add a name to read through.
-                    Ok(Some(b)) if same && b.len() > MIN_DEF_BODY => {
+                    // A short body stays inlined: a def would only add a
+                    // name to read through. A body naming a value declared
+                    // in an action (an unknown value of a global forced
+                    // before) cannot stand in the module.
+                    Ok(Some(b)) if same && (self.all_defs || b.len() > MIN_DEF_BODY) && !b.contains("anyb_") => {
+                        self.fuel.set(left);
                         self.pd_text.borrow_mut().push(format!("  pure def {n}({}) = {b}", params.join(", ")));
                         self.pd_memo.borrow_mut().insert(mk, Some(n.clone()));
                         n
                     }
                     // The action's own budget ran out: another action may
                     // still write the def.
-                    _ if spent && cap == fuel => {
-                        self.fresh.set(fresh);
-                        return Err(Some(done));
-                    }
+                    // A failed attempt costs the action nothing: the call is
+                    // inlined with the budget it had. One that ran out of the
+                    // action's own budget may still succeed in another action.
                     _ => {
-                        self.pd_memo.borrow_mut().insert(mk, None);
-                        // Nothing the body named is written.
+                        self.fuel.set(fuel);
+                        if !(spent && cap == fuel) {
+                            self.pd_memo.borrow_mut().insert(mk, None);
+                        }
+                        // The body's fresh names are not written (a def
+                        // accepted inside it keeps its own).
                         self.fresh.set(fresh);
                         return Err(Some(done));
                     }
@@ -2145,18 +2154,6 @@ impl<'w, 'a> Ev<'w, 'a> {
             }
         };
         Ok(V::Q(format!("{name}({})", qs.join(", "))))
-    }
-
-    /// Whether `v` is fully known: no part of it is a Quint expression or
-    /// an unknown value.
-    fn known(&self, v: &V<'a>) -> bool {
-        match v {
-            V::Int(_) | V::Num(..) | V::Text(_) | V::Bool(_) | V::Unit | V::Enum(..) | V::Nil | V::None_ => true,
-            V::Rec(fs) => fs.iter().all(|(_, t)| self.known(&self.force(t))),
-            V::Variant(_, _, t) | V::Some_(t) => self.known(&self.force(t)),
-            V::Cons(h, t) => self.known(&self.force(h)) && self.known(&self.force(t)),
-            _ => false,
-        }
     }
 
     fn apply(&self, f: V<'a>, args: Vec<Th<'a>>) -> V<'a> {
@@ -4668,6 +4665,10 @@ pub struct Options {
     /// Write calls of the package's own functions as calls of Quint
     /// `pure def`s (issue #104); false is `--no-defs`.
     pub defs: bool,
+    /// Tests only (the hidden `--all-defs`): write every call the rules
+    /// of exactness allow as a def, the SDK's, class methods' and short
+    /// ones included, so that tests can run defs through authorization.
+    pub all_defs: bool,
 }
 
 pub struct Output {
@@ -5065,6 +5066,7 @@ fn generate_with<'a>(
         in_cmp: Cell::new(0),
         helpers: Cell::new(false),
         defs: opts.defs,
+        all_defs: opts.all_defs,
         pd_memo: RefCell::new(HashMap::new()),
         pd_busy: RefCell::new(HashSet::new()),
         pd_text: RefCell::new(Vec::new()),

@@ -90,6 +90,9 @@ enum Cmd {
         /// transactions).
         #[arg(long)]
         no_defs: bool,
+        /// Tests only: write every call that can be a `pure def` as one.
+        #[arg(long, hide = true)]
+        all_defs: bool,
         /// Further DARs whose templates may implement the main package's
         /// interfaces (or interfaces it uses). Their templates join the
         /// model only as implementers and as templates those choices use.
@@ -341,6 +344,7 @@ fn main() -> Result<()> {
             any_value,
             no_merge,
             no_defs,
+            all_defs,
             with,
             max_list,
             out,
@@ -388,6 +392,7 @@ fn main() -> Result<()> {
                             merge_paths: !no_merge,
                             max_list: max_list.map(usize::from),
                             defs: !no_defs,
+                            all_defs,
                         },
                     )
                     .map(|o| {
