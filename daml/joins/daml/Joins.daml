@@ -43,24 +43,24 @@ template Desk
           items
         create TallyLog with clerk; items; summary = s
 
-    -- No list argument: the list is built inside the choice, two new notes
-    -- on one branch and none on the other, and a later loop archives
-    -- them. Joined, the list is one Quint expression whose length the
-    -- translation does not know, so the loop is unrolled to a bound and
-    -- the choice must be listed as bounded.
+    -- No list argument: the list is built inside the choice from a note
+    -- the branch fetches, two amounts on one branch and none on the other,
+    -- and a later loop creates a note per amount. Joined, the list is one
+    -- Quint expression whose length the translation does not know, so the
+    -- loop is unrolled to a bound and the choice must be listed as bounded.
     nonconsuming choice Build : ContractId BuildLog
       with
         a : Bool
+        src : ContractId Note
       controller clerk
       do
         xs <- if a
           then do
-            c1 <- create Note with clerk; amount = 1.0
-            c2 <- create Note with clerk; amount = 2.0
-            pure [c1, c2]
+            n <- fetch src
+            pure [n.amount, n.amount + 1.0]
           else pure []
-        forA_ xs archive
-        create BuildLog with clerk; a; count = length xs
+        forA_ xs (\x -> create Note with clerk; amount = x)
+        create BuildLog with clerk; a; src; count = length xs
 
     -- A function value on both branches, which the translation cannot
     -- write as a Quint expression: the fork must stay unmerged, two paths.
@@ -96,6 +96,7 @@ template BuildLog
   with
     clerk : Party
     a : Bool
+    src : ContractId Note
     count : Int
   where
     signatory clerk
