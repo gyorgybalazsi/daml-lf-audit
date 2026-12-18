@@ -206,6 +206,7 @@ recipe and test passes `--backend=typescript`.
   Mac's linked VM have no Daml SDK, and get.digitalasset.com is blocked from the cloud. A cloud
   thread writes the Daml source through folder access, then starts a Remote Control session for
   the build alone.
+- **Fixture DARs are pushed under György's standing approval (2026-12-17)**: "For fixture DAR builds on Claude's work branch: commit only the built DAR and push without asking me. Use my gh login for the push only, fetch and merge if rejected, never force-push, never push to main."
 - **In the cloud sandbox, Quint's Rust evaluator cannot be used**: the proxy refuses its download
   (QNT516), so #20 must keep the TypeScript fallback working there. `quint typecheck` on a merged
   Splice model (several MB) does not finish there either, so check a translation rule on a small
