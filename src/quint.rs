@@ -2350,11 +2350,13 @@ impl<'w, 'a> Ev<'w, 'a> {
         // Issue #100: a joined operand of `+`, `-` or an Int64 `*` is
         // written as one Quint `if`, instead of applying the builtin once
         // per branch below: a chain of such operations over joined amounts
-        // grew exponentially. Not for MUL_NUMERIC (its rounding needs a
-        // known scale) nor for comparisons. An operand `qv` cannot write (a
-        // failing branch, say) is lifted as before.
-        // An operand whose branches are all known numbers is still lifted,
-        // so each branch keeps a known result (a later `show` or
+        // grew exponentially. MUL_NUMERIC, divisions and comparisons keep
+        // the per-branch lifting, as #100 scoped it (one `if` would mean the
+        // same there; a comparison at a record or text type is decided by
+        // its type before it gets here, #95). An operand `qv` cannot write
+        // (a failing branch, say) is lifted as before. An operand whose
+        // branches, up to 8 levels of `if`, are all known numbers is still
+        // lifted, so each branch keeps a known result (a later `show` or
         // comparison can then be decided).
         let mut vs = vs;
         if matches!(b, BF::AddInt64 | BF::AddNumeric | BF::SubInt64 | BF::SubNumeric | BF::MulInt64) {

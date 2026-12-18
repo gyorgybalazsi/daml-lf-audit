@@ -135,7 +135,8 @@ What forks the choices with more than 64 paths
 error also fires when one action forks more than 1,024 times, merged or not
 (since [#100](https://github.com/gyorgybalazsi/daml-lf-audit/issues/100),
 counting only forks that keep both sides: one whose other side aborts adds a
-check, not a path). A
+check, not a path, and one whose two sides both abort ends the path; such
+forks are then bounded only by the evaluation budget and the size limit). A
 scratch build logged, for each of these choices, the forks that the merges of
 #27 and #46 left unmerged and how many paths each produced. It logged only
 forks where both branches return at least one path.
@@ -308,6 +309,6 @@ choices (259 without it); counting only forks that keep both sides gives
 `Allocation_Cancel` and `AllocationRequest_Reject` (261 without it); writing
 a joined operand of `+`, `-` or an Int64 `*` as one Quint `if` gains nothing
 on Splice, but turns the exponential chain of the `forks` fixture's
-`Desk.Spend` into one expression. An operand whose branches are all known
-numbers is still applied branch by branch, so each branch keeps a known
-result.
+`Desk.Spend` into one expression. An operand whose branches, up to 8 levels
+of `if`, are all known numbers is still applied branch by branch, so each
+branch keeps a known result.
