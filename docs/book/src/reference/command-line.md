@@ -5,7 +5,7 @@ lfaudit manifest <dar|dalf>                      zip entries, manifest, packages
 lfaudit inspect  <dar|dalf> [--package NAME|ID] [--detail -2..1] [--width N]
 lfaudit raw      <dar|dalf> [--package NAME|ID] [--envelope]
 lfaudit check    <dar|dalf> [--all] [--json] [--fail-on SEVERITY]
-lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--no-merge] [--with DAR,...] [--max-list N] [--report] [-o FILE]
+lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--no-merge] [--no-defs] [--with DAR,...] [--max-list N] [--report] [-o FILE]
 ```
 
 `quint --parties` names must be ASCII, as Daml party ids are: sorting orders

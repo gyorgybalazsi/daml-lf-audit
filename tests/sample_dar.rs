@@ -2134,3 +2134,69 @@ fn comparisons_follow_the_daml_type() {
         assert!(seen, "{inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
     }
 }
+
+/// Issue #104: writing the package's own functions as `pure def`s changes
+/// no fixture's translation for the worse, in either mode: the same
+/// actions are translated, dropped (for the same reasons) and approximated
+/// (for the same reasons), and an action bounded with defs is bounded
+/// without them. Maporder's SideKeys is bounded only without defs: inlined,
+/// its two-element list of `if`s is unrolled up to the list bound, while
+/// the def folds over the list whatever its length.
+#[test]
+fn pure_defs_lose_nothing_on_the_fixtures() {
+    let mut dars = Vec::new();
+    for dir in std::fs::read_dir(root().join("samples")).unwrap() {
+        let dir = dir.unwrap().path();
+        for f in std::fs::read_dir(&dir).unwrap() {
+            let f = f.unwrap().path();
+            if f.extension().is_some_and(|x| x == "dar") {
+                dars.push(f);
+            }
+        }
+    }
+    assert!(dars.len() >= 15, "{dars:?}");
+    let mut fewer_bounds = Vec::new();
+    for dar in &dars {
+        for mode in [&[][..], &["--any-value"][..]] {
+            let rep = |defs: bool| {
+                let mut args = vec!["quint", "--report", "-o", "/dev/null"];
+                args.extend(mode);
+                if !defs {
+                    args.push("--no-defs");
+                }
+                args.push(dar.to_str().unwrap());
+                report(&args)
+            };
+            let (with, without) = (rep(true), rep(false));
+            assert_eq!(with["pure_defs"], true);
+            assert_eq!(without["pure_defs"], false);
+            for k in ["dropped", "approximated"] {
+                assert_eq!(with[k], without[k], "{dar:?} {mode:?} {k}");
+            }
+            assert_eq!(actions(&with, "translated"), actions(&without, "translated"), "{dar:?} {mode:?}");
+            let bounded = |r: &serde_json::Value| r["bounded"].as_array().unwrap().clone();
+            let (b, nb) = (bounded(&with), bounded(&without));
+            assert!(b.iter().all(|x| nb.contains(x)), "{dar:?} {mode:?}: {b:?} {nb:?}");
+            for x in nb.iter().filter(|x| !b.contains(x)) {
+                fewer_bounds.push(format!("{} {mode:?} {x}", dar.file_name().unwrap().to_string_lossy()));
+            }
+        }
+    }
+    assert_eq!(
+        fewer_bounds,
+        [
+            "lfaudit-maporder-1.0.0.dar [] \"Book.SideKeys\"",
+            "lfaudit-maporder-1.0.0.dar [\"--any-value\"] \"Book.SideKeys\""
+        ]
+    );
+    // A body that sorts or explodes a text records that for its action, so
+    // it stays inlined: no def of the sorting and text fixtures, whose own
+    // functions do both, calls a sort helper or `STR_CHARS`.
+    for dar in ["samples/sorting/lfaudit-sorting-1.0.0.dar", "samples/text/lfaudit-text-1.0.0.dar"] {
+        let (code, qnt) = run(&["quint", root().join(dar).to_str().unwrap()]);
+        assert_eq!(code, 0);
+        for d in qnt.lines().filter(|l| l.starts_with("  pure def pd")) {
+            assert!(!d.contains("daSortBy") && !d.contains("STR_CHARS"), "{dar}: {d}");
+        }
+    }
+}

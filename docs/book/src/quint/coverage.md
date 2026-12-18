@@ -260,3 +260,16 @@ it with `--any-value`. That translates 1 more business choice by default (243
 of 369), `BatchedMarkersProxy_CreateMarkersV2`, which is bounded; with
 `--any-value` the count stays at 256, and the same choice is no longer
 approximated. No choice is lost, and none has more or fewer paths.
+
+Calls of the package's own functions as Quint `pure def`s
+([#104](https://github.com/gyorgybalazsi/daml-lf-audit/issues/104), see
+[Functions as pure defs](translation.md#functions-as-pure-defs)) translate 1
+more business choice in each mode, `OTCTrade_RequestAllocations` (bounded):
+244 of 369 by default and 257 of 369 with `--any-value`. No choice is lost,
+none has more or fewer paths, and no bound or approximation moves. Because
+that choice now runs further, the token-standard packages that load the
+trading app with `--with` import a few more templates (`GovernanceLock`,
+`AmuletTransferInstruction`, ...), so the number of create actions grows.
+The models are smaller: splice-amulet's 4.2 MB become 3.4 MB by default
+(6.5 → 5.7 MB with `--any-value`), and splice-dso-governance's 9.0 MB become
+7.4 MB (13.4 → 11.8 MB).

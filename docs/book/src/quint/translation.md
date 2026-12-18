@@ -30,6 +30,9 @@ because damlc 3.x lifts them into `$$sc_…` helpers and type-class dictionaries
   * every created contract's signatories being among the authorizers.
 * A path that ends in an exception is dropped, because the ledger would
   reject the transaction.
+* Some calls of the package's own functions become calls of Quint
+  `pure def`s instead of being followed at each use (see
+  [Functions as pure defs](#functions-as-pure-defs)).
 
 The generated module has:
 
@@ -147,6 +150,35 @@ builtin, so a generic function such as `DA.Map.keys` knows its key type. A
 map whose keys are contract ids, lists, maps or of a recursive type, or of a
 type the evaluator cannot name, is not listed: the choice is dropped by default and the list is
 approximated with `--any-value`.
+
+## Functions as pure defs
+
+A call of one of the package's own functions (not daml-stdlib's or
+daml-prim's) can be written as a call of a Quint `pure def`, written once in
+the module for each function and type instantiation
+([#104](https://github.com/gyorgybalazsi/daml-lf-audit/issues/104), the
+first stage of [101-definitions-not-paths.md](https://github.com/gyorgybalazsi/daml-lf-audit/blob/main/docs/design/101-definitions-not-paths.md)).
+The def's body is the function's result on symbolic parameters
+(`pd12_scWord9_p0`), so it holds for every argument. The evaluator writes a
+def only where that is exact and worth it:
+
+* every argument is a value Quint can write, at most 4,000 characters, and
+  at least one is not fully known (a call on known values is still computed);
+* the body evaluates to one Quint expression within 20,000 evaluation steps
+  of its own, without anything the action records: an unknown value
+  (`--any-value`), a list cut at its bound, a sort helper, an exploded text,
+  the ledger time;
+* the body is longer than 200 characters, so short helpers such as a field
+  read stay inlined;
+* the function is not one damlc writes for a template (`$csignatory`,
+  `$cobserver`, `$censure`, `$carchive`), whose parties the authorization
+  checks read.
+
+Everything else is followed as before, and `--no-defs` follows every call,
+to compare the two models. A def can be more exact than following the call:
+on a list of known length but unknown elements the evaluator unrolls a loop
+up to the list bound, and lists the action as bounded, while the def folds
+over the whole list (the maporder fixture's `SideKeys`).
 
 ## What is left out
 
