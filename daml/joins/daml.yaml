@@ -1,0 +1,11 @@
+# Daml written for the lfaudit tests of issue #87: forks whose branches
+# return values of different forms (a Numeric literal against a computed
+# amount, None against Some, [] against a longer list), which #46 could not
+# join.
+sdk-version: 3.7.1
+name: lfaudit-joins
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib

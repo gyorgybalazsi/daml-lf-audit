@@ -224,3 +224,29 @@ that exhausted the budget now stop at more than 64 paths (51, up from 46; the
 budget 42, down from 43). By default 26 business choices have more than 64
 paths, as before, and 18 exhaust the budget (13). No choice translated before
 is lost in either mode.
+
+Values of different forms on a fork's two sides
+([#87](https://github.com/gyorgybalazsi/daml-lf-audit/issues/87), design in
+[87-joining-branch-values.md](https://github.com/gyorgybalazsi/daml-lf-audit/blob/main/docs/design/87-joining-branch-values.md)):
+a fork whose branches update contracts merged only when the two values had the
+same shape. A summary field that is `0.0` on one side and a computed amount
+on the other, or `None` against `Some`, kept the fork as two paths, and in a
+loop the paths multiplied. Each side of such a part is now written whole in
+its branch. That translates 3 more business choices by default (242 of 369)
+and 4 more with `--any-value` (256 of 369): `AmuletRules_ClaimExpiredRewards`,
+`DsoRules_ClaimExpiredRewards` and `DsoRules_MergeValidatorLicense`, and with
+`--any-value` also `DsoRules_GarbageCollectAmuletPriceVotes`. All four are
+bounded (their argument holds a list), and with `--any-value` the last two
+are also approximated (`EXPLODE_TEXT` and a `<=` on text). 16 choices
+translated before have fewer paths by default and 17 with `--any-value`; none
+is lost, newly bounded or newly approximated. In the design's prototype,
+which had no retry, 18 of the 26 choices that had more than 64 paths by
+default passed that limit but stopped at "translation too large", because
+each part written whole repeats what the parts before it read. An action that meets a limit after such a join is translated again
+without it, as before #87, so those choices keep their earlier reason: more
+than 64 paths for 24 business choices by default (26 before) and 49 with
+`--any-value` (51), the budget for 17 (18) and 40 (42). Amulet's transfer is
+among them. In the design's scratch runs, with every fork merged it met the
+fork count, then the action's size, then the budget; the likely cause is
+that each input's summary is written again inside the next input's fork.
+#87 stays open for it.

@@ -79,7 +79,7 @@ enum Cmd {
         any_value: bool,
         /// Keep both paths of every `if`/`case` in an update, instead of
         /// merging the two where each branch is one path with no unknown
-        /// value and both return values of one shape (for comparing models:
+        /// value and both return values Quint can write (for comparing models:
         /// for every choice both translate, both should allow the same
         /// transactions, up to the ids of new contracts).
         #[arg(long)]

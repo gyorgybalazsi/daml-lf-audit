@@ -3315,6 +3315,11 @@ struct Gen<'w, 'a> {
     missing: RefCell<Vec<Key>>,
     /// Path splits in the current action.
     forks: Cell<usize>,
+    /// Whether a merged fork may write a part of different forms whole
+    /// (issue #87), and whether the current attempt at an action tried to
+    /// (set before `qv` runs, whether or not the join then succeeds).
+    joins_whole: Cell<bool>,
+    joined_whole: Cell<bool>,
     /// Shared nondeterministic domains: (type, Quint set expression).
     doms: RefCell<Vec<(QTy, String)>>,
     /// The parties that submit the transaction, as a Quint set.
@@ -3334,6 +3339,22 @@ struct Gen<'w, 'a> {
 }
 
 impl<'w, 'a> Gen<'w, 'a> {
+    /// Whether an action that failed after a merged fork tried to write a
+    /// part whole (issue #87) is translated again without such joins, as
+    /// before #87: a part written whole can make the action larger, and an
+    /// operation that needs a concrete value (text concatenation, say) can
+    /// no longer read it, so #87 must lose no action that translated before.
+    /// Switches the joins off, and clears the cached globals, which may hold
+    /// a budget error from a global forced when the fuel ran out.
+    fn retry_unjoined<T>(&self, res: &Result<T, String>) -> bool {
+        let again = res.is_err() && self.joins_whole.get() && self.joined_whole.get();
+        if again {
+            self.joins_whole.set(false);
+            self.ev.globals.borrow_mut().clear();
+        }
+        again
+    }
+
     /// Whether an action that met a limit is translated again as before
     /// issue #70 (`Ev::no_sort`). A helper call repeats the sorted list and
     /// the comparator, so an action that fit before can pass a limit. With
@@ -3919,15 +3940,15 @@ impl<'w, 'a> Gen<'w, 'a> {
         base: &Tx,
         (ra, ma): (&[(Tx, V<'a>)], usize),
         (rb, mb): (&[(Tx, V<'a>)], usize),
-    ) -> Option<(Tx, V<'a>)> {
+    ) -> Result<Option<(Tx, V<'a>)>, String> {
         let ([(ta, va)], [(tb, vb)]) = (ra, rb) else {
-            return None;
+            return Ok(None);
         };
         let (sa, sb) = (&ta.steps[ma..], &tb.steps[mb..]);
         let mut locals = Vec::new();
         for s in sa.iter().chain(sb) {
             match s {
-                Step::Nondet(..) => return None,
+                Step::Nondet(..) => return Ok(None),
                 Step::Let(v, _) => locals.push(v.clone()),
                 Step::Guard(_) => {}
             }
@@ -3940,7 +3961,32 @@ impl<'w, 'a> Gen<'w, 'a> {
         let mut elems: Vec<(String, String)> =
             keys.iter().map(|&ti| (self.map(ta, ti), self.map(tb, ti))).collect();
         let force = |t: &Th<'a>| self.ev.force(t);
-        let v = join_val(&force, c, &j, va, vb, &locals, &mut elems, 8)?;
+        // A part `join_val` cannot split is written with `qv` in its branch
+        // (issue #87). A limit met there is the action's limit; any other
+        // failure only leaves the fork unmerged, as before.
+        let limit = RefCell::new(None);
+        let render = |v: &V<'a>| {
+            if !self.joins_whole.get() {
+                return None;
+            }
+            self.joined_whole.set(true);
+            match self.ev.qv(v.clone()) {
+                Ok(q) => q,
+                Err(e) => {
+                    if is_limit(&e) {
+                        limit.borrow_mut().get_or_insert(e);
+                    }
+                    None
+                }
+            }
+        };
+        let joined = join_val(&force, c, &j, va, vb, &locals, &mut elems, 8, &render);
+        if let Some(e) = limit.into_inner() {
+            return Err(e);
+        }
+        let Some(v) = joined else {
+            return Ok(None);
+        };
         let guarded = |s: &[Step]| s.iter().any(|x| matches!(x, Step::Guard(_)));
         let mut m = base.clone();
         if guarded(sa) || guarded(sb) {
@@ -3974,7 +4020,7 @@ impl<'w, 'a> Gen<'w, 'a> {
         }
         m.created = ta.created.max(tb.created);
         m.seen = ta.seen.iter().filter(|x| tb.seen.contains(x)).cloned().collect();
-        Some((m, v))
+        Ok(Some((m, v)))
     }
 
     fn run(&self, mut tx: Tx, v: V<'a>, auth: &str) -> Result<Vec<(Tx, V<'a>)>, String> {
@@ -4011,7 +4057,7 @@ impl<'w, 'a> Gen<'w, 'a> {
                     if let Some(m) = merge_guard_only(&c, pre, (&ra, ma), (&rb, mb)) {
                         return Ok(vec![m]);
                     }
-                    if let Some(m) = self.merge_effects(&c, &base, (&ra, ma), (&rb, mb)) {
+                    if let Some(m) = self.merge_effects(&c, &base, (&ra, ma), (&rb, mb))? {
                         return Ok(vec![m]);
                     }
                 }
@@ -4238,7 +4284,13 @@ fn merge_guard_only<'a>(
 /// names a branch `val`; otherwise the two sides, of the same shape
 /// (record, `Some`, variant constructor, list cell), are joined part by
 /// part, and each pair of Quint expressions becomes an element of the
-/// tuple `j`. `None` where the shapes differ.
+/// tuple `j`. A part of any other form except a record (a Numeric or text
+/// literal, `[]` against a list cell, `None` against `Some`, two variant
+/// constructors, a conditional value) is written whole by `render` in its
+/// branch (issue #87): exact, but a list written so has an unknown length
+/// for later code. `None` where two records differ in their fields, where
+/// a record meets a part of another form, where `render` cannot write a
+/// part, or past `depth`.
 #[allow(clippy::too_many_arguments)]
 fn join_val<'a>(
     force: &dyn Fn(&Th<'a>) -> V<'a>,
@@ -4249,6 +4301,7 @@ fn join_val<'a>(
     locals: &[String],
     elems: &mut Vec<(String, String)>,
     depth: u32,
+    render: &dyn Fn(&V<'a>) -> Option<String>,
 ) -> Option<V<'a>> {
     if local_free(force, va, locals, 8) && local_free(force, vb, locals, 8) {
         return Some(V::Ite(c.to_string(), Th::done(va.clone()), Th::done(vb.clone())));
@@ -4257,14 +4310,15 @@ fn join_val<'a>(
         return None;
     }
     let sub = |a: &Th<'a>, b: &Th<'a>, elems: &mut Vec<(String, String)>| {
-        join_val(force, c, j, &force(a), &force(b), locals, elems, depth - 1)
+        join_val(force, c, j, &force(a), &force(b), locals, elems, depth - 1, render)
             .map(Th::done)
     };
     let lit = |v: &V<'a>| match v {
         V::Q(s) => Some(s.clone()),
         V::Int(i) => Some(i.to_string()),
         V::Bool(b) => Some(b.to_string()),
-        _ => None,
+        V::Rec(_) => None,
+        v => render(v),
     };
     Some(match (va, vb) {
         (V::Rec(fa), V::Rec(fb)) => {
@@ -4849,6 +4903,8 @@ fn generate_with<'a>(
         fresh: Cell::new(0),
         missing: RefCell::new(Vec::new()),
         forks: Cell::new(0),
+        joins_whole: Cell::new(true),
+        joined_whole: Cell::new(false),
         doms: RefCell::new(Vec::new()),
         submitters: if opts.multi_party {
             "Set(actor, coActor)"
@@ -5027,6 +5083,7 @@ fn generate_with<'a>(
                 g.ev.globals.borrow_mut().clear();
             }
             g.forks.set(0);
+            g.joined_whole.set(false);
             if trace {
                 eprintln!("lfaudit: {label}");
             }
@@ -5037,6 +5094,9 @@ fn generate_with<'a>(
                 seen: vec![],
             };
             let res = g.create(tx, ti, payload.clone(), auth);
+            if g.retry_unjoined(&res) {
+                continue;
+            }
             if !no_sort && g.retry_unsorted(&res) {
                 first = res.err();
                 no_sort = true;
@@ -5046,6 +5106,7 @@ fn generate_with<'a>(
                 g.ev.no_sort.set(false);
                 g.ev.globals.borrow_mut().clear();
             }
+            g.joins_whole.set(true);
             break after_unsorted(first, res);
         };
         match res {
@@ -5185,6 +5246,7 @@ fn generate_with<'a>(
                     g.ev.globals.borrow_mut().clear();
                 }
                 g.forks.set(0);
+                g.joined_whole.set(false);
                 if trace {
                     eprintln!("lfaudit: {label}");
                 }
@@ -5218,6 +5280,9 @@ fn generate_with<'a>(
                     )?;
                     Ok(paths.into_iter().map(|p| p.0).collect())
                 })();
+                if g.retry_unjoined(&res) {
+                    continue;
+                }
                 if !no_sort && g.retry_unsorted(&res) {
                     first = res.err();
                     no_sort = true;
@@ -5227,6 +5292,7 @@ fn generate_with<'a>(
                     g.ev.no_sort.set(false);
                     g.ev.globals.borrow_mut().clear();
                 }
+                g.joins_whole.set(true);
                 break after_unsorted(first, res);
             };
             match res {
@@ -5840,7 +5906,7 @@ mod tests {
         let locals = vec!["f1".to_string(), "f2".to_string()];
         let join = |a: V<'static>, b: V<'static>| {
             let mut elems = vec![("m1".to_string(), "m2".to_string())];
-            let v = join_val(&forced, "c", "j", &a, &b, &locals, &mut elems, 8);
+            let v = join_val(&forced, "c", "j", &a, &b, &locals, &mut elems, 8, &|_| None);
             (v, elems)
         };
         let left = |v| V::Variant(None, "Left".into(), Th::done(v));
@@ -5881,6 +5947,63 @@ mod tests {
         let (v, elems) = join(q("nextCid + 0"), V::Int(3));
         assert!(matches!(v, Some(V::Ite(c, ..)) if c == "c"));
         assert_eq!(elems.len(), 1);
+    }
+
+    /// Issue #87: a part of any other form than a record is written whole
+    /// by `render` in its branch, and joins as one element of `j`.
+    #[test]
+    fn join_val_writes_parts_of_different_forms_whole() {
+        let locals = vec!["f1".to_string(), "f2".to_string()];
+        let render = |v: &V<'static>| -> Option<String> {
+            Some(match v {
+                V::Q(s) => s.clone(),
+                V::Num(..) => "NUM".into(),
+                V::Nil => "LIST()".into(),
+                V::Cons(..) => "LIST(x)".into(),
+                V::None_ => "NONE".into(),
+                V::Some_(_) => "SOME".into(),
+                V::Variant(_, c, _) => format!("VAR({c})"),
+                V::Ite(..) => "ITE".into(),
+                V::Rec(_) => panic!("a record is never written whole"),
+                _ => return None,
+            })
+        };
+        let join = |a: V<'static>, b: V<'static>| {
+            let mut elems = vec![("m1".to_string(), "m2".to_string())];
+            let v = join_val(&forced, "c", "j", &a, &b, &locals, &mut elems, 8, &render);
+            (v, elems)
+        };
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let num = || V::Num(0, 10);
+        let ite = || V::Ite("f2.ok".into(), Th::done(q("f2.a")), Th::done(V::Int(0)));
+        let cell = |h| V::Cons(Th::done(h), Th::done(V::Nil));
+        let some = |v| V::Some_(Th::done(v));
+        for (a, b, want) in [
+            (num(), q("f2.a"), pair("NUM", "f2.a")),
+            (num(), ite(), pair("NUM", "ITE")),
+            (V::Nil, cell(q("f2.a")), pair("LIST()", "LIST(x)")),
+            (V::None_, some(q("f2.a")), pair("NONE", "SOME")),
+            (
+                V::Variant(None, "Left".into(), Th::done(q("f1.a"))),
+                V::Variant(None, "Right".into(), Th::done(V::Int(1))),
+                pair("VAR(Left)", "VAR(Right)"),
+            ),
+        ] {
+            let (v, elems) = join(a, b);
+            assert_eq!(v.map(|v| qtext(&v)), Some("j._2".to_string()));
+            assert_eq!(elems[1], want);
+        }
+        // Records still join field by field, so a record against any other
+        // form, or two records with other fields, do not join.
+        let rec = |n: &str| V::Rec(Rc::new(vec![(n.to_string(), Th::done(q("f1.a")))]));
+        assert!(join(rec("a"), ite()).0.is_none());
+        assert!(join(rec("a"), rec("z")).0.is_none());
+        let (v, elems) = join(rec("a"), V::Rec(Rc::new(vec![("a".into(), Th::done(num()))])));
+        assert!(matches!(v, Some(V::Rec(_))));
+        assert_eq!(elems[1], pair("f1.a", "NUM"));
+        // A part `render` cannot write leaves the fork unmerged.
+        let (v, _) = join(num(), V::Opaque("unknown".into()));
+        assert!(v.is_none());
     }
 
     /// A conditional value whose condition reads a branch `val` names it.

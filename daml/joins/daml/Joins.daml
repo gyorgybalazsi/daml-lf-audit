@@ -1,0 +1,117 @@
+module Joins where
+
+import DA.Action (foldlA)
+import DA.Foldable (forA_)
+
+data Item = Coin Decimal | Skip
+  deriving (Eq, Show)
+
+data Summary = Summary with
+    total : Decimal
+    first : Optional Decimal
+  deriving (Eq, Show)
+
+template Desk
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+    -- A loop of updates over a list of variants. Each element forks on its
+    -- constructor; the branches return summaries whose fields differ in
+    -- form: a Numeric literal against a computed amount, None against
+    -- Some. A Coin creates a note, so the fork has effects (issue #46) and
+    -- its branches name their own `val`s. A Coin of 0.0 aborts, so one
+    -- path of that branch fails. Written whole, the summaries of later
+    -- elements repeat the earlier ones and the action meets the expression
+    -- limit: it must then translate as before #87, with the forks kept.
+    nonconsuming choice Tally : ContractId TallyLog
+      with
+        items : [Item]
+      controller clerk
+      do
+        s <- foldlA
+          (\acc item -> case item of
+            Coin a -> do
+              assertMsg "a coin is positive" (a > 0.0)
+              _ <- create Note with clerk; amount = a
+              pure acc with
+                total = acc.total + a
+                first = case acc.first of
+                  None -> Some a
+                  Some f -> Some f
+            Skip -> pure acc)
+          (Summary with total = 0.0; first = None)
+          items
+        create TallyLog with clerk; items; summary = s
+
+    -- No list argument: the list is built inside the choice from a note
+    -- the branch fetches, two amounts on one branch and none on the other,
+    -- and a later loop creates a note per amount. The branches also return
+    -- a Numeric literal against the fetched amount, and None against Some.
+    -- Joined, the list is one Quint expression whose length the
+    -- translation does not know, so the loop is unrolled to a bound and the
+    -- choice must be listed as bounded.
+    nonconsuming choice Build : ContractId BuildLog
+      with
+        a : Bool
+        src : ContractId Note
+      controller clerk
+      do
+        (xs, total, first) <- if a
+          then do
+            n <- fetch src
+            pure ([n.amount, n.amount + 1.0], n.amount, Some n.amount)
+          else pure ([], 0.0, None)
+        forA_ xs (\x -> create Note with clerk; amount = x)
+        create BuildLog with clerk; a; src; count = length xs; total; first
+
+    -- A function value on both branches, which the translation cannot
+    -- write as a Quint expression: the fork must stay unmerged, two paths.
+    nonconsuming choice Apply : ContractId ApplyLog
+      with
+        a : Bool
+        n : Int
+      controller clerk
+      do
+        f <- if a
+          then do
+            c <- create Note with clerk; amount = 1.0
+            pure (\x -> x + 1)
+          else pure (\x -> x * 2)
+        create ApplyLog with clerk; a; n; out = f n
+
+template Note
+  with
+    clerk : Party
+    amount : Decimal
+  where
+    signatory clerk
+
+template TallyLog
+  with
+    clerk : Party
+    items : [Item]
+    summary : Summary
+  where
+    signatory clerk
+
+template BuildLog
+  with
+    clerk : Party
+    a : Bool
+    src : ContractId Note
+    count : Int
+    total : Decimal
+    first : Optional Decimal
+  where
+    signatory clerk
+
+template ApplyLog
+  with
+    clerk : Party
+    a : Bool
+    n : Int
+    out : Int
+  where
+    signatory clerk
