@@ -1,0 +1,60 @@
+module Forks where
+
+import DA.Foldable (forA_)
+
+template Desk
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+    -- Sixteen joined amounts, each `a` or `b` by its own flag, summed and
+    -- subtracted in one chain. Applying `+` and `-` once per branch of each
+    -- operand makes 2^16 results; written as one Quint `if` per operand the
+    -- chain stays linear.
+    nonconsuming choice Spend : ContractId SpendLog
+      with
+        flags : Flags
+        a : Decimal
+        b : Decimal
+      controller clerk
+      do
+        let pick c = if c then a else b
+            total =
+              pick flags.f1 + pick flags.f2 - pick flags.f3 + pick flags.f4
+              - pick flags.f5 + pick flags.f6 - pick flags.f7 + pick flags.f8
+              - pick flags.f9 + pick flags.f10 - pick flags.f11 + pick flags.f12
+              - pick flags.f13 + pick flags.f14 - pick flags.f15 + pick flags.f16
+        create SpendLog with clerk; total
+
+    -- 1100 checks on one unknown amount. Each is a fork whose failing side
+    -- aborts, so the choice has one path; only forks that keep both sides
+    -- may count toward the limit on forks.
+    nonconsuming choice Screen : ContractId ScreenLog
+      with
+        n : Int
+      controller clerk
+      do
+        forA_ [1 .. 1100] (\i -> assertMsg "not a listed number" (n /= i))
+        create ScreenLog with clerk; n
+
+data Flags = Flags with
+    f1 : Bool; f2 : Bool; f3 : Bool; f4 : Bool
+    f5 : Bool; f6 : Bool; f7 : Bool; f8 : Bool
+    f9 : Bool; f10 : Bool; f11 : Bool; f12 : Bool
+    f13 : Bool; f14 : Bool; f15 : Bool; f16 : Bool
+  deriving (Eq, Show)
+
+template SpendLog
+  with
+    clerk : Party
+    total : Decimal
+  where
+    signatory clerk
+
+template ScreenLog
+  with
+    clerk : Party
+    n : Int
+  where
+    signatory clerk
