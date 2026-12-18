@@ -36,9 +36,12 @@ whole as a Quint expression in its branch
 exact, but a list written so has a length the translation no longer knows, so
 a later loop over it is unrolled to the list bound and the action is listed as
 bounded. Two records with different fields, and a part no Quint expression
-writes (a function), keep two paths. A limit met while writing a part, or later in an
-action that wrote one, translates the action again without such joins, so
-no action that translated before #87 is lost. A merged action writes each branch's reads twice, in `ok` and in `j` (once
+writes (a function), keep two paths. An action that fails after a fork tried to write a
+part whole (a limit met while writing it or later, or an operation that
+needs a concrete value, such as text concatenation) is translated again
+without such joins. With `--any-value`, such an operation approximates
+instead of failing, so a part written whole can make an exact action
+approximated; on Splice none is. A merged action writes each branch's reads twice, in `ok` and in `j` (once
 more per enclosing merged fork), but the rest of the choice is written once
 instead of once per path: of the 21 Splice packages whose default model
 changes, 20 shrink (by up to 68%) and one grows by 20 bytes.

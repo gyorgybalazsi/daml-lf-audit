@@ -239,13 +239,14 @@ and 4 more with `--any-value` (256 of 369): `AmuletRules_ClaimExpiredRewards`,
 bounded (their argument holds a list), and with `--any-value` the last two
 are also approximated (`EXPLODE_TEXT` and a `<=` on text). 16 choices
 translated before have fewer paths by default and 17 with `--any-value`; none
-is lost, newly bounded or newly approximated. Joined so, most choices that
-had more than 64 paths would pass that limit but stop at "translation too
-large", because each part written whole repeats what the parts before it
-read. An action that meets a limit after such a join is translated again
+is lost, newly bounded or newly approximated. In the design's prototype,
+which had no retry, 18 of the 26 choices that had more than 64 paths by
+default passed that limit but stopped at "translation too large", because
+each part written whole repeats what the parts before it read. An action that meets a limit after such a join is translated again
 without it, as before #87, so those choices keep their earlier reason: more
 than 64 paths for 24 business choices by default (26 before) and 49 with
 `--any-value` (51), the budget for 17 (18) and 40 (42). Amulet's transfer is
-among them: even with every fork merged it meets the fork count, then the
-action's size, then the budget, because each input's summary is written
-again inside the next input's fork. #87 stays open for it.
+among them. In the design's scratch runs, with every fork merged it met the
+fork count, then the action's size, then the budget; the likely cause is
+that each input's summary is written again inside the next input's fork.
+#87 stays open for it.

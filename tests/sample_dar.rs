@@ -1956,7 +1956,9 @@ fn joins_dar() -> PathBuf {
 /// is listed so. Desk.Tally's summaries, written whole, grow past the
 /// expression limit; it is translated again without such joins, with the 6
 /// paths it had before #87. Desk.Apply returns a function on both branches,
-/// which no Quint expression writes: its fork stays unmerged.
+/// which no Quint expression writes: its fork stays unmerged. With
+/// `--max-list 3` Tally's summaries fit, and it falls from 4 paths (before
+/// #87) to 2, one per class of list length.
 #[test]
 fn joins_of_different_forms_merge_and_flag_lists() {
     let dar = joins_dar();
@@ -1986,20 +1988,29 @@ fn joins_of_different_forms_merge_and_flag_lists() {
         assert_eq!(paths_of(&unmerged, "Desk.Apply"), Some(2), "{unmerged}");
         // Unmerged, Build's list keeps its length: nothing bounds it.
         assert_eq!(unmerged["bounded"], serde_json::json!(["create TallyLog", "Desk.Tally"]), "{unmerged}");
+        let short = |extra: Option<&str>| {
+            let mut args = vec!["quint", "--report", "--max-list", "3"];
+            args.extend(mode);
+            args.extend(extra);
+            args.push(dar);
+            report(&args)
+        };
+        let (merged, unmerged) = (short(None), short(Some("--no-merge")));
+        assert_eq!(merged["dropped"], serde_json::json!([]), "{merged}");
+        assert_eq!(paths_of(&merged, "Desk.Tally"), Some(2), "{merged}");
+        assert_eq!(paths_of(&unmerged, "Desk.Tally"), Some(15), "{unmerged}");
     }
 }
 
 /// Runs `samples/joins/props.qnt` on the joins model, merged or not, and
 /// returns whether each invariant held. Only when QUINT is set.
-fn joins_verdicts(quint: &[&str], tag: &str, no_merge: bool, invs: &[&str]) -> Vec<bool> {
+fn joins_verdicts(quint: &[&str], tag: &str, extra: &[&str], invs: &[&str]) -> Vec<bool> {
     let dir = root().join("target/joins-test").join(tag);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(root().join("samples/joins/props.qnt"), dir.join("props.qnt")).unwrap();
     let (dar, out) = (joins_dar(), dir.join("joins.qnt"));
     let mut args = vec!["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
-    if no_merge {
-        args.push("--no-merge");
-    }
+    args.extend(extra);
     assert_eq!(run(&args).0, 0);
     invs.iter()
         .map(|inv| {
@@ -2020,10 +2031,13 @@ fn joins_verdicts(quint: &[&str], tag: &str, no_merge: bool, invs: &[&str]) -> V
 }
 
 /// Issue #87: the merged model computes what Daml does (tallyOk, buildOk
-/// and applyOk restate the Daml over the logs and hold, buildOk on the
-/// joined list, amount and Optional), every branch is reachable (each no*
-/// witness is violated, including a Build that makes the longest list), and
-/// the verdicts equal the unmerged model's.
+/// and applyOk restate the Daml over the logs and hold, on the joined
+/// summaries, list, amount and Optional), every branch is reachable (each
+/// no* witness is violated, including a Tally with two coins and a Build
+/// that makes the longest list), and the verdicts equal the unmerged
+/// model's. The models use `--max-list 3`, where Tally's summaries are
+/// joined; at the default bound Quint typechecks the merged model for
+/// minutes. `--any-value` checks the three properties only.
 #[test]
 fn joined_values_keep_daml_results_and_every_branch() {
     let Ok(quint) = std::env::var("QUINT") else {
@@ -2042,10 +2056,10 @@ fn joined_values_keep_daml_results_and_every_branch() {
         "noApplyA",
     ];
     let want = [true, true, true, false, false, false, false, false];
-    assert_eq!(joins_verdicts(&quint, "unmerged", true, &invs), want, "{invs:?}");
-    // Quint typechecks a merged model for minutes, so the merged one runs
-    // the three properties together and the witnesses of the choice #87
-    // merges, Build (Tally keeps its pre-#87 model, Apply its two paths).
-    let invs = ["allOk", "noFullBuild", "noEmptyBuild"];
-    assert_eq!(joins_verdicts(&quint, "merged", false, &invs), [true, false, false], "{invs:?}");
+    let short = ["--max-list", "3"];
+    assert_eq!(joins_verdicts(&quint, "merged", &short, &invs), want, "{invs:?}");
+    let unmerged = ["--max-list", "3", "--no-merge"];
+    assert_eq!(joins_verdicts(&quint, "unmerged", &unmerged, &invs), want, "{invs:?}");
+    let any = ["--max-list", "3", "--any-value"];
+    assert_eq!(joins_verdicts(&quint, "any", &any, &["allOk"]), [true]);
 }

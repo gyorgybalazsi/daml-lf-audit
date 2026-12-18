@@ -3316,7 +3316,8 @@ struct Gen<'w, 'a> {
     /// Path splits in the current action.
     forks: Cell<usize>,
     /// Whether a merged fork may write a part of different forms whole
-    /// (issue #87), and whether the current action did.
+    /// (issue #87), and whether the current attempt at an action tried to
+    /// (set before `qv` runs, whether or not the join then succeeds).
     joins_whole: Cell<bool>,
     joined_whole: Cell<bool>,
     /// Shared nondeterministic domains: (type, Quint set expression).
@@ -3338,12 +3339,15 @@ struct Gen<'w, 'a> {
 }
 
 impl<'w, 'a> Gen<'w, 'a> {
-    /// Whether an action that met a limit after a merged fork wrote a part
-    /// whole (issue #87) is translated again without such joins, as before
-    /// #87: a part written whole can make the action larger, so #87 must
-    /// lose no action that translated before. Switches the joins off.
+    /// Whether an action that failed after a merged fork tried to write a
+    /// part whole (issue #87) is translated again without such joins, as
+    /// before #87: a part written whole can make the action larger, and an
+    /// operation that needs a concrete value (text concatenation, say) can
+    /// no longer read it, so #87 must lose no action that translated before.
+    /// Switches the joins off, and clears the cached globals, which may hold
+    /// a budget error from a global forced when the fuel ran out.
     fn retry_unjoined<T>(&self, res: &Result<T, String>) -> bool {
-        let again = matches!(res, Err(e) if is_limit(e)) && self.joins_whole.get() && self.joined_whole.get();
+        let again = res.is_err() && self.joins_whole.get() && self.joined_whole.get();
         if again {
             self.joins_whole.set(false);
             self.ev.globals.borrow_mut().clear();
@@ -4284,8 +4288,9 @@ fn merge_guard_only<'a>(
 /// literal, `[]` against a list cell, `None` against `Some`, two variant
 /// constructors, a conditional value) is written whole by `render` in its
 /// branch (issue #87): exact, but a list written so has an unknown length
-/// for later code. `None` where two records differ in their fields, or
-/// where `render` cannot write a part.
+/// for later code. `None` where two records differ in their fields, where
+/// a record meets a part of another form, where `render` cannot write a
+/// part, or past `depth`.
 #[allow(clippy::too_many_arguments)]
 fn join_val<'a>(
     force: &dyn Fn(&Th<'a>) -> V<'a>,
