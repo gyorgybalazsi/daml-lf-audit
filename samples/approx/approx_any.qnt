@@ -605,21 +605,21 @@ module lfaudit_approx {
     nondet actor = PARTIES.oneOf()
     nondet a_cids = DOM4.oneOf()
     nondet anyb_15 = Set(true, false).oneOf()
-    any {
-      all {
-        (DISCLOSED or Set(Locker_acs.get(self).guardian).union(Set(Locker_acs.get(self).owner)).contains(actor)),
-        Locker_acs.keys().contains(self),
-        {
-          val x28 = Locker_acs.get(self)
-          all {
-            Set(x28.guardian).subseteq(Set(actor)),
-            {
-              val Locker_29 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
-              val c30 = { guardian: x28.guardian, owner: x28.guardian, amount: 5 }
-              all {
-                Set(c30.owner, c30.guardian).subseteq(Set(x28.guardian).union(Set(x28.guardian))),
-                {
-                  val Payout_31 = Payout_acs.put((nextCid + 0), c30)
+    all {
+      (DISCLOSED or Set(Locker_acs.get(self).guardian).union(Set(Locker_acs.get(self).owner)).contains(actor)),
+      Locker_acs.keys().contains(self),
+      {
+        val x28 = Locker_acs.get(self)
+        all {
+          Set(x28.guardian).subseteq(Set(actor)),
+          {
+            val Locker_29 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
+            val c30 = { guardian: x28.guardian, owner: x28.guardian, amount: 5 }
+            all {
+              Set(c30.owner, c30.guardian).subseteq(Set(x28.guardian).union(Set(x28.guardian))),
+              {
+                val Payout_31 = Payout_acs.put((nextCid + 0), c30)
+                any {
                   all {
                     anyb_15,
                     all {
@@ -641,27 +641,7 @@ module lfaudit_approx {
                       lastActor' = actor,
                       lastAction' = "Locker.ArchiveAny",
                     },
-                  }
-                },
-              }
-            },
-          }
-        },
-      },
-      all {
-        (DISCLOSED or Set(Locker_acs.get(self).guardian).union(Set(Locker_acs.get(self).owner)).contains(actor)),
-        Locker_acs.keys().contains(self),
-        {
-          val x28 = Locker_acs.get(self)
-          all {
-            Set(x28.guardian).subseteq(Set(actor)),
-            {
-              val Locker_29 = Locker_acs.keys().exclude(Set(self)).mapBy(k => Locker_acs.get(k))
-              val c30 = { guardian: x28.guardian, owner: x28.guardian, amount: 5 }
-              all {
-                Set(c30.owner, c30.guardian).subseteq(Set(x28.guardian).union(Set(x28.guardian))),
-                {
-                  val Payout_31 = Payout_acs.put((nextCid + 0), c30)
+                  },
                   all {
                     not(anyb_15),
                     {
@@ -699,12 +679,12 @@ module lfaudit_approx {
                         },
                       }
                     },
-                  }
-                },
-              }
-            },
-          }
-        },
+                  },
+                }
+              },
+            }
+          },
+        }
       },
     }
   }

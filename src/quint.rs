@@ -3475,7 +3475,7 @@ struct Tmpl<'a> {
     fields: Vec<(String, QTy)>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Step {
     Guard(String),
     Let(String, String),
@@ -4923,6 +4923,94 @@ fn card(g: &Gen, q: &QTy) -> u64 {
     go(&ty, g, q, 0)
 }
 
+/// Issue #105: writes several paths as one action, the steps a group of
+/// paths starts with once, then `any` over what follows. `all { g, any { A,
+/// B } }` allows the same transitions as `any { all { g, A }, all { g, B }
+/// }`, and the same for a `val` or a `nondet` before the `any`: a shared
+/// step is the same text in each path, after the same steps, so it means the
+/// same in each.
+fn render_tree(paths: &[(&[Step], Vec<String>)], ind: usize) -> String {
+    if let [(steps, assigns)] = paths {
+        return render(steps, assigns, ind);
+    }
+    // The steps every path starts with.
+    let first = paths[0].0;
+    let n = (0..first.len())
+        .take_while(|&i| paths.iter().all(|(s, _)| s.get(i) == Some(&first[i])))
+        .count();
+    if n > 0 {
+        let rest: Vec<(&[Step], Vec<String>)> =
+            paths.iter().map(|(s, a)| (&s[n..], a.clone())).collect();
+        return render_prefix(&first[..n], ind, &|i| render_tree(&rest, i));
+    }
+    // No common step: one branch per first step, in the order the paths
+    // come; a path with no step left is a branch of its own.
+    let mut groups: Vec<Vec<(&[Step], Vec<String>)>> = Vec::new();
+    for (s, a) in paths {
+        let at = s.first().and_then(|f| {
+            groups
+                .iter()
+                .position(|g| g[0].0.first() == Some(f))
+        });
+        match at {
+            Some(k) => groups[k].push((s, a.clone())),
+            None => groups.push(vec![(s, a.clone())]),
+        }
+    }
+    let pad = " ".repeat(ind);
+    let pad2 = " ".repeat(ind + 2);
+    let mut b = String::from("any {\n");
+    for g in &groups {
+        let _ = writeln!(b, "{pad2}{},", render_tree(g, ind + 2));
+    }
+    let _ = write!(b, "{pad}}}");
+    b
+}
+
+/// `steps` (not empty) as `render` writes them, followed by the action
+/// `rest` writes at the indentation it is given.
+fn render_prefix(steps: &[Step], ind: usize, rest: &dyn Fn(usize) -> String) -> String {
+    let pad = " ".repeat(ind);
+    let pad2 = " ".repeat(ind + 2);
+    let guard = matches!(steps[0], Step::Guard(_));
+    let n = steps
+        .iter()
+        .take_while(|s| matches!(s, Step::Guard(_)) == guard)
+        .count();
+    let tail = |i: usize| {
+        if n == steps.len() {
+            rest(i)
+        } else {
+            render_prefix(&steps[n..], i, rest)
+        }
+    };
+    let mut s = String::new();
+    if guard {
+        s.push_str("all {\n");
+        for st in &steps[..n] {
+            if let Step::Guard(g) = st {
+                let _ = writeln!(s, "{pad2}{g},");
+            }
+        }
+        let _ = write!(s, "{pad2}{},\n{pad}}}", tail(ind + 2));
+    } else {
+        s.push_str("{\n");
+        for st in &steps[..n] {
+            match st {
+                Step::Let(v, e) => {
+                    let _ = writeln!(s, "{pad2}val {v} = {e}");
+                }
+                Step::Nondet(v, e) => {
+                    let _ = writeln!(s, "{pad2}nondet {v} = {e}.oneOf()");
+                }
+                Step::Guard(_) => {}
+            }
+        }
+        let _ = write!(s, "{pad2}{}\n{pad}}}", tail(ind + 2));
+    }
+    s
+}
+
 fn render(steps: &[Step], assigns: &[String], ind: usize) -> String {
     let pad = " ".repeat(ind);
     let pad2 = " ".repeat(ind + 2);
@@ -5249,15 +5337,12 @@ fn generate_with<'a>(
             };
             let body = if paths.is_empty() {
                 render(&[Step::Guard("false".into())], &assigns(&empty, label), 4)
-            } else if paths.len() == 1 {
-                render(&paths[0].steps, &assigns(&paths[0], label), 4)
             } else {
-                let mut b = String::from("any {\n");
-                for t in &paths {
-                    let _ = writeln!(b, "      {},", render(&t.steps, &assigns(t, label), 6));
-                }
-                b.push_str("    }");
-                b
+                // Issue #105: paths that share their first steps are
+                // written as one tree, each shared step once.
+                let leaves: Vec<(&[Step], Vec<String>)> =
+                    paths.iter().map(|t| (&t.steps[..], assigns(t, label))).collect();
+                render_tree(&leaves, 4)
             };
             let _ = writeln!(s, "    {body}");
             s
