@@ -1,0 +1,69 @@
+module Implode where
+
+import DA.Text qualified as T
+
+template Desk
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+    -- Known texts: the tag is "lot-7/3", and "a, b, c" from intercalate.
+    -- The check holds, so the choice has one path and stores both texts.
+    nonconsuming choice Stamp : ContractId StampLog
+      with
+        n : Int
+      controller clerk
+      do
+        let tag = T.implode ["lot-", "7", "/", show (3 : Int)]
+            list = T.intercalate ", " ["a", "b", "c"]
+            empty = T.implode []
+        assertMsg "tag" (tag == "lot-7/3" && empty == "")
+        create StampLog with clerk; tag; list; n
+
+    -- An unknown text in the list: a concatenation Quint cannot write.
+    nonconsuming choice Label : ContractId StampLog
+      with
+        name : Text
+      controller clerk
+      do
+        create StampLog with clerk; tag = T.implode ["lot-", name]; list = ""; n = 0
+
+    -- The pieces of an unknown text split on ",": a list whose length the
+    -- translation does not know, so imploding it is a concatenation Quint
+    -- cannot write (dropped by default, approximated with --any-value).
+    nonconsuming choice Rejoin : ContractId StampLog
+      with
+        name : Text
+      controller clerk
+      do
+        create StampLog with clerk; tag = T.implode (T.splitOn "," name); list = ""; n = 0
+
+    -- The code points of an unknown text, imploded again: by default the
+    -- list is the model's table entry for the text, a list of unknown
+    -- length, so this is a concatenation Quint cannot write either.
+    nonconsuming choice Echo : ContractId StampLog
+      with
+        name : Text
+      controller clerk
+      do
+        create StampLog with clerk; tag = T.implode (T.explode name); list = ""; n = 0
+
+    -- A failing element fails the whole implode, as in Daml: with the flag
+    -- set the choice aborts, so only the other branch is a path.
+    nonconsuming choice Boom : ContractId StampLog
+      with
+        flag : Bool
+      controller clerk
+      do
+        let tag = if flag then T.implode ["a", error "no tag"] else "ok"
+        create StampLog with clerk; tag; list = ""; n = 0
+
+template StampLog
+  with
+    clerk : Party
+    tag : Text
+    list : Text
+    n : Int
+  where
+    signatory clerk

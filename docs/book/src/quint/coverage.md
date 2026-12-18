@@ -312,3 +312,14 @@ on Splice, but turns the exponential chain of the `forks` fixture's
 `Desk.Spend` into one expression. An operand whose branches, up to 8 levels
 of `if`, are all known numbers is still applied branch by branch, so each
 branch keeps a known result.
+
+`IMPLODE_TEXT`
+([#109](https://github.com/gyorgybalazsi/daml-lf-audit/issues/109)) now
+concatenates a known list of known texts, where before any choice that
+reached it was dropped. On Splice this changes no count (244 by default,
+263 with `--any-value`): each of the 20 choices that stopped at
+`IMPLODE_TEXT` by default imploded pieces of an unknown text, a party list
+read from metadata and split on `","` (`partiesFromMeta`), and Quint strings
+cannot be concatenated. Those choices now stop at the same reason as
+`APPEND_TEXT`, "text concatenation of symbolic text", which `--any-value`
+approximates as before.
