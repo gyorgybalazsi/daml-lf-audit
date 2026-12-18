@@ -896,12 +896,12 @@ fn any_value_stops_recursion_over_an_unknown_text() {
     // Default: since #71 the unknown text is one of the model's strings,
     // whose code points `STR_CHARS` lists, so `splitOn` runs on them. Tag
     // and Pick only count the pieces and translate; Claim and Shared's
-    // ensure clause read a piece, which IMPLODE_TEXT would build.
+    // ensure clause read a piece, which IMPLODE_TEXT builds from the
+    // unknown text's code points: a concatenation Quint cannot write
+    // (#109).
     let rep = report(&["quint", "--report", dar]);
-    assert_eq!(
-        dropped(&rep),
-        vec![pair("Listing.Claim", "builtin IMPLODE_TEXT"), pair("Shared.Archive", "builtin IMPLODE_TEXT")]
-    );
+    let concat = "text concatenation of symbolic text";
+    assert_eq!(dropped(&rep), vec![pair("Listing.Claim", concat), pair("Shared.Archive", concat)]);
     assert_eq!(paths_of(&rep, "Listing.Tag"), Some(1), "{rep}");
     assert!(paths_of(&rep, "Listing.Pick").is_some(), "{rep}");
     // --any-value: the number of tags is any amount, so Tag is kept and
@@ -2286,4 +2286,34 @@ fn joined_chains_and_one_sided_forks_translate() {
     assert_eq!(spend.matches("(if (a_flags_f").count(), 16, "{spend}");
     let screen = action_block(&qnt, "Desk_Screen");
     assert_eq!(screen.matches("not((a_n == ").count(), 1100, "{screen}");
+}
+
+fn implode_dar() -> PathBuf {
+    root().join("samples/implode/lfaudit-implode-1.0.0.dar")
+}
+
+/// Issue #109: IMPLODE_TEXT concatenates a known list of known texts
+/// (Desk.Stamp's tag "lot-7/3", `intercalate`'s "a, b, c" and the empty
+/// list's ""), where before it dropped the choice. A list with an unknown
+/// text (Desk.Label) is a concatenation Quint cannot write: dropped by
+/// default and approximated with --any-value, as APPEND_TEXT is.
+#[test]
+fn implode_joins_known_texts() {
+    let dar = implode_dar();
+    let dar = dar.to_str().unwrap();
+    let concat = serde_json::json!([{"action": "Desk.Label", "reason": "text concatenation of symbolic text"}]);
+    let rep = report(&["quint", "--report", dar]);
+    assert_eq!(rep["dropped"], concat, "{rep}");
+    assert_eq!(paths_of(&rep, "Desk.Stamp"), Some(1), "{rep}");
+    let rep = report(&["quint", "--any-value", "--report", dar]);
+    assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
+    assert_eq!(
+        rep["approximated"],
+        serde_json::json!([{"action": "Desk.Label", "why": ["text concatenation of symbolic text"]}]),
+        "{rep}"
+    );
+    let (code, qnt) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    let stamp = action_block(&qnt, "Desk_Stamp");
+    assert!(stamp.contains(r#"tag: "lot-7/3", list: "a, b, c", n: a_n"#), "{stamp}");
 }
