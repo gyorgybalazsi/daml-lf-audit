@@ -1,13 +1,16 @@
-# #96 Writing each shared value once
+# #96 Amulet's transfer: where it fails, and why sharing does not fix it
 
 Issue: [#96](https://github.com/gyorgybalazsi/daml-lf-audit/issues/96).
 
-This document profiles Amulet's transfer, the group #87 left open, and finds
-that every limit it meets comes from one cause: the Quint model shares
-nothing. A value that Daml computes once is written out in full at each place
-that uses it. It proposes to write such a value once, as a named `val`, plus
-four small fixes found on the way. It asks György to merge the design before
-any build.
+**Status: findings, no build.** This document profiles Amulet's transfer, the
+group #87 left open. Every limit the transfer meets comes from one cause: the
+Quint model is written path by path, and a value that Daml computes once is
+written out in full wherever it is used. The document then measures the
+obvious fix, writing each repeated value once as a named `val`, and finds that
+it cannot win the transfer: it shrinks the transfer 5 to 6 times, and the
+transfer needs about 150 times. György parked #96 on 2026-12-18 on these
+findings. The sections below keep the sharing design that was measured, as a
+record, not as a plan.
 
 ## Problem
 
@@ -72,7 +75,46 @@ expression left is 222,000 to 229,000 characters, a merged fork's `r` val
 whose text is unique. That pass works on text, after the fact. It shows the
 size that sharing reaches, not that the rest of the action then translates.
 
-## Proposal
+## Outcome: sharing falls short
+
+The table above measures the first attempt only, cut off at the first size
+limit. Two later measurements decided the issue:
+
+- **The whole transfer is 154 MB.** With rows 1 to 5 in place and the size
+  limits raised 50×, `--any-value` translates the transfer (21 paths) into a
+  154 MB Quint action. xz compresses it to 83 KB, so it is almost all
+  repetition, but **near-repetition**: the same text with different val names
+  and slightly different conditions, which a named `val` cannot merge.
+- **Limits raised 5×, the gain sharing gives.** With the four small fixes and
+  every size limit raised 5× (`MAX_EXPR`, the action limit and the budget
+  4×), the transfer still drops with `--any-value`: its first attempt reaches
+  7.3 MB of steps. The same textual pass shrinks those 7.3 MB to 1.39 MB, and
+  to 1.14 MB with every val name made equal (`r123` read as `r#`). So exact
+  sharing gains 5 to 6 times, where the transfer needs about 150 times.
+- **Splice, default mode, at the 5× limits:** 246/369 business choices (from
+  242), nothing lost. The gains are `AmuletRules_UpdateExternalPartyConfigStates`,
+  `DsoRules_UpdateExternalPartyConfigStates`, `OTCTrade_RequestAllocations`,
+  `AllocationRequest_Reject` and `BatchedMarkersProxy_CreateMarkersV2`, all
+  bounded (the last was already gained by the small fixes alone). The
+  `--any-value` run at 5× did not finish in the sandbox (a run with the limits
+  fully lifted needed more than 13 GB for one package and was killed); in
+  `splice-amulet` alone it gained `UpdateExternalPartyConfigStates` and
+  `AmuletAllocation…Allocation_Cancel`, and the transfer group stayed dropped.
+
+So the build of this design would gain about +4 choices by default and leave
+the transfer dropped. The remaining `--any-value` drops for "more than 64
+paths" (49) and the budget (40) are almost all the transfer, the choices that
+exercise it, and the allocation and transfer-instruction flows on top of it.
+What would reach them is a different translation, not cheaper paths: one Quint
+`pure def` per Daml-LF definition, with an update as a function from state to
+(ok, result, state), so that the model grows with the code and not with its
+paths. That would be an issue of its own, starting with a spike on the
+transfer, if György takes it up.
+
+The four small fixes (rows 1, 3, 4 and 5) gave +1 by default and +2 with
+`--any-value` at today's limits, and are filed as #100.
+
+## The sharing design that was measured
 
 ### 1. Write a shared value once (the main change)
 
@@ -167,7 +209,7 @@ still meets the path cap after sharing (rows 4 and 5 counted fewer forks, but
 the choices that exercise the transfer meet the 64-path cap on their final
 paths: 21 transfer paths times their own).
 
-## Expected gain
+## Expected gain (before the outcome above)
 
 - The transfer: translated with `--any-value`, if the 21 paths fit the action
   size after sharing. Measured only up to the first size limit, see above.
@@ -178,7 +220,7 @@ paths: 21 transfer paths times their own).
   too large" or the budget for the same cause (`AdvanceOpenMiningRounds`
   writes 112 MB when its limits are raised). The build measures them.
 
-## Acceptance criteria for the build
+## Acceptance criteria a build would have had
 
 - Each val is written once and used by name. A test on a fixture (a value
   computed once and used in two guards and a create) checks that the model
