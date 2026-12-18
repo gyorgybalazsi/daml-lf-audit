@@ -273,3 +273,18 @@ trading app with `--with` import a few more templates (`GovernanceLock`,
 The models are smaller: splice-amulet's 4.2 MB become 3.4 MB by default
 (6.5 → 5.7 MB with `--any-value`), and splice-dso-governance's 9.0 MB become
 7.4 MB (13.4 → 11.8 MB).
+
+Writing an action's paths as a tree
+([#105](https://github.com/gyorgybalazsi/daml-lf-audit/issues/105), see
+[From the DAR to a Quint model](translation.md)) changes no count: 244 of
+369 by default and 257 of 369 with `--any-value`, the same paths, bounds and
+approximations. It changes the size. The 34 models together shrink from
+104.5 MB to 102.3 MB by default and from 178.9 MB to 161.0 MB with
+`--any-value`. An action with forks shrinks by up to half: by default
+`LockedAmulet_ExpireAmuletV2` falls from 0.12 to 0.06 MB, and with
+`--any-value` `Allocation_Cancel` from 1.4 to 0.9 MB. Merging (#27) already
+leaves most actions with one path, and the largest actions are single
+paths, for example `OTCTrade_Archive` and
+`OTCTrade_AllocationRequest_Archive` at 6.3 to 6.4 MB, which the tree does
+not touch. What makes those large is one value written out in full where
+it is used, which is a question for the next stage, not for the tree.
