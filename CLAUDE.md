@@ -67,8 +67,8 @@ where things run and on Splice are this project's own.
 - **`main` takes squash merges only.** Claude squash-merges a PR itself once its independent
   reviews are done, their findings are fixed and CI is green, then goes on to the next issue
   without waiting (György, standing since 2026-12-16, confirmed 2026-12-18). A squash merge
-  builds its body from the branch's commit messages, not the PR body, each subject `*`-prefixed, so every commit message reaches `main`, closing keywords
-  included. Write each one with care. A commit subject runs to about 70 characters, with no
+  builds its body from the branch's commit messages, not the PR body, each subject `*`-prefixed,
+  so every commit message reaches `main`, closing keywords included. Write each one with care. A commit subject runs to about 70 characters, with no
   `fix:`/`docs:` prefix.
 - A PR body is short: what changed and why, how it was tested, and what György should look at
   closely. No long change log, no restated code.
