@@ -3,13 +3,12 @@ module Joins where
 import DA.Action (foldlA)
 import DA.Foldable (forA_)
 
-data Item = Coin Decimal | Fee Decimal | Bad
+data Item = Coin Decimal | Skip
   deriving (Eq, Show)
 
 data Summary = Summary with
     total : Decimal
     first : Optional Decimal
-    fees : [Decimal]
   deriving (Eq, Show)
 
 template Desk
@@ -21,8 +20,9 @@ template Desk
     -- A loop of updates over a list of variants. Each element forks on its
     -- constructor; the branches return summaries whose fields differ in
     -- form: a Numeric literal against a computed amount, None against
-    -- Some, [] against a longer list. A Coin creates a note, so the fork
-    -- has effects (issue #46) and its branches name their own `val`s.
+    -- Some. A Coin creates a note, so the fork has effects (issue #46) and
+    -- its branches name their own `val`s. A Coin of 0.0 aborts, so one
+    -- path of that branch fails.
     nonconsuming choice Tally : ContractId TallyLog
       with
         items : [Item]
@@ -31,15 +31,15 @@ template Desk
         s <- foldlA
           (\acc item -> case item of
             Coin a -> do
+              assertMsg "a coin is positive" (a > 0.0)
               _ <- create Note with clerk; amount = a
               pure acc with
                 total = acc.total + a
                 first = case acc.first of
                   None -> Some a
                   Some f -> Some f
-            Fee a -> pure acc with fees = a :: acc.fees
-            Bad -> abort "bad item")
-          (Summary with total = 0.0; first = None; fees = [])
+            Skip -> pure acc)
+          (Summary with total = 0.0; first = None)
           items
         create TallyLog with clerk; items; summary = s
 
