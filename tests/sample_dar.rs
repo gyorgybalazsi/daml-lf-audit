@@ -1943,3 +1943,103 @@ fn text_functions_translate() {
         assert!(seen, "{inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
     }
 }
+
+fn joins_dar() -> PathBuf {
+    root().join("samples/joins/lfaudit-joins-1.0.0.dar")
+}
+
+/// Issue #87: forks whose branches return parts of different forms (a
+/// Numeric literal against a computed amount, `None` against `Some`, `[]`
+/// against a longer list) now merge. Desk.Tally (a `foldlA` over a list of
+/// variants) falls from 9 paths to 2, one per list length class; Desk.Build
+/// from 2 to 1, and because its list, built from a fetched note, is now one
+/// Quint expression of unknown length, the loop over it is bounded and the
+/// choice is listed so. Desk.Apply returns a function on both branches,
+/// which no Quint expression writes: its fork stays unmerged.
+#[test]
+fn joins_of_different_forms_merge_and_flag_lists() {
+    let dar = joins_dar();
+    let dar = dar.to_str().unwrap();
+    for mode in [None, Some("--any-value")] {
+        let with = |extra: Option<&str>| {
+            let mut args = vec!["quint", "--report"];
+            args.extend(mode);
+            args.extend(extra);
+            args.push(dar);
+            report(&args)
+        };
+        let merged = with(None);
+        assert_eq!(merged["dropped"], serde_json::json!([]), "{merged}");
+        assert_eq!(merged["approximated"], serde_json::json!([]), "{merged}");
+        assert_eq!(paths_of(&merged, "Desk.Tally"), Some(2), "{merged}");
+        assert_eq!(paths_of(&merged, "Desk.Build"), Some(1), "{merged}");
+        assert_eq!(paths_of(&merged, "Desk.Apply"), Some(2), "{merged}");
+        assert_eq!(
+            merged["bounded"],
+            serde_json::json!(["create TallyLog", "Desk.Tally", "Desk.Build"]),
+            "{merged}"
+        );
+        let unmerged = with(Some("--no-merge"));
+        assert_eq!(paths_of(&unmerged, "Desk.Tally"), Some(31), "{unmerged}");
+        assert_eq!(paths_of(&unmerged, "Desk.Build"), Some(2), "{unmerged}");
+        assert_eq!(paths_of(&unmerged, "Desk.Apply"), Some(2), "{unmerged}");
+        // Unmerged, Build's list keeps its length: nothing bounds it.
+        assert_eq!(unmerged["bounded"], serde_json::json!(["create TallyLog", "Desk.Tally"]), "{unmerged}");
+    }
+}
+
+/// Runs `samples/joins/props.qnt` on the joins model, merged or not, and
+/// returns whether each invariant held. Only when QUINT is set.
+fn joins_verdicts(quint: &[&str], tag: &str, no_merge: bool, invs: &[&str]) -> Vec<bool> {
+    let dir = root().join("target/joins-test").join(tag);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root().join("samples/joins/props.qnt"), dir.join("props.qnt")).unwrap();
+    let (dar, out) = (joins_dar(), dir.join("joins.qnt"));
+    let mut args = vec!["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
+    if no_merge {
+        args.push("--no-merge");
+    }
+    assert_eq!(run(&args).0, 0);
+    invs.iter()
+        .map(|inv| {
+            let out = Command::new(quint[0])
+                .args(&quint[1..])
+                .current_dir(&dir)
+                .args(["run", "props.qnt", "--main=props"])
+                .arg(format!("--invariant={inv}"))
+                .args(["--max-steps=6", "--max-samples=20000", "--backend=typescript", "--seed=7"])
+                .output()
+                .unwrap();
+            let r = String::from_utf8_lossy(&out.stdout).into_owned();
+            let held = r.contains("[ok] No violation found");
+            assert!(held || r.contains(&format!("❌ {inv}")), "{inv}: {r}");
+            held
+        })
+        .collect()
+}
+
+/// Issue #87: the merged model computes what Daml does (tallyOk, buildOk
+/// and applyOk restate the Daml over the logs and hold), every branch is
+/// reachable (each no* witness is violated, including a Build that makes
+/// the longest list), and the verdicts equal the unmerged model's.
+#[test]
+fn joined_values_keep_daml_results_and_every_branch() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let invs = [
+        "tallyOk",
+        "buildOk",
+        "applyOk",
+        "noCoinAndSkip",
+        "noTwoCoins",
+        "noFullBuild",
+        "noEmptyBuild",
+        "noApplyA",
+    ];
+    let want = [true, true, true, false, false, false, false, false];
+    assert_eq!(joins_verdicts(&quint, "merged", false, &invs), want, "{invs:?}");
+    assert_eq!(joins_verdicts(&quint, "unmerged", true, &invs), want, "{invs:?}");
+}

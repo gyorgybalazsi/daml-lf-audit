@@ -22,7 +22,7 @@ module props {
   val applied: Set[ApplyLog] = newOf(ApplyLog_acs, prev_ApplyLog_acs, "Desk.Apply")
 
   // Daml's fold, restated: a Coin adds to the total and is the first amount
-  // if none is yet; a Fee goes to the front of the fees.
+  // if none is yet; a Skip changes nothing.
   pure def expected(items: List[Item]): { total: int, first: Set[int] } =
     items.foldl({ total: 0, first: Set() }, (acc, it) => match it {
       | Item_Coin(x) => { total: acc.total + x, first: if (acc.first == Set()) Set(x) else acc.first }
