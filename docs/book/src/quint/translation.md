@@ -86,7 +86,7 @@ at Int64, Numeric, Date and Timestamp, Quint ints, as Quint's own comparison,
 whatever the operands are (a field of an updated record, say); at any other
 type, a type variable included, only when both operands are known values, and
 otherwise the result is unknown (dropped by default, approximated with
-`--any-value`), apart from parties and text.
+`--any-value`). Parties and text are the exception, ranked as below.
 Quint cannot order strings, so parties and text compare by their rank in
 `STR_RANK`, in a sort and, since
 [#71](https://github.com/gyorgybalazsi/daml-lf-audit/issues/71), by default
