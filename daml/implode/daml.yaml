@@ -1,0 +1,9 @@
+# Daml written for the lfaudit tests of issue #109: IMPLODE_TEXT on a list
+# of known texts, and on a list with an unknown text.
+sdk-version: 3.7.1
+name: lfaudit-implode
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib

@@ -1,0 +1,39 @@
+module Implode where
+
+import DA.Text qualified as T
+
+template Desk
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+    -- Known texts: the tag is "lot-7/3", and "a, b, c" from intercalate.
+    -- The check holds, so the choice has one path and stores both texts.
+    nonconsuming choice Stamp : ContractId StampLog
+      with
+        n : Int
+      controller clerk
+      do
+        let tag = T.implode ["lot-", "7", "/", show (3 : Int)]
+            list = T.intercalate ", " ["a", "b", "c"]
+            empty = T.implode []
+        assertMsg "tag" (tag == "lot-7/3" && empty == "")
+        create StampLog with clerk; tag; list; n
+
+    -- An unknown text in the list: a concatenation Quint cannot write.
+    nonconsuming choice Label : ContractId StampLog
+      with
+        name : Text
+      controller clerk
+      do
+        create StampLog with clerk; tag = T.implode ["lot-", name]; list = ""; n = 0
+
+template StampLog
+  with
+    clerk : Party
+    tag : Text
+    list : Text
+    n : Int
+  where
+    signatory clerk

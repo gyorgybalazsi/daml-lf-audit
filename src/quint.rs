@@ -892,7 +892,8 @@ fn arity(b: BF) -> Option<usize> {
         | BF::UnixDaysToDate
         | BF::GenmapSize
         | BF::TextmapSize
-        | BF::ExplodeText => 1,
+        | BF::ExplodeText
+        | BF::ImplodeText => 1,
         BF::Trace
         | BF::Equal
         | BF::Less
@@ -2646,6 +2647,30 @@ impl<'w, 'a> Ev<'w, 'a> {
                     Err(e) => V::Opaque(e),
                 },
             },
+            // IMPLODE_TEXT: the texts of a known list, concatenated. A
+            // symbolic element is a concatenation Quint cannot write, as
+            // for APPEND_TEXT; so is a list of unknown length.
+            BF::ImplodeText => {
+                let mut out = String::new();
+                let mut l = vs[0].clone();
+                loop {
+                    match l {
+                        V::Nil => break Text(out),
+                        V::Cons(h, t) => match self.force(&h) {
+                            Text(x) => {
+                                out.push_str(&x);
+                                l = self.force(&t);
+                            }
+                            V::Fail(e) => break V::Fail(e),
+                            V::Opaque(e) => break V::Opaque(e),
+                            _ => break V::Opaque("text concatenation of symbolic text".into()),
+                        },
+                        V::Fail(e) => break V::Fail(e),
+                        V::Opaque(e) => break V::Opaque(e),
+                        _ => break V::Opaque("text concatenation of symbolic text".into()),
+                    }
+                }
+            }
             BF::AppendText => match (&vs[0], &vs[1]) {
                 (Text(x), Text(y)) => Text(format!("{x}{y}")),
                 _ => V::Opaque("text concatenation of symbolic text".into()),
