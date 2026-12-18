@@ -36,7 +36,7 @@ use crate::archive::LoadedPackage;
 use crate::audit::World;
 use crate::proto::daml_lf_2::{self as lf, BuiltinFunction as BF};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::rc::Rc;
 
@@ -44,6 +44,14 @@ type P<'a> = &'a LoadedPackage;
 
 /// Limits that keep the translation of one action small.
 const MAX_EXPR: usize = 20_000;
+/// The longest argument of a `pure def` call (issue #104): a longer one is
+/// passed by inlining the call, as before.
+const MAX_DEF_ARG: usize = 4_000;
+/// The evaluation steps a `pure def`'s body may take (issue #104), out
+/// of the action's `FUEL`.
+const DEF_FUEL: u64 = 20_000;
+/// The shortest body (in characters) written as a `pure def`.
+const MIN_DEF_BODY: usize = 200;
 const MAX_PATHS: usize = 64;
 /// Evaluation steps per action.
 const FUEL: u64 = 200_000;
@@ -1378,6 +1386,19 @@ struct Ev<'w, 'a> {
     /// Set once a sort helper is used: the helpers are written into the
     /// module then.
     helpers: Cell<bool>,
+    /// Issue #104: whether calls of the package's own functions become
+    /// calls of Quint `pure def`s (false is `--no-defs`).
+    defs: bool,
+    /// Each function and instantiation tried as a `pure def` (see
+    /// `pure_def`): its def's name, or `None` when its body cannot be one.
+    pd_memo: RefCell<HashMap<String, Option<String>>>,
+    /// The defs whose bodies are being evaluated now, one inside another:
+    /// a recursive call is inlined.
+    pd_busy: RefCell<HashSet<String>>,
+    /// The defs, as Quint, written into the module.
+    pd_text: RefCell<Vec<String>>,
+    /// The number of the next def's name.
+    pd_next: Cell<usize>,
     /// Set when the current action called a sort helper.
     sorted: Cell<bool>,
     /// Set when the current action looked up a symbolic text's code points
@@ -1745,8 +1766,15 @@ impl<'w, 'a> Ev<'w, 'a> {
                 p.id(x.enum_con_interned_str),
             ),
             S::App(a) => {
+                let mut done = None;
+                if self.defs {
+                    match self.pure_def(p, env, a) {
+                        Ok(r) => return r,
+                        Err(xs) => done = xs,
+                    }
+                }
                 let f = ev(&a.fun);
-                let args = a.args.iter().map(|x| Th::todo(p, env, x)).collect();
+                let args = done.unwrap_or_else(|| a.args.iter().map(|x| Th::todo(p, env, x)).collect());
                 self.apply(f, args)
             }
             S::TyApp(a) => {
@@ -1958,6 +1986,177 @@ impl<'w, 'a> Ev<'w, 'a> {
             }),
             _ => V::Opaque("record update of a non-record".into()),
         })
+    }
+
+    /// Issue #104: a call of one of the package's own functions (not
+    /// daml-stdlib's or daml-prim's, which have summaries or run as before)
+    /// as a call of a Quint `pure def`, written once for each function and
+    /// instantiation. The def's body is the function's result on symbolic
+    /// parameters, so it is used only where that result is exact: the body
+    /// evaluates to a Quint expression without changing anything the
+    /// current action records (an unknown value, a bound list, a sort,
+    /// an exploded text, the ledger time). Every argument must be data Quint
+    /// can write, and at least one not fully known; a call on known values
+    /// is evaluated as before, so the evaluator still computes it. `Err`
+    /// means the call is evaluated as before, with the arguments evaluated
+    /// so far, if any.
+    #[allow(clippy::type_complexity)]
+    fn pure_def(&self, p: P<'a>, env: &Env<'a>, a: &'a lf::expr::App) -> Result<V<'a>, Option<Vec<Th<'a>>>> {
+        use lf::expr::Sum as S;
+        let fun = a.fun.as_deref().ok_or(None)?;
+        let mut head = p.expr(fun);
+        let mut types: &'a [lf::Type] = &[];
+        if let Some(S::TyApp(t)) = &head.sum {
+            types = &t.types;
+            head = p.expr(t.expr.as_deref().ok_or(None)?);
+        }
+        let Some(S::Val(v)) = &head.sum else { return Err(None) };
+        let key = p.value_ref(v).absolute(&p.id);
+        if key.1.starts_with("DA.") || key.1.starts_with("GHC.") || is_sorting(&key) || native_name(&key).is_some() {
+            return Err(None);
+        }
+        // What the compiler writes for a template (`$csignatory`,
+        // `$cobserver`, `$censure`, `$carchive`, and their
+        // specialisations) stays inlined: the authorization checks read
+        // the parties it computes.
+        if key.2.contains("$c") {
+            return Err(None);
+        }
+        // What the body's value depends on besides the function: the
+        // types it is applied to, as bound here, and the evaluator's modes.
+        let sub = if types.is_empty() { HashMap::new() } else { self.ty_sub(env) };
+        let tys: Vec<String> = types.iter().map(|t| format!("{:?}", self.qty(p, t, &sub, 0))).collect();
+        let mk = format!(
+            "{:?}|{}|{}|{}|{}|{}",
+            key,
+            tys.join(","),
+            a.args.len(),
+            self.no_sort.get(),
+            self.in_cmp.get() > 0,
+            self.unknown_folds.borrow().is_empty()
+        );
+        if self.pd_busy.borrow().contains(&mk) || matches!(self.pd_memo.borrow().get(&mk), Some(None)) {
+            return Err(None);
+        }
+        let mut done = Vec::new();
+        let mut qs = Vec::new();
+        let mut known = true;
+        for x in &a.args {
+            let v = self.eval(p, env, x);
+            let q = match self.qv(v.clone()) {
+                Ok(Some(q)) if q.len() <= MAX_DEF_ARG => Some(q),
+                _ => None,
+            };
+            known = known && self.known(&v);
+            done.push(Th::done(v));
+            match q {
+                Some(q) => qs.push(q),
+                None => {
+                    let rest = a.args[done.len()..].iter().map(|x| Th::todo(p, env, x));
+                    return Err(Some(done.into_iter().chain(rest).collect()));
+                }
+            }
+        }
+        if known {
+            return Err(Some(done));
+        }
+        let cached = self.pd_memo.borrow().get(&mk).cloned().flatten();
+        let name = match cached {
+            Some(n) => n,
+            None => {
+                self.pd_next.set(self.pd_next.get() + 1);
+                let n = format!(
+                    "pd{}_{}",
+                    self.pd_next.get(),
+                    key.2.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>()
+                );
+                let mark = (
+                    self.uses_now.get(),
+                    self.any_bools.borrow().len(),
+                    self.approx.borrow().len(),
+                    self.bounded.get(),
+                    self.sorted.get(),
+                    self.exploded.get(),
+                );
+                let fresh = self.fresh.get();
+                // The body starts from nothing recorded, so that it shows
+                // what it records itself.
+                self.uses_now.set(false);
+                self.bounded.set(false);
+                self.sorted.set(false);
+                self.exploded.set(false);
+                let params: Vec<String> = (0..a.args.len()).map(|i| format!("{n}_p{i}")).collect();
+                // The body gets a budget of its own, out of the action's:
+                // a function cheap on known values can be costly on
+                // symbolic ones, and is then inlined.
+                let fuel = self.fuel.get();
+                let cap = fuel.min(DEF_FUEL);
+                self.fuel.set(cap);
+                self.pd_busy.borrow_mut().insert(mk.clone());
+                let f = self.eval(p, env, fun);
+                let r = self.apply(f, params.iter().map(|x| Th::done(V::Q(x.clone()))).collect());
+                let body = self.qv(r);
+                self.pd_busy.borrow_mut().remove(&mk);
+                let spent = self.fuel.get() == 0;
+                self.fuel.set(fuel - (cap - self.fuel.get()));
+                if spent {
+                    // A global forced when the budget ran out holds no
+                    // value.
+                    self.globals.borrow_mut().clear();
+                }
+                let same = (mark.1, mark.2, false, false, false, false)
+                    == (
+                        self.any_bools.borrow().len(),
+                        self.approx.borrow().len(),
+                        self.uses_now.get(),
+                        self.bounded.get(),
+                        self.sorted.get(),
+                        self.exploded.get(),
+                    );
+                // Back to what the action recorded before; on a failure the
+                // inlined call records what it records.
+                self.uses_now.set(mark.0);
+                self.any_bools.borrow_mut().truncate(mark.1);
+                self.approx.borrow_mut().truncate(mark.2);
+                self.bounded.set(mark.3);
+                self.sorted.set(mark.4);
+                self.exploded.set(mark.5);
+                match body {
+                    // A body no longer than a call stays inlined: a def
+                    // would only add a name to read through.
+                    Ok(Some(b)) if same && b.len() > MIN_DEF_BODY => {
+                        self.pd_text.borrow_mut().push(format!("  pure def {n}({}) = {b}", params.join(", ")));
+                        self.pd_memo.borrow_mut().insert(mk, Some(n.clone()));
+                        n
+                    }
+                    // The action's own budget ran out: another action may
+                    // still write the def.
+                    _ if spent && cap == fuel => {
+                        self.fresh.set(fresh);
+                        return Err(Some(done));
+                    }
+                    _ => {
+                        self.pd_memo.borrow_mut().insert(mk, None);
+                        // Nothing the body named is written.
+                        self.fresh.set(fresh);
+                        return Err(Some(done));
+                    }
+                }
+            }
+        };
+        Ok(V::Q(format!("{name}({})", qs.join(", "))))
+    }
+
+    /// Whether `v` is fully known: no part of it is a Quint expression or
+    /// an unknown value.
+    fn known(&self, v: &V<'a>) -> bool {
+        match v {
+            V::Int(_) | V::Num(..) | V::Text(_) | V::Bool(_) | V::Unit | V::Enum(..) | V::Nil | V::None_ => true,
+            V::Rec(fs) => fs.iter().all(|(_, t)| self.known(&self.force(t))),
+            V::Variant(_, _, t) | V::Some_(t) => self.known(&self.force(t)),
+            V::Cons(h, t) => self.known(&self.force(h)) && self.known(&self.force(t)),
+            _ => false,
+        }
     }
 
     fn apply(&self, f: V<'a>, args: Vec<Th<'a>>) -> V<'a> {
@@ -4466,6 +4665,9 @@ pub struct Options {
     /// `--max-list N`: every list bound (issue #54); `None` keeps the
     /// defaults.
     pub max_list: Option<usize>,
+    /// Write calls of the package's own functions as calls of Quint
+    /// `pure def`s (issue #104); false is `--no-defs`.
+    pub defs: bool,
 }
 
 pub struct Output {
@@ -4862,6 +5064,11 @@ fn generate_with<'a>(
         unknown_folds: RefCell::new(Vec::new()),
         in_cmp: Cell::new(0),
         helpers: Cell::new(false),
+        defs: opts.defs,
+        pd_memo: RefCell::new(HashMap::new()),
+        pd_busy: RefCell::new(HashSet::new()),
+        pd_text: RefCell::new(Vec::new()),
+        pd_next: Cell::new(0),
         sorted: Cell::new(false),
         exploded: Cell::new(false),
         no_sort: Cell::new(false),
@@ -5531,6 +5738,14 @@ fn generate_with<'a>(
         s.push_str(&map_helpers());
         for (n, (_, lt)) in g.ev.key_lts.borrow().iter() {
             let _ = writeln!(s, "  pure def daKeyLt{n}(a, b) = {lt}");
+        }
+        s.push('\n');
+    }
+    // The package's own functions (issue #104).
+    if !g.ev.pd_text.borrow().is_empty() {
+        for d in g.ev.pd_text.borrow().iter() {
+            s.push_str(d);
+            s.push('\n');
         }
         s.push('\n');
     }

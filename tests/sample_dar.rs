@@ -1811,7 +1811,9 @@ fn map_order_choices_translate() {
 /// Issue #74: Quint's verdicts on the maporder fixture
 /// (samples/maporder/props.qnt). `asDaml` checks every Book choice's result
 /// against Daml's key order; the witnesses show that the runs reach lists
-/// where Quint's own set order differs from Daml's.
+/// where Quint's own set order differs from Daml's. Issue #104: the same
+/// verdicts with the package's own functions written as `pure def`s (the
+/// default) and inlined (`--no-defs`).
 #[test]
 fn map_order_matches_daml() {
     let Ok(quint) = std::env::var("QUINT") else {
@@ -1823,19 +1825,25 @@ fn map_order_matches_daml() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(root().join("samples/maporder/props.qnt"), dir.join("props.qnt")).unwrap();
     let (dar, out) = (maporder_dar(), dir.join("maporder.qnt"));
-    assert_eq!(run(&["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()]).0, 0);
-    for (inv, holds) in [("asDaml", true), ("noBothSides", false), ("noMixedLegs", false)] {
-        let out = Command::new(quint[0])
-            .args(&quint[1..])
-            .current_dir(&dir)
-            .args(["run", "props.qnt", "--main=props", "--step=bookStep"])
-            .arg(format!("--invariant={inv}"))
-            .args(["--max-samples=300", "--max-steps=20", "--backend=typescript", "--seed=7"])
-            .output()
-            .unwrap();
-        let r = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(r.contains("[ok] No violation found"), holds, "{inv}: {r}");
-        assert!(holds || r.contains("[violation]"), "{inv}: {r}");
+    for flags in [&[][..], &["--no-defs"][..]] {
+        let mut args = vec!["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
+        args.extend(flags);
+        assert_eq!(run(&args).0, 0);
+        let qnt = std::fs::read_to_string(&out).unwrap();
+        assert_eq!(qnt.contains("  pure def pd"), flags.is_empty(), "{flags:?}");
+        for (inv, holds) in [("asDaml", true), ("noBothSides", false), ("noMixedLegs", false)] {
+            let out = Command::new(quint[0])
+                .args(&quint[1..])
+                .current_dir(&dir)
+                .args(["run", "props.qnt", "--main=props", "--step=bookStep"])
+                .arg(format!("--invariant={inv}"))
+                .args(["--max-samples=300", "--max-steps=20", "--backend=typescript", "--seed=7"])
+                .output()
+                .unwrap();
+            let r = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(r.contains("[ok] No violation found"), holds, "{inv} {flags:?}: {r}");
+            assert!(holds || r.contains("[violation]"), "{inv} {flags:?}: {r}");
+        }
     }
 }
 

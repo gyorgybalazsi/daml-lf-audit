@@ -84,6 +84,12 @@ enum Cmd {
         /// transactions, up to the ids of new contracts).
         #[arg(long)]
         no_merge: bool,
+        /// Inline every call of the package's own functions, instead of
+        /// writing calls on values that are not all known as calls of Quint
+        /// `pure def`s (for comparing models: both should allow the same
+        /// transactions).
+        #[arg(long)]
+        no_defs: bool,
         /// Further DARs whose templates may implement the main package's
         /// interfaces (or interfaces it uses). Their templates join the
         /// model only as implementers and as templates those choices use.
@@ -334,6 +340,7 @@ fn main() -> Result<()> {
             multi_party,
             any_value,
             no_merge,
+            no_defs,
             with,
             max_list,
             out,
@@ -380,6 +387,7 @@ fn main() -> Result<()> {
                             with: with_names.clone(),
                             merge_paths: !no_merge,
                             max_list: max_list.map(usize::from),
+                            defs: !no_defs,
                         },
                     )
                     .map(|o| {
@@ -390,6 +398,7 @@ fn main() -> Result<()> {
                             "package_id": main.id,
                             "any_value": any_value,
                             "merge_paths": !no_merge,
+                            "pure_defs": !no_defs,
                             "with": with_names,
                             "list_bounds": {
                                 "symbolic": b.symbolic,
