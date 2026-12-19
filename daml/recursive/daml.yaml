@@ -1,0 +1,9 @@
+# Daml written for the lfaudit tests of issue #113: a recursive variant,
+# unfolded one level in the Quint model.
+sdk-version: 3.7.1
+name: lfaudit-recursive
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib

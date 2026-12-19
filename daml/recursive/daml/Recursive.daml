@@ -1,0 +1,68 @@
+module Recursive where
+
+import DA.TextMap qualified as TM
+
+-- A recursive value, shaped like Splice's AnyValue: a list holds more
+-- values of the same type.
+data Val
+  = VInt Int
+  | VText Text
+  | VParty Party
+  | VList [Val]
+  deriving (Eq, Show)
+
+-- A context of named values, as Splice passes one with each choice.
+template Desk
+  with
+    clerk : Party
+    context : TM.TextMap Val
+  where
+    signatory clerk
+
+    -- A case on a value of the type: the beneficiary is the party stored
+    -- under "to". The model unfolds the type one level, so this translates
+    -- exactly in both modes.
+    nonconsuming choice Pay : ContractId Slip
+      with
+        amount : Int
+      controller clerk
+      do
+        case TM.lookup "to" context of
+          Some (VParty to) -> create Slip with clerk; to; amount
+          _ -> abort "no beneficiary"
+
+    -- Reads inside a list: the elements are values of the type itself,
+    -- which the model leaves unknown. Dropped by default, approximated
+    -- with --any-value.
+    nonconsuming choice First : ContractId Slip
+      controller clerk
+      do
+        case TM.lookup "to" context of
+          Some (VList (VParty to :: _)) -> create Slip with clerk; to; amount = 1
+          _ -> abort "no list"
+
+    -- Builds a list of values: a payload the model cannot write, refused.
+    choice Wrap : ContractId Desk
+      controller clerk
+      do
+        create this with context = TM.insert "all" (VList [VInt 1]) context
+
+    -- Compares two values of the type: the model cannot tell two lists
+    -- apart, so the comparison is refused unless both values are known.
+    nonconsuming choice Same : ContractId Slip
+      with
+        other : Val
+      controller clerk
+      do
+        case TM.lookup "to" context of
+          Some v | v == other -> create Slip with clerk; to = clerk; amount = 2
+          _ -> abort "different"
+
+template Slip
+  with
+    clerk : Party
+    to : Party
+    amount : Int
+  where
+    signatory clerk
+    observer to

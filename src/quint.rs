@@ -981,6 +981,9 @@ struct Types {
     reserved: Vec<String>,
     uses_time: bool,
     recursive: HashMap<Key, bool>,
+    /// Recursive variants whose constructors are being translated: inside
+    /// them the type is `Abstract` (unfolded one level, issue #24).
+    unfolding: std::collections::HashSet<Key>,
 }
 
 impl Types {
@@ -1227,7 +1230,15 @@ impl<'w, 'a> Ev<'w, 'a> {
     fn qty_con(&self, key: &Key, args: Vec<QTy>, depth: u32) -> Result<QTy, String> {
         use lf::def_data_type::DataCons as D;
         if self.is_recursive(key) {
-            return Ok(QTy::Abstract(ident(&key.2)));
+            let variant = matches!(
+                self.w.data_type_by_key(key).and_then(|(_, dt)| dt.data_cons.as_ref()),
+                Some(D::Variant(_))
+            );
+            if !variant || self.types.borrow().unfolding.contains(key) {
+                return Ok(QTy::Abstract(ident(&key.2)));
+            }
+            let i = self.named(key)?;
+            return Ok(QTy::Named(i, args));
         }
         let (owner, dt) = self
             .w
@@ -1274,9 +1285,6 @@ impl<'w, 'a> Ev<'w, 'a> {
     /// The Quint sum type for a Daml variant or enum, declared on first use.
     fn named(&self, key: &Key) -> Result<usize, String> {
         use lf::def_data_type::DataCons as D;
-        if self.is_recursive(key) {
-            return Err(format!("recursive data type {}", key.2));
-        }
         if let Some(r) = self.types.borrow().by_key.get(key) {
             return match r {
                 Ok(i) if self.types.borrow().decls[*i].is_none() => {
@@ -1305,6 +1313,10 @@ impl<'w, 'a> Ev<'w, 'a> {
             .iter()
             .map(|n| (n.clone(), QTy::Var(tyvar(n))))
             .collect();
+        let rec = self.is_recursive(key);
+        if rec {
+            self.types.borrow_mut().unfolding.insert(key.clone());
+        }
         let ctors: Result<Vec<(String, QTy)>, String> = match dt.data_cons.as_ref() {
             Some(D::Variant(v)) => v
                 .fields
@@ -1325,6 +1337,9 @@ impl<'w, 'a> Ev<'w, 'a> {
             _ => Err("not a variant".into()),
         };
         let mut ty = self.types.borrow_mut();
+        if rec {
+            ty.unfolding.remove(key);
+        }
         match ctors {
             Ok(ctors) => {
                 let base = ident(key.2.rsplit('.').next().unwrap_or(&key.2));
@@ -1350,6 +1365,18 @@ impl<'w, 'a> Ev<'w, 'a> {
                 Err(e)
             }
         }
+    }
+}
+
+/// Whether a type holds a recursive type's placeholder.
+fn has_abstract(t: &QTy) -> bool {
+    match t {
+        QTy::Abstract(_) => true,
+        QTy::List(x) | QTy::Opt(x) => has_abstract(x),
+        QTy::Map(k, v) => has_abstract(k) || has_abstract(v),
+        QTy::Rec(fs) => fs.iter().any(|(_, t)| has_abstract(t)),
+        QTy::Named(_, args) => args.iter().any(has_abstract),
+        _ => false,
     }
 }
 
@@ -1514,6 +1541,9 @@ impl<'w, 'a> Ev<'w, 'a> {
         let key = key.as_ref().ok_or("variant of an unknown type")?;
         let i = self.named(key)?;
         let ty = self.types.borrow();
+        if arg.is_some() && ty.decl(i).ctors.iter().any(|(c, t)| c == con && has_abstract(t)) {
+            return Err(format!("recursive data type {}", key.2));
+        }
         let unit = ty
             .decl(i)
             .ctors
@@ -3379,13 +3409,14 @@ impl<'w, 'a> Ev<'w, 'a> {
                         Ok(i) => i,
                         Err(e) => return V::Opaque(e),
                     };
-                    let (c, unit, total) = {
+                    let (c, unit, total, abs) = {
                         let ty = self.types.borrow();
                         let d = ty.decl(i);
                         (
                             ty.ctor(i, &con),
                             d.ctors.iter().any(|(n, t)| *n == con && *t == QTy::Unit),
                             d.ctors.len(),
+                            d.ctors.iter().any(|(n, t)| *n == con && has_abstract(t)),
                         )
                     };
                     ctor_total = total;
@@ -3394,6 +3425,10 @@ impl<'w, 'a> Ev<'w, 'a> {
                     }
                     let (pat, get) = if unit {
                         (c.clone(), V::Unit)
+                    } else if abs {
+                        // A payload that holds the recursive type itself
+                        // (issue #24): its contents are unknown.
+                        (format!("{c}(_)"), V::Opaque(format!("recursive data type {}", key.2)))
                     } else {
                         let v = self.fresh("m");
                         (
