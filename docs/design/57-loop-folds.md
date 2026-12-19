@@ -19,68 +19,110 @@ noted there.
 
 **Ceiling.** A fold runs the loop's step once, on a symbolic element. Its
 path and budget cost is about that of an unrolled loop of one element. So
-cutting every update loop over a symbolic list to one element gives an upper
-bound on what folding can gain. The scratch switch `LOOP1` sets the
+cutting every update loop over a symbolic list to one element gives an
+estimate of what folding can gain. The scratch switch `LOOP1` sets the
 unrolling depth of `Ev::fold`'s symbolic-tail case (the loop this design
-folds) to `min(1, lists.symbolic)` and changes nothing else. Splice, main at
-52cc3b6, 34 packages, each run with every other package as `--with`:
+folds) to `min(1, lists.symbolic)` and changes nothing else. The
+measurement ran on Splice at main 52cc3b6, over 34 packages, each run with
+every other package as `--with`. The counting script finds 370 business
+choices, the book 369.
 
 | | Default | `--any-value` |
 |---|---|---|
-| Business choices today | 244 / 369 | 263 / 369 |
+| Business choices today | 244 / 370 | 263 / 370 |
 | With `LOOP1` | 249 (+5) | 273 (+10) |
 | Actions over 64 paths, today → `LOOP1` | 15 → 0 | 21 → 2 |
 | Actions out of budget, today → `LOOP1` | 23 → 19 | 90 → 85 |
 
-(The last two rows count actions, with each interface copy counted
-separately.)
+The last two rows count actions, with each interface copy counted
+separately, each under the first drop reason any package's run gives it.
+Counted instead as "dropped for paths in any run", `--any-value` goes from
+28 to 10: the ANS and Subscription payment choices,
+`DsoRules_CollectEntryRenewalPayment` and
+`ExternalPartyAmuletRules_ExpireAmuletAllocationsV2`. Default mode gives
+15 → 0 either way.
 
-So update loops cause almost every path-limit drop left. But most of those
-choices then stop at another limit: the budget, `recursive data type
-AnyValue` (the test tokens, #54/#55), `application of a non-function` (#81),
-or the size limits. The choices `LOOP1` gains:
+So in default mode update loops cause every path-limit drop left, and with
+`--any-value` most of them. But most of those choices then stop at another
+limit:
 
-- **Both modes:** `AmuletRules_ConvertFeaturedAppActivityMarkers` and its
-  `DsoRules` copy, `TokenRules` `AllocationFactory_Allocate` and
-  `TransferFactory_Transfer` (splice-test-token-v1, a test token, see #55),
-  `OTCTrade` `AllocationRequest_Reject`, and
-  `DsoRules_SetSynchronizerNodeConfig`.
-- **`--any-value` only:** `AmuletRules_Amulet_ExpireTransferInstructions`,
-  `ExternalPartyAmuletRules_ExpireAmuletAllocations` and its `DsoRules`
-  copy, `AllocationRequestV2` `Accept` and `Reject`, and
-  `MintingDelegation_AssignAndMint`.
+- `text concatenation of symbolic text`: 26 business choices with `LOOP1` by
+  default, 22 today;
+- `recursive data type AnyValue` (#24): 25;
+- `update over a list of unknown length` (#54's rule): 19, 17 today;
+- the budget (#34): 19;
+- the size limits (`expression too large` 4 → 9, `translation too large`
+  4 → 7);
+- with `--any-value`, `application of a non-function` (#81).
+
+The business choices `LOOP1` adds to the count:
+
+- **Both modes (+5):** `AmuletRules_ConvertFeaturedAppActivityMarkers`,
+  `DsoRules_AmuletRules_ConvertFeaturedAppActivityMarkers` (a DsoRules
+  choice that exercises it), `DsoRules_SetSynchronizerNodeConfig`, and
+  `AllocationFactory_Allocate` and `TransferFactory_Transfer`. The last two
+  count only through `TokenRules` in splice-test-token-v1, a token-standard
+  example package (#55).
+- **`--any-value` only (+5 more):** `ExternalPartyAmuletRules_ExpireAmuletAllocations`,
+  `DsoRules_ExpireAmuletAllocations`, `MintingDelegation_AssignAndMint`, and
+  `AllocationRequestV2`'s `AllocationRequest_Accept` and `_Reject`. The last
+  two translate only in splice-token-test-trading-app-v2, an example package
+  too.
+
+Without the example packages the ceiling is therefore about +3 by default
+and +6 with `--any-value`.
 
 The Amulet transfer itself (`ExternalPartyAmuletRules`'
-`TransferFactory_Transfer`) is not among them. With `LOOP1` it still stops
-at `recursive data type AnyValue` (`--with` loads the test token as an
-implementer).
+`TransferFactory_Transfer`) is not among the gains. With `LOOP1` its two
+interface copies still stop at `recursive data type AnyValue` (#24) by
+default. That does not depend on the test packages: the same happens with
+them left out of `--with`. With `--any-value` the V1 copy stops at
+`application of a non-function` (#81) and the V2 copy at `AnyValue`.
 
-**A ceiling, not a prediction.** The fold of this design takes only a step
-that merges into one path and has no `nondet`. With `--any-value` most of
-these steps choose an unknown value, so a fold covers fewer of them than
-`LOOP1`. Since #100, a merged fork is one `val`, which makes one-path steps
-more common than on 2026-12-17. Since #104, a step that calls a definition
-writes it as a `pure def`, which a fold's lambda can call.
+**An estimate, not a strict bound.** `LOOP1` still writes two branches per
+loop (lengths 0 and 1), where a fold writes one path. So a fold can gain
+more where several loops multiply their paths, or where the step written
+twice passes a size limit. It can also gain less. `LOOP1` shortens loops
+that a fold leaves unrolled:
+
+- a step with a `nondet` (with `--any-value` most of these steps choose an
+  unknown value);
+- a step with more than one path after merging;
+- a step whose marker does not run exactly once;
+- a step with effects on both sides of the marker;
+- a step whose value does not translate (`to_q`);
+- a loop whose result is used in a pure context;
+- a pure step that can fail (the probe gives "a fold step that can fail").
+
+Since #100 a merged fork is one `val`, which makes one-path steps more
+common than on 2026-12-17. Since #104 a step that calls a definition writes
+that call as a `pure def`, which a fold's lambda can call.
 
 **Cost.** The build is large and high risk. It changes the meaning given to
 `mapA_`, `forA_`, `mapA`, `forA`, `foldlA` and `foldrA` over a symbolic
-list. It adds a symbolic `nextCid` base and a new update value. It needs a
-new fixture built on the Mac, and two reviewers. The 2026-12-17 sizing was
-about a day of work.
+list. It adds a symbolic `nextCid` base and two new update values,
+`V::Loop` and `V::LoopRest`. It needs a new fixture built on the Mac and two
+reviewers.
 
 **The choice for György.**
 
-1. **Build it** as designed below: at most +5 by default and +10 with
-   `--any-value`, and lists longer than 4 become checkable (criterion 4).
-2. **Park it again** and work on the walls behind it first: the test-token
-   `AnyValue` (#55, which decides whether the test packages count at all),
-   `application of a non-function` (#81, 10 drops with `--any-value`) and the
-   budget (#34). Each of these also caps what a fold can gain.
+1. **Build it** as designed below. Gain: at most about +5 by default and +10
+   with `--any-value` (+3 and +6 without the example packages). Lists longer
+   than 4 also become checkable (criterion 4).
+2. **Park it again** and first work on the walls behind it:
+   - `recursive data type AnyValue` (#24);
+   - `text concatenation` and `update over a list of unknown length`;
+   - the budget (#34);
+   - `application of a non-function` (#81, 10 business choices with
+     `--any-value`).
 
-Recommended: **2**. The ceiling is small. Two of the five default-mode
-gains are the test token, which #55 may take out of the count. The walls in option 2
-stop more choices than the loops do. This doc then merges as the record of
-the measurement, with #57 left open.
+   Each of these also caps what a fold can gain.
+
+Recommended: **2**. The ceiling is small, and four of its ten
+`--any-value` gains are example packages that #55 may take out of the
+count. The walls in option 2 stop more choices than the loops do. If György
+picks 2, this doc merges as the record of the measurement, and #57 stays
+open.
 
 ## Problem
 
@@ -102,8 +144,9 @@ paths, not in Quint:
 - **Each length is a path.** A loop up to 4 elements gives 5 paths. A fork
   inside the step that #27 and #46 cannot merge doubles the paths of every
   element, so a loop of 4 elements with one such fork gives 1 + 2 + 4 + 8 + 16
-  = 31 paths. A choice over 64 paths is dropped, and on Splice that is the
-  largest reason left (46 of the 120 dropped business choices).
+  = 31 paths. A choice over 64 paths is dropped, and on Splice on 2026-12-17 that was
+  the largest reason left (46 of the 120 dropped business choices; for today
+  see Stage 3 above).
 - **The bound is the unrolling depth.** `--max-list N` (#54) raises it, but
   every extra element multiplies the paths again. So a model whose code
   compares a length to a constant above about 4 cannot be checked.
