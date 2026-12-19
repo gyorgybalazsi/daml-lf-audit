@@ -66,7 +66,7 @@ except interfaces:
 | `Optional a` | `Set[a]` with at most one element |
 | `[a]`, `Map k v`, `TextMap v` | `List[a]`, `k -> v` |
 | variants, enums | Quint sum types, declared at the top of the module |
-| recursive types (such as `AnyValue`) | an opaque `str`: a choice that inspects one is not translated |
+| recursive variants (such as `AnyValue`) | unfolded one level: a Quint sum type whose constructors keep their payloads, except that a position holding the type itself (the elements of `AnyValue`'s `AV_List`, the values of its `AV_Map`) is an opaque `str`. A `case` on the value translates; a binder on such a payload is an unknown value (the choice is dropped by default, approximated with `--any-value`); building one, a map key of the type, and `==` between two values not known to the end are not translated. Other recursive types are an opaque `str` |
 
 Pattern matches on symbolic values become `if` chains over Quint operators
 (`size()`, `length()`, `match`), and `foldl`/`foldr` on a symbolic list become

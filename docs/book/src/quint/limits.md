@@ -34,8 +34,10 @@ text building, hashing. Three things keep this from undermining the idea:
   length is run 0 to 2 times with `--any-value`, or up to `--max-list N`
   ([#54](https://github.com/gyorgybalazsi/daml-lf-audit/issues/54)), so it
   is covered only up to that length. Still dropped, for now, are other
-  updates that depend on a value of a recursive data type
-  ([#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) and an
+  updates that depend on a value inside a recursive data type (the
+  elements of `AnyValue`'s `AV_List`; the outer value is unfolded one level
+  since [#113](https://github.com/gyorgybalazsi/daml-lf-audit/issues/113),
+  see [#24](https://github.com/gyorgybalazsi/daml-lf-audit/issues/24)) and an
   `if` whose branch fails inside an expression
   ([#25](https://github.com/gyorgybalazsi/daml-lf-audit/issues/25)).
 * **Lean covers the rest exactly.** Lean handles recursion and higher-order

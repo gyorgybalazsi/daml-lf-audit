@@ -21,7 +21,9 @@ lists and the lists in a domain hold at most N elements (2), and with
 Longer lists are left out, and an action that cuts a loop, or whose
 argument holds a list anywhere (a choice argument, or a create's payload,
 through records, optionals, maps and variants), is listed as "Bounded". A
-value of a recursive type is one placeholder value and holds no list here. The header and `--report`'s `"list_bounds"` state the bounds. To
+position that holds a recursive type inside itself (the elements of
+`AnyValue`'s `AV_List`) is one placeholder value; a list of such
+placeholders is bounded as any list. The header and `--report`'s `"list_bounds"` state the bounds. To
 choose N, ask the model's authors how long a list can be: small lists (0, 1,
 2) find most bugs, because duplicates and order need two elements, but code
 that compares a length or a sum to a constant ("at most 10 accounts") needs N

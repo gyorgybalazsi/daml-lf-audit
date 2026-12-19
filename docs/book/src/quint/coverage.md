@@ -323,3 +323,17 @@ read from metadata and split on `","` (`partiesFromMeta`), and Quint strings
 cannot be concatenated. Those choices now stop at the same reason as
 `APPEND_TEXT`, "text concatenation of symbolic text", which `--any-value`
 approximates as before.
+
+Unfolding recursive variants one level
+([#113](https://github.com/gyorgybalazsi/daml-lf-audit/issues/113)) lets a
+`case` on Splice's `AnyValue` translate, as when a choice reads a contract
+id out of its choice context. Only the values inside an `AV_List` or
+`AV_Map` stay unknown. Over all 34 packages the count barely moves (244 of 369 by default,
+unchanged; 264 with `--any-value`, one more: `Allocation_Settle`),
+because the interface choices it unblocks reach the token-standard example
+implementations, which then stop at other limits. Without the five example
+packages (#55, measured over the other 29 packages as both the choices
+counted and the `--with` set) it gains 10 by default (228 to 238 of 338) and 1 with `--any-value`
+(258 to 259 of 338). With `--any-value` nine choices are now translated
+exactly that were approximated before. The Amulet transfer gets past
+`AnyValue` and then stops at the budget and at the size limit.

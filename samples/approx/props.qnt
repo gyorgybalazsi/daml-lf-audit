@@ -4,10 +4,11 @@
 //   lfaudit quint samples/approx/lfaudit-approx-1.0.0.dar -o samples/approx/approx.qnt
 //   lfaudit quint --any-value samples/approx/lfaudit-approx-1.0.0.dar -o samples/approx/approx_any.qnt
 //
-// Every Locker choice needs a value the evaluator cannot compute (a hash, a
-// sort of a list of unknown length, a recursive type). By default they are
-// left out of approx.qnt, so both properties hold there although the Daml
-// breaks them. approx_any.qnt keeps them, and Quint finds the violations.
+// Every Locker choice but Prune needs a value the evaluator cannot compute (a
+// hash, a sort of a list of unknown length). By default they are left out of
+// approx.qnt, so there only Prune breaks the properties: since #113 its
+// `case` on the recursive Shape translates. approx_any.qnt keeps them all,
+// and Quint finds the violations through any of them.
 // This module imports "./approx"; to check the --any-value model, copy
 // approx_any.qnt over a copy named approx.qnt (the tests do so in target/).
 //

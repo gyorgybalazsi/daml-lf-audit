@@ -527,7 +527,6 @@ fn any_value_keeps_the_choices_the_default_drops() {
         ["Club.Archive", hash],
         ["Host.Archive", hash],
         ["Locker.ArchiveAny", "LESS_EQ on text, parties or structured values"],
-        ["Locker.Prune", "recursive data type Shape"],
         ["Locker.Pack", hash],
         ["Locker.TakeSmallest", hash],
         ["Locker.Unlock", hash],
@@ -544,7 +543,7 @@ fn any_value_keeps_the_choices_the_default_drops() {
     assert!(!qnt.contains("action Locker_Unlock"));
     let rep = report(&["quint", "--report", dar]);
     let mut want = unknown.as_array().unwrap().clone();
-    want.insert(5, budget.clone());
+    want.insert(4, budget.clone());
     assert_eq!(pairs(&rep, "dropped", "reason"), serde_json::Value::from(want));
     assert_eq!(rep["approximated"], serde_json::json!([]));
     assert_eq!(rep["any_value"], false);
@@ -595,13 +594,16 @@ fn any_value_keeps_the_choices_the_default_drops() {
     let unlock = action_block(&qnt, "Locker_Unlock");
     let b = any_bool(unlock);
     assert!(unlock.contains(&format!("{b},")));
-    // `case shape of` on a recursive value may take either alternative:
-    // one creates a Payout, one does not. Merged (#46), the Payout map is
-    // the one alternative's or the other's.
+    // `case shape of` on a recursive value: since #113 the type is unfolded
+    // one level, so the case is decided by the constructor, in both modes.
+    // One alternative creates a Payout, one does not. Merged (#46), the
+    // Payout map is the one alternative's or the other's.
     let prune = action_block(&qnt, "Locker_Prune");
-    let b = any_bool(prune);
-    assert!(prune.contains(&format!(" = if ({b}) (true, Set((Payout_acs, 0))) else {{ ")), "{prune}");
-    assert!(prune.contains("Payout_acs' = j"), "{prune}");
+    assert!(
+        prune.contains(" = if ((match x35.shape { | Shape_Leaf => true | _ => false })) (true, Set((Payout_acs, 0))) else { "),
+        "{prune}"
+    );
+    assert!(prune.contains("Payout_acs' = j") && !prune.contains("nondet any"), "{prune}");
     // `case byHash amounts of`: the empty-list alternative aborts, the other
     // pays out an unknown amount.
     let take = action_block(&qnt, "Locker_TakeSmallest");
@@ -656,9 +658,10 @@ fn saved_default() -> String {
     std::fs::read_to_string(root().join("samples/approx/approx.qnt")).unwrap()
 }
 
-/// The point of --any-value: a property that holds only because the default
-/// dropped the choices that break it is violated once they are kept. Runs
-/// only when QUINT is set.
+/// The point of --any-value: a property broken by choices the default drops
+/// is violated once they are kept. Since #113 the default keeps one of them,
+/// Prune, exactly, and finds the violations through it alone. Runs only when
+/// QUINT is set.
 #[test]
 fn quint_finds_what_dropped_choices_hide() {
     let Ok(quint) = std::env::var("QUINT") else {
@@ -688,11 +691,7 @@ fn quint_finds_what_dropped_choices_hide() {
             .unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
-    for inv in ["onlyGuardianRemovesLocker", "payoutsAreSelfIssued"] {
-        let r = check("approx.qnt", inv);
-        assert!(r.contains("[ok] No violation found"), "{r}");
-    }
-    // The violating step is one of the choices only --any-value keeps.
+    // The choice that made the violating step.
     let culprit = |r: &str| {
         r.lines()
             .filter_map(|l| l.trim().strip_prefix("lastAction: "))
@@ -700,6 +699,14 @@ fn quint_finds_what_dropped_choices_hide() {
             .map(|a| a.trim_end_matches(',').trim_matches('"').to_string())
             .unwrap_or_default()
     };
+    // Since #113 Prune's `case` on the recursive `Shape` translates exactly,
+    // so the default model finds both violations too, through Prune alone:
+    // every other Locker choice that breaks them is still dropped there.
+    for inv in ["onlyGuardianRemovesLocker", "payoutsAreSelfIssued"] {
+        let r = check("approx.qnt", inv);
+        assert!(r.contains(&format!("❌ {inv}")), "{r}");
+        assert_eq!(culprit(&r), "Locker.Prune", "{r}");
+    }
     let r = check("approx_any.qnt", "onlyGuardianRemovesLocker");
     assert!(r.contains("❌ onlyGuardianRemovesLocker"), "{r}");
     let c = culprit(&r);
@@ -1148,6 +1155,8 @@ fn merging_changes_only_path_counts_in_other_fixtures() {
             // Since #71 Pick runs `splitOn` on the code points by default.
             "Listing.Pick default",
             "Locker.Prune --any-value",
+            // Since #113 a `case` on the recursive `Shape` translates.
+            "Locker.Prune default",
             "Vault.Vault_Withdraw --any-value",
             "Vault.Vault_Withdraw default",
             "VaultNoArchive.VaultNoArchive_Withdraw --any-value",
@@ -1546,7 +1555,9 @@ fn a_list_argument_marks_the_action_bounded() {
 
 /// Issue #54: with --any-value the loop runs 0 to N times (N = 2), picked by
 /// N fresh booleans, and the action is listed as bounded. Count's length is
-/// a plain value: it adds no branch and is not bounded.
+/// a plain value: it adds no branch. Since #113 `Val` is unfolded one level,
+/// so `VList`'s payload is a list in Count's argument, which marks it bounded
+/// (#58).
 #[test]
 fn any_value_runs_a_loop_over_an_unknown_list_up_to_the_bound() {
     let dar = unknown_lists_dar();
@@ -1569,10 +1580,12 @@ fn any_value_runs_a_loop_over_an_unknown_list_up_to_the_bound() {
     );
     assert_eq!(
         rep["bounded"],
-        serde_json::json!(["create Note", "Desk.SweepK", "Desk.SweepA", "Desk.SweepAfter", "Desk.Sweep", "Desk.Split", "Desk.Pick", "Desk.Flags"])
+        serde_json::json!(["create Note", "Desk.Count", "Desk.SweepK", "Desk.SweepA", "Desk.SweepAfter", "Desk.Sweep", "Desk.Split", "Desk.Pick", "Desk.Flags"])
     );
+    // One path for `VCid` (`Val` is unfolded one level, #113), and for
+    // `VList` the loop over its unknown list, 0 to 2 times.
     for a in ["Desk.Sweep", "Desk.SweepAfter", "Desk.SweepA", "Desk.SweepK"] {
-        assert_eq!(paths_of(&rep, a), Some(3), "{a} {rep}");
+        assert_eq!(paths_of(&rep, a), Some(4), "{a} {rep}");
     }
     let (code, qnt) = run(&["quint", "--any-value", dar]);
     assert_eq!(code, 0);
@@ -1598,8 +1611,10 @@ fn max_list_sets_every_list_bound() {
 
     let rep = report(&["quint", "--report", "--any-value", "--max-list", "3", dar]);
     assert_eq!(rep["list_bounds"], serde_json::json!({"symbolic": 3, "values": 3, "unknown_loops": 3}));
+    // `ids v` is a `case` on `v` (#113 unfolds `Val`): one path for `VCid`,
+    // and for `VList` a loop over an unknown list, 0 to 3 times.
     for a in ["Desk.Sweep", "Desk.SweepAfter", "Desk.SweepA"] {
-        assert_eq!(paths_of(&rep, a), Some(4), "{a} {rep}");
+        assert_eq!(paths_of(&rep, a), Some(5), "{a} {rep}");
     }
     let (code, qnt) = run(&["quint", "--any-value", "--max-list", "3", dar]);
     assert_eq!(code, 0);
@@ -1632,7 +1647,7 @@ fn max_list_sets_every_list_bound() {
     // 16, the largest, is accepted; 17 is not.
     let rep = report(&["quint", "--report", "--any-value", "--max-list", "16", dar]);
     assert_eq!(rep["list_bounds"], serde_json::json!({"symbolic": 16, "values": 16, "unknown_loops": 16}));
-    assert_eq!(paths_of(&rep, "Desk.Sweep"), Some(17), "{rep}");
+    assert_eq!(paths_of(&rep, "Desk.Sweep"), Some(18), "{rep}");
     let (code, out) = run(&["quint", "--max-list", "17", dar]);
     assert_ne!(code, 0, "{out}");
 }
@@ -2319,4 +2334,67 @@ fn implode_joins_known_texts() {
     assert!(stamp.contains(r#"tag: "lot-7/3", list: "a, b, c", n: a_n"#), "{stamp}");
     let boom = action_block(&qnt, "Desk_Boom");
     assert!(boom.contains("not(a_flag)") && boom.contains(r#"tag: "ok""#), "{boom}");
+}
+
+fn recursive_dar() -> PathBuf {
+    root().join("samples/recursive/lfaudit-recursive-1.0.0.dar")
+}
+
+/// Issue #113: a recursive variant (`Val`, shaped like Splice's `AnyValue`)
+/// is unfolded one level. A `case` on a value of the type translates
+/// (Desk.Pay reads the party stored under "to"); a binder on a payload that
+/// holds the type itself is an unknown value (First reads inside a `VList`);
+/// building such a payload (Wrap) and the derived `==` (Same, which looks
+/// inside lists) are not written. Dropped by default, approximated with
+/// --any-value, as before for the whole type.
+#[test]
+fn recursive_variants_unfold_one_level() {
+    let dar = recursive_dar();
+    let dar = dar.to_str().unwrap();
+    let why = "recursive data type Val";
+    let rep = report(&["quint", "--report", dar]);
+    let drop = |a: &str| serde_json::json!({"action": a, "reason": why});
+    assert_eq!(rep["dropped"], serde_json::json!([drop("Desk.First"), drop("Desk.Wrap"), drop("Desk.Same")]), "{rep}");
+    assert_eq!(paths_of(&rep, "Desk.Pay"), Some(1), "{rep}");
+    let rep = report(&["quint", "--any-value", "--report", dar]);
+    assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
+    let approx = |a: &str| serde_json::json!({"action": a, "why": [why]});
+    assert_eq!(
+        rep["approximated"],
+        serde_json::json!([approx("Desk.First"), approx("Desk.Wrap"), approx("Desk.Same")]),
+        "{rep}"
+    );
+    let (code, qnt) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    // The payloads stay; only the list's elements are the placeholder.
+    assert!(
+        qnt.contains("type Val = | Val_VInt(int) | Val_VText(str) | Val_VParty(str) | Val_VList(List[str])"),
+        "{qnt}"
+    );
+    let pay = action_block(&qnt, "Desk_Pay");
+    assert!(pay.contains("Val_VParty("), "{pay}");
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let dir = root().join("target/recursive-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root().join("samples/recursive/props.qnt"), dir.join("props.qnt")).unwrap();
+    let out = dir.join("recursive.qnt");
+    // The context's keys range over the parties, so one of them is "to".
+    assert_eq!(run(&["quint", dar, "--parties", "alice,to", "-o", out.to_str().unwrap()]).0, 0);
+    for (inv, holds) in [("payGoesToTo", true), ("noPay", false)] {
+        let out = Command::new(quint[0])
+            .args(&quint[1..])
+            .current_dir(&dir)
+            .args(["run", "props.qnt", "--main=props"])
+            .arg(format!("--invariant={inv}"))
+            .args(["--max-samples=500", "--max-steps=4", "--backend=typescript", "--seed=7"])
+            .output()
+            .unwrap();
+        let r = String::from_utf8_lossy(&out.stdout);
+        let seen = if holds { r.contains("[ok] No violation found") } else { r.contains(&format!("❌ {inv}")) };
+        assert!(seen, "{inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
+    }
 }
