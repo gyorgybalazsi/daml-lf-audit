@@ -388,5 +388,5 @@ from 258 to 266 with `--any-value`; over all 34, from 249 to 257 and from
 263 to 271 of 369. No choice is lost and no path count moves. Budget drops
 fall from 20 to 10 by default and from 21 to 11 with `--any-value` over the
 29 packages; the others move on to the path limit. A budget eight times as
-large, tried in a scratch run, gains only 2 in each mode: most of the
+large, tried in a scratch run on the code before this change, gains only 2 in each mode: most of the
 remaining budget drops then pass 64 paths.

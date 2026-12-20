@@ -177,8 +177,14 @@ approximated with `--any-value`.
 ## What a contract's `ensure` says
 
 A template's `ensure` holds for every contract on the ledger: the ledger
-checks it when the contract is created, and the model's `create_T` action
-has the same guard. Where the `ensure` requires a list field to be empty,
+checks it when the contract is created, and again, against the template the
+choice is compiled for, when a contract is fetched or exercised
+(`unpackValidateDstContract` in Canton's
+[`SBuiltinFun.scala`](https://github.com/digital-asset/canton/blob/main/community/daml-lf/interpreter/src/main/scala/com/digitalasset/daml/lf/speedy/SBuiltinFun.scala),
+read 2026-12-20), which covers a contract created under an older package
+version. The model's `create_T` action has the same guard, and its
+generated `init` starts with no contracts; a hand-written initial state
+must satisfy each `ensure` too. Where the `ensure` requires a list field to be empty,
 the evaluator uses that on every contract the action reads from a contract
 map (the exercised contract, a fetched one, the contract behind an
 interface choice): that field is `[]`, not an unknown list
@@ -194,7 +200,9 @@ over that list.
   condition on every way the `ensure` can be `true` (a `false` or an error
   is not a way): `null xs`, `c && null xs`, or `null xs` in each branch of
   a `case`. `null xs || c` does not count. At most 10,000 values are looked
-  at; past that, nothing more is claimed, which only loses facts.
+  at; past that, nothing more is claimed, which only loses facts. A list
+  the evaluator cuts at its bound is not an error: the `ensure` may be true
+  on a longer list, so such a way claims nothing either.
 * Only list fields reached by field names count (`configSchedule.futureValues`),
   not an element of a list or a function of a field, and only fields that
   must be empty, not other conditions.

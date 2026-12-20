@@ -1544,7 +1544,7 @@ struct Ev<'w, 'a> {
     ty_needs: RefCell<HashMap<usize, bool>>,
     ty_needs_global: RefCell<HashMap<Key, bool>>,
     /// Issue #34: list fields of the current action's stored contracts that
-    /// their template's `ensure` makes empty, as Quint (`x_3.a.b`). Every
+    /// their template's `ensure` makes empty, as Quint (`x3.a.b`). Every
     /// contract on the ledger satisfies its `ensure`, so a projection that
     /// names one of them is `[]`.
     known_nil: RefCell<HashSet<String>>,
@@ -2977,7 +2977,7 @@ impl<'w, 'a> Ev<'w, 'a> {
             // empty case must still be unrolled.
             if matches!(probe, V::Opaque(_)) && (self.lists.symbolic == 0 || !self.depth_bounded(l)) {
                 let max = self.lists.symbolic;
-                let mut acc = V::Fail("bound".into());
+                let mut acc = V::Fail(BOUND_CUT.into());
                 for n in (0..=max).rev() {
                     let mut lst = Th::done(V::Nil);
                     for i in (0..n).rev() {
@@ -3707,7 +3707,7 @@ impl<'w, 'a> Ev<'w, 'a> {
         };
         let mk = |i: usize, e: &Env<'a>, a: &'a lf::CaseAlt| {
             if cut == Some(i) {
-                Th::done(V::Fail("list longer than the unrolling bound".into()))
+                Th::done(V::Fail(UNROLL_CUT.into()))
             } else {
                 mk(e, a)
             }
@@ -5462,6 +5462,11 @@ fn ensure_nil<'a>(ev: &Ev<'_, 'a>, t: &Tmpl<'a>) -> Vec<String> {
     nil_paths(&conds)
 }
 
+/// What a list cut at its bound evaluates to (`V::Fail`, so that the path
+/// is left out): a limit of the evaluator, not an error of Daml.
+const BOUND_CUT: &str = "bound";
+const UNROLL_CUT: &str = "list longer than the unrolling bound";
+
 /// The name the contract has while `ensure_nil` evaluates its `ensure`.
 const ENSURE_THIS: &str = "ensure_this";
 
@@ -5469,8 +5474,9 @@ const ENSURE_THIS: &str = "ensure_this";
 const ENSURE_WORK: u32 = 10_000;
 
 /// The conditions that hold on every way `v` can be `true`, or `None` when
-/// it never can (`false`, or an error). `left` bounds the work: past it,
-/// nothing more is claimed.
+/// it never can (`false`, or an error). A list cut at its bound may be a way
+/// to `true` on longer lists, so it claims nothing. `left` bounds the work:
+/// past it, nothing more is claimed.
 fn ensure_holds<'a>(
     force: &dyn Fn(&Th<'a>) -> V<'a>,
     v: &V<'a>,
@@ -5481,6 +5487,7 @@ fn ensure_holds<'a>(
     }
     left.set(left.get() - 1);
     match v {
+        V::Fail(m) if m == BOUND_CUT || m == UNROLL_CUT => Some(Default::default()),
         V::Bool(false) | V::Fail(_) => None,
         V::Ite(c, a, b) => {
             let a = ensure_holds(force, &force(a), left).map(|mut x| {
@@ -6413,6 +6420,12 @@ mod tests {
         // `null xs || f`: neither holds on every way.
         let v = ite("n", V::Bool(true), ite("f", V::Bool(true), V::Bool(false)));
         assert_eq!(holds(&v, 100), Some(vec![]));
+        // A list cut at the bound may be true on longer lists (an `ensure`
+        // of `null xs || atLeastFive xs`): it is no error, and claims nothing.
+        for cut in [BOUND_CUT, UNROLL_CUT] {
+            let v = ite("(x.length() == 0)", V::Bool(true), ite("(x.tail().length() == 0)", V::Bool(false), V::Fail(cut.into())));
+            assert_eq!(holds(&v, 100), Some(vec![]), "{cut}");
+        }
         // Never true, and a symbolic `true` that claims nothing.
         assert_eq!(holds(&ite("c", V::Bool(false), V::Fail("e".into())), 100), None);
         assert_eq!(holds(&V::Q("b".into()), 100), Some(vec![]));
