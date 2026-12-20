@@ -7,3 +7,5 @@ source: daml
 dependencies:
   - daml-prim
   - daml-stdlib
+build-options:
+  - -Wno-upgrade-interfaces
