@@ -390,3 +390,16 @@ fall from 20 to 10 by default and from 21 to 11 with `--any-value` over the
 29 packages; the others move on to the path limit. A budget eight times as
 large, tried in a scratch run on the code before this change, gains only 2 in each mode: most of the
 remaining budget drops then pass 64 paths.
+
+"Application of a non-function"
+([#81](https://github.com/gyorgybalazsi/daml-lf-audit/issues/81)) was a
+contract key query: Splice's `GovernanceLock` code calls `lookupNByKey`,
+which compiles to Daml-LF's `QueryNByKey`, an update that takes the number
+of contracts and the key as arguments. The evaluator applied that update and
+had no name for what went wrong. Contract keys are not modelled, so the 10
+business choices with `--any-value` that reach it (transfer instructions and
+factories through `GovernanceLockTransfer`, the token-standard
+`AccountConfig`, wallet and proxy choices) are still left out, now with the
+reason "contract key updates", which running any other key update already
+gave. No count moves (257 and 271 of 369); by default these choices stop
+earlier, at other limits.
