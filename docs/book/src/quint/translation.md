@@ -116,9 +116,18 @@ over the code points runs up to the list bound. With `--any-value` an
 exploded unknown text stays an unknown value, as before #71, because the
 model's texts are party names, on which a check such as `length t <= 280`
 always passes: the approximation keeps the branch where it fails. Those that
-build a new text with `implode` (`take`, `drop`, `trim`, `stripPrefix`,
-`splitOn` and others) are still dropped by default
-and approximated with `--any-value`. An action whose `STR_CHARS` lookups
+build a new text with `implode` (`take`, `drop`, `trim`, `stripPrefix`
+and others) are still dropped by default
+and approximated with `--any-value`. `splitOn` with a known separator is the
+exception ([#117](https://github.com/gyorgybalazsi/daml-lf-audit/issues/117)):
+by default it looks the text up in `STR_SPLIT`, which lists Daml's pieces of
+every string of the model that holds the separator, and a string without it
+is its own single piece. The pieces join the model's strings (so `STR_RANK`
+ranks them and `STR_CHARS` lists them), and a piece that holds another
+separator the module splits on is split again. This is exact on the model's
+strings, as `STR_CHARS` is. An empty separator gives the text back whole, as
+in Daml, and `--any-value` still leaves the pieces of an unknown text
+unknown. An action whose `STR_CHARS` lookups
 make it meet a limit is translated again without them, as a sort is (below).
 For the same reason `--parties` names must be ASCII, as Daml party ids are.
 Quint strings have no escapes: a backslash is an ordinary character and a

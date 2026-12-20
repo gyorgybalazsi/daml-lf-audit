@@ -38,12 +38,18 @@ This is a research prototype, started in November 2026. What it shows so far:
   a loop over a list of unknown length runs up to a bound
   ([#54](https://github.com/gyorgybalazsi/daml-lf-audit/issues/54)): the
   choices it reaches then exhaust the evaluation budget or exceed 64 paths.
+  Counted over all 369 business choices of the 34 packages, by default and
+  with `--any-value`, the count is 249 and 263 since `splitOn` of an unknown
+  text became a table lookup
+  ([#117](https://github.com/gyorgybalazsi/daml-lf-audit/issues/117)); the
+  steps in between are in [Splice coverage](quint/coverage.md).
   No properties have been checked on Splice yet.
 
 Still open:
 
-* **Whether it scales to a whole real application is unproven.** 145 Splice
-  business choices are still left out of the model, and a choice left out can
+* **Whether it scales to a whole real application is unproven.** 120 Splice
+  business choices are still left out of the model by default (106 with
+  `--any-value`), and a choice left out can
   hide a violation. The plan to close that gap is in [Splice coverage](quint/coverage.md).
   The models are also large: one Splice package gives 7.8 MB of Quint, which
   Quint's typechecker did not finish in 50 minutes

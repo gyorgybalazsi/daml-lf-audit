@@ -560,25 +560,70 @@ fn str_rank(strs: &std::collections::BTreeSet<String>) -> String {
     )
 }
 
-/// The string tables a module uses: `STR_CHARS` (issue #71), every string
-/// of the model with the list of its code points, each a text, as
-/// EXPLODE_TEXT returns them; and `STR_RANK`. The code points are strings
-/// of the model too, so `STR_RANK` ranks them and `STR_CHARS` lists them.
+/// The string tables a module uses: `STR_SPLIT` (issue #117), `splitOn`'s
+/// pieces of every string of the model that holds a separator the module
+/// splits on; `STR_CHARS` (issue #71), every string of the model with the
+/// list of its code points, each a text, as EXPLODE_TEXT returns them; and
+/// `STR_RANK`. The pieces and the code points are strings of the model too,
+/// so `STR_RANK` ranks them and `STR_CHARS` lists them; a piece that holds
+/// another separator is split again, until no new piece appears (each is
+/// shorter than the string it came from, so this ends).
 /// EXPLODE_TEXT splits a text into its code points (`Utf8.explode`,
 /// digital-asset/canton,
 /// community/daml-lf/data/src/main/scala/com/digitalasset/daml/lf/data/Utf8.scala,
 /// read 2026-12-17), as Rust's `chars` does.
 fn str_tables(module: &str) -> String {
     let chars = module.contains("STR_CHARS");
-    if !chars && !module.contains("STR_RANK") {
+    let split = module.contains("strSplit(");
+    if !chars && !split && !module.contains("STR_RANK") {
         return String::new();
     }
     let mut strs = string_literals(module);
+    let mut out = String::new();
+    if split {
+        let seps = split_seps(module);
+        let mut table: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+        loop {
+            let mut new = Vec::new();
+            for sep in &seps {
+                for t in &strs {
+                    if t.contains(sep.as_str()) && !table.contains_key(&(sep.clone(), t.clone())) {
+                        let pieces: Vec<String> = t.split(sep.as_str()).map(String::from).collect();
+                        new.extend(pieces.iter().cloned());
+                        table.insert((sep.clone(), t.clone()), pieces);
+                    }
+                }
+            }
+            let before = strs.len();
+            strs.extend(new);
+            if strs.len() == before {
+                break;
+            }
+        }
+        let entries: Vec<String> = table
+            .iter()
+            .map(|((sep, t), ps)| {
+                let ps: Vec<String> = ps.iter().map(|x| quote(x)).collect();
+                format!("({}, {}) -> [{}]", quote(sep), quote(t), ps.join(", "))
+            })
+            .collect();
+        // `strSplit` gives the table's pieces, and a string without the
+        // separator whole, as Daml does. Every string of the model is a
+        // literal of the module, so the table covers each one that holds
+        // the separator.
+        let _ = write!(
+            out,
+            "  // DA.Text.splitOn on every string of the model that holds the separator.\n  \
+             pure val STR_SPLIT: (str, str) -> List[str] = Map({})\n  \
+             pure def strSplit(sep: str, t: str): List[str] =\n    \
+             if (STR_SPLIT.keys().contains((sep, t))) STR_SPLIT.get((sep, t)) else [t]\n\n",
+            entries.join(", ")
+        );
+    }
     if chars {
         let cs: Vec<String> = strs.iter().flat_map(|t| t.chars().map(|c| c.to_string())).collect();
         strs.extend(cs);
     }
-    let mut out = String::new();
     if chars {
         let entries: Vec<String> = strs
             .iter()
@@ -598,6 +643,20 @@ fn str_tables(module: &str) -> String {
         out.push_str(&str_rank(&strs));
     }
     out
+}
+
+/// The separators of `strSplit` calls in a module: the literal after each
+/// `strSplit(`. `quote` writes no `"` inside a literal, so the next `"` ends
+/// it.
+fn split_seps(module: &str) -> Vec<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for (i, _) in module.match_indices("strSplit(\"") {
+        let rest = &module[i + "strSplit(\"".len()..];
+        if let Some(end) = rest.find('"') {
+            out.insert(unquote(&rest[..end]));
+        }
+    }
+    out.into_iter().collect()
 }
 
 /// The texts behind the string literals of Quint text (`unquote`), sorted
@@ -733,6 +792,9 @@ fn is_sorting(key: &Key) -> bool {
 }
 
 /// daml-stdlib functions that `Ev::native` summarises (see `V::Native`).
+/// `DA.Text.splitOn` (issue #117) runs, as written, an explode, a search for
+/// the separator and an implode of each piece; on a text the model does not
+/// know the implode is a concatenation Quint cannot write.
 /// `zip` is how `DA.Map.toList` lists a map's entries (`toList x = zip (keys
 /// x) (values x)`, digital-asset/daml, sdk/compiler/damlc/daml-stdlib-src/
 /// DA/Map.daml, read 2026-12-17 as decoded from Splice's daml-stdlib); run as Daml's
@@ -741,6 +803,7 @@ fn is_sorting(key: &Key) -> bool {
 fn native_name(key: &Key) -> Option<&'static str> {
     match (key.1.as_str(), key.2.as_str()) {
         ("DA.Internal.Prelude", "zip") => Some("zip"),
+        ("DA.Text", "splitOn") => Some("splitOn"),
         _ => None,
     }
 }
@@ -2396,6 +2459,21 @@ impl<'w, 'a> Ev<'w, 'a> {
     ///   a map's entries, issue #78): `daMapPairs`, the `(key, value)` tuples
     ///   in Daml's key order. The two lists have the same length. Any other
     ///   pair of lists runs Daml's `zip`.
+    /// - `splitOn sep t` (issue #117), by default, with a known non-empty
+    ///   `sep` and a `t` Quint writes: `strSplit(sep, t)`, a lookup in the
+    ///   module's `STR_SPLIT` table (`str_tables`). `t` is one of the model's
+    ///   strings, as for EXPLODE_TEXT (#71), and the table lists Daml's
+    ///   pieces for each that holds `sep`. Daml's definition
+    ///   (digital-asset/daml, sdk/compiler/damlc/daml-stdlib-src/DA/Text.daml,
+    ///   `splitOn` and `splitOnHelper`, with `stripInfix` from DA/List.daml,
+    ///   read 2026-12-20) cuts at the leftmost match, again and again, and
+    ///   keeps empty pieces, as Rust's `str::split` does; `splitOn "" t` is
+    ///   `[t]`, so an empty `sep` runs the definition. The lookup is exact
+    ///   on the model's strings, so unlike an `STR_CHARS` lookup it does not
+    ///   mark the action (`exploded`): a `pure def` may hold it, and an
+    ///   action that meets a limit is not retried without it; a retry
+    ///   without the sort helpers keeps it. With --any-value the definition
+    ///   runs as before (an exploded unknown text stays unknown there, #71).
     fn native(&self, name: &str, args: &[Th<'a>]) -> Option<V<'a>> {
         match name {
             "zip" if args.len() == 2 => {
@@ -2403,6 +2481,18 @@ impl<'w, 'a> Ev<'w, 'a> {
                     return None;
                 };
                 map_pairs(&a, &b).map(V::Q)
+            }
+            "splitOn" if args.len() == 2 && !self.any_value => {
+                let V::Text(sep) = self.force(&args[0]) else {
+                    return None;
+                };
+                if sep.is_empty() {
+                    return None;
+                }
+                let V::Q(t) = self.force(&args[1]) else {
+                    return None;
+                };
+                Some(V::Q(format!("strSplit({}, {t})", quote(&sep))))
             }
             _ => None,
         }
@@ -6233,6 +6323,33 @@ mod tests {
         let (k, v) = ("daMapKeys(m, lt).concat(xs)", "daMapValues(m, lt).concat(xs)");
         assert_eq!(map_pairs(k, v), None);
         assert!(!closes_at_end("m, lt"));
+    }
+
+    /// #117: the pieces `STR_SPLIT` gives are strings of the model, so
+    /// `STR_RANK` ranks them and `STR_CHARS` lists their code points; a piece
+    /// that holds another call's separator is split again (the fixpoint);
+    /// a string without the separator has no entry.
+    #[test]
+    fn split_pieces_are_model_strings() {
+        let module = r#"  val a = strSplit("&", x).head()
+  val b = strSplit("=", y)
+  val c = STR_RANK.get(z) < 0 and STR_CHARS.get(z) == []
+  val d = "k=v&j=w"
+  val e = "plain"
+"#;
+        let t = str_tables(module);
+        let line = |name: &str| t.lines().find(|l| l.contains(name)).unwrap_or_else(|| panic!("{name}\n{t}")).to_string();
+        let split = line("pure val STR_SPLIT");
+        assert!(split.contains(r#"("&", "k=v&j=w") -> ["k=v", "j=w"]"#), "{split}");
+        assert!(split.contains(r#"("=", "k=v") -> ["k", "v"]"#), "{split}");
+        assert!(split.contains(r#"("=", "k=v&j=w") -> ["k", "v&j", "w"]"#), "{split}");
+        assert!(!split.contains(r#""plain")"#), "{split}");
+        let rank = line("pure val STR_RANK");
+        for piece in ["k=v", "j=w", "k", "v", "v&j", "w"] {
+            assert!(rank.contains(&format!("{} -> ", quote(piece))), "{piece}\n{rank}");
+        }
+        let chars = line("pure val STR_CHARS");
+        assert!(chars.contains(r#""v&j" -> ["v", "&", "j"]"#), "{chars}");
     }
 
     /// #73: Quint strings have no escapes, so a quoted text holds no `"`
