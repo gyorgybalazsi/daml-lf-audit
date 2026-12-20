@@ -4678,7 +4678,6 @@ impl<'w, 'a> Gen<'w, 'a> {
                             if let Some(g) = x.guard.as_deref() {
                                 let cur = self.map(&t2, ti);
                                 t2.guard(format!("{cur}.keys().contains({c})"));
-                                self.stored(ti, &format!("{cur}.get({c})"));
                                 let iv = V::Iface(
                                     self.tmpls[ti].key.clone(),
                                     Th::done(V::Q(format!("{cur}.get({c})"))),
@@ -5448,54 +5447,67 @@ const IMPORT_ROUNDS: usize = 8;
 
 /// Issue #34: the list fields that the template's `ensure` requires to be
 /// empty, as paths from the contract (`.a.b`). The precondition is
-/// evaluated on a symbolic contract; a condition on the way to `true` whose
-/// other branch can only be `false` or an error must hold, and the ones of
-/// the form `this.a.b.length() == 0` (Daml's `null`, or a `case` with a `[]`
+/// evaluated on a symbolic contract by an evaluator of its own (`ev`); the
+/// conditions that hold on every way it can be `true` (`ensure_holds`) and
+/// read `this.a.b.length() == 0` (Daml's `null`, or a `case` with a `[]`
 /// alternative) are kept.
 fn ensure_nil<'a>(ev: &Ev<'_, 'a>, t: &Tmpl<'a>) -> Vec<String> {
-    const THIS: &str = "ensure_this";
     let Some(pc) = t.def.precond.as_ref() else {
         return vec![];
     };
-    /// The conditions that hold on every way `v` can be `true`, or `None`
-    /// when it never is. `left` bounds the work: past it, nothing is claimed.
-    fn holds<'a>(ev: &Ev<'_, 'a>, v: &V<'a>, left: &Cell<u32>) -> Option<std::collections::BTreeSet<String>> {
-        if left.get() == 0 {
-            return Some(Default::default());
-        }
-        left.set(left.get() - 1);
-        match v {
-            V::Bool(false) | V::Fail(_) => None,
-            V::Ite(c, a, b) => {
-                let a = holds(ev, &ev.force(a), left).map(|mut x| {
-                    x.insert(c.clone());
-                    x
-                });
-                match (a, holds(ev, &ev.force(b), left)) {
-                    (Some(x), Some(y)) => Some(x.intersection(&y).cloned().collect()),
-                    (x, None) => x,
-                    (None, y) => y,
-                }
-            }
-            _ => Some(Default::default()),
-        }
-    }
     ev.fuel.set(FUEL);
-    let env = extend(&None, t.p.id(t.def.param_interned_str), Th::done(V::Q(THIS.into())));
+    let env = extend(&None, t.p.id(t.def.param_interned_str), Th::done(V::Q(ENSURE_THIS.into())));
     let v = ev.eval(t.p, &env, pc);
-    let conds = holds(ev, &v, &Cell::new(10_000)).unwrap_or_default();
-    let mut out: Vec<String> = conds
+    let conds = ensure_holds(&|x| ev.force(x), &v, &Cell::new(ENSURE_WORK)).unwrap_or_default();
+    nil_paths(&conds)
+}
+
+/// The name the contract has while `ensure_nil` evaluates its `ensure`.
+const ENSURE_THIS: &str = "ensure_this";
+
+/// How many values `ensure_holds` looks at, at most.
+const ENSURE_WORK: u32 = 10_000;
+
+/// The conditions that hold on every way `v` can be `true`, or `None` when
+/// it never can (`false`, or an error). `left` bounds the work: past it,
+/// nothing more is claimed.
+fn ensure_holds<'a>(
+    force: &dyn Fn(&Th<'a>) -> V<'a>,
+    v: &V<'a>,
+    left: &Cell<u32>,
+) -> Option<std::collections::BTreeSet<String>> {
+    if left.get() == 0 {
+        return Some(Default::default());
+    }
+    left.set(left.get() - 1);
+    match v {
+        V::Bool(false) | V::Fail(_) => None,
+        V::Ite(c, a, b) => {
+            let a = ensure_holds(force, &force(a), left).map(|mut x| {
+                x.insert(c.clone());
+                x
+            });
+            match (a, ensure_holds(force, &force(b), left)) {
+                (Some(x), Some(y)) => Some(x.intersection(&y).cloned().collect()),
+                (x, None) => x,
+                (None, y) => y,
+            }
+        }
+        _ => Some(Default::default()),
+    }
+}
+
+/// The paths (`.a.b`) of the conditions `(ensure_this.a.b.length() == 0)`.
+fn nil_paths(conds: &std::collections::BTreeSet<String>) -> Vec<String> {
+    conds
         .iter()
-        .filter_map(|c| c.strip_prefix(&format!("({THIS}"))?.strip_suffix(".length() == 0)").map(String::from))
+        .filter_map(|c| c.strip_prefix(&format!("({ENSURE_THIS}"))?.strip_suffix(".length() == 0)"))
         .filter(|p| {
-            !p.is_empty()
-                && p.split('.').skip(1).all(|f| !f.is_empty() && f.chars().all(|c| c.is_alphanumeric() || c == '_'))
-                && p.starts_with('.')
+            p.starts_with('.')
+                && p[1..].split('.').all(|f| !f.is_empty() && f.chars().all(|c| c.is_alphanumeric() || c == '_'))
         })
-        .collect();
-    out.sort();
-    out.dedup();
-    out
+        .map(String::from)
+        .collect()
 }
 
 /// A fresh evaluator over `w`, whose Quint type names avoid `reserved`.
@@ -5798,6 +5810,7 @@ fn generate_with<'a>(
             g.ev.approx.borrow_mut().clear();
             g.ev.any_bools.borrow_mut().clear();
             g.ev.fuel.set(FUEL);
+            // (Names are fresh across the module; this only keeps the set small.)
             g.ev.known_nil.borrow_mut().clear();
             g.ev.pd_refund.set(FUEL);
             // A cached global may hold an `anyb` declared in another action,
@@ -5964,6 +5977,7 @@ fn generate_with<'a>(
                 g.ev.approx.borrow_mut().clear();
                 g.ev.any_bools.borrow_mut().clear();
                 g.ev.fuel.set(FUEL);
+                // (Names are fresh across the module; this only keeps the set small.)
                 g.ev.known_nil.borrow_mut().clear();
                 g.ev.pd_refund.set(FUEL);
                 // A cached global may also hold a sort helper's call.
@@ -6374,6 +6388,59 @@ fn generate_with<'a>(
 
 #[cfg(test)]
 mod tests {
+    /// Issue #34: what holds on every way an `ensure` can be `true`.
+    #[test]
+    fn ensure_holds_keeps_what_every_true_way_checks() {
+        let d = |v: V<'static>| Th::done(v);
+        let ite = |c: &str, a: V<'static>, b: V<'static>| V::Ite(c.into(), d(a), d(b));
+        let force = |t: &Th<'static>| match &*t.0.borrow() {
+            TS::Done(v) => v.clone(),
+            _ => V::Opaque("not done".into()),
+        };
+        let holds = |v: &V<'static>, work: u32| {
+            ensure_holds(&force, v, &Cell::new(work)).map(|x| x.into_iter().collect::<Vec<_>>())
+        };
+        // `c && null xs`, with `false` (not an error) on the other ways.
+        let v = ite("c", ite("(x.length() == 0)", V::Bool(true), V::Bool(false)), V::Bool(false));
+        assert_eq!(holds(&v, 100), Some(vec!["(x.length() == 0)".into(), "c".into()]));
+        // Only what both branches check: `case o of None -> null xs; Some _ -> null xs && d`.
+        let v = ite(
+            "o",
+            ite("n", V::Bool(true), V::Fail("e".into())),
+            ite("n", ite("d", V::Bool(true), V::Bool(false)), V::Bool(false)),
+        );
+        assert_eq!(holds(&v, 100), Some(vec!["n".into()]));
+        // `null xs || f`: neither holds on every way.
+        let v = ite("n", V::Bool(true), ite("f", V::Bool(true), V::Bool(false)));
+        assert_eq!(holds(&v, 100), Some(vec![]));
+        // Never true, and a symbolic `true` that claims nothing.
+        assert_eq!(holds(&ite("c", V::Bool(false), V::Fail("e".into())), 100), None);
+        assert_eq!(holds(&V::Q("b".into()), 100), Some(vec![]));
+        // Past the work bound a value claims nothing, and is not taken to
+        // be never true: the bound only loses facts.
+        let v = ite("c", ite("n", V::Bool(true), V::Bool(false)), V::Bool(false));
+        assert_eq!(holds(&v, 5), Some(vec!["c".into(), "n".into()]));
+        assert_eq!(holds(&v, 4), Some(vec![]));
+        assert_eq!(holds(&v, 0), Some(vec![]));
+    }
+
+    #[test]
+    fn nil_paths_reads_only_fields_of_the_contract() {
+        let conds: std::collections::BTreeSet<String> = [
+            "(ensure_this.a.b.length() == 0)",
+            "(ensure_this.c.length() == 0)",
+            "(ensure_this.length() == 0)",
+            "(ensure_this.a.nth(0).length() == 0)",
+            "(other.a.length() == 0)",
+            "(ensure_this.a.length() > 0)",
+            "(ensure_this.a.length() == 0) and (ensure_this.b.length() == 0)",
+            "(ensure_thisx.a.length() == 0)",
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(nil_paths(&conds), [".a.b", ".c"]);
+    }
+
     use super::*;
 
     /// #70: `STR_RANK` ranks the strings themselves, unescaped, in

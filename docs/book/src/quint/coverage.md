@@ -368,3 +368,25 @@ whose list of events is unknown because a `DA.Map` value holds a joined text
 are [#116](https://github.com/gyorgybalazsi/daml-lf-audit/issues/116): in a
 scratch run that let every joined text through (unsound, a ceiling only),
 they stopped at more than 64 paths.
+
+Reading a contract's `ensure`
+([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34), see
+[From the DAR to a Quint model](translation.md#what-a-contracts-ensure-says))
+gives 8 more business choices in both modes. Of the 20 choices of the 29
+packages without the examples that exhausted the evaluation budget by
+default (21 with `--any-value`), a profile of the steps by function showed
+no single cause: `DA.Map` union and insert, list concatenation, `mapA`,
+`getValueAsOf` and comparisons each led a few. `getValueAsOf` reads the
+`AmuletRules` config schedule, whose `futureValues` its `ensure` keeps
+empty; once that list is `[]`, 8 choices translate:
+`AmuletRules_AdvanceOpenMiningRounds`, `AmuletRules_Bootstrap_Rounds`,
+`AmuletRules_ConvertFeaturedAppActivityMarkers`,
+`AmuletRules_UpdateExternalPartyConfigStates`, `DsoBootstrap_Bootstrap`
+and the three `DsoRules` choices that call them. 4 of the 8 are bounded.
+Over the 29 packages the count rises from 247 to 255 of 338 by default and
+from 258 to 266 with `--any-value`; over all 34, from 249 to 257 and from
+263 to 271 of 369. No choice is lost and no path count moves. Budget drops
+fall from 20 to 10 by default and from 21 to 11 with `--any-value` over the
+29 packages; the others move on to the path limit. A budget eight times as
+large, tried in a scratch run, gains only 2 in each mode: most of the
+remaining budget drops then pass 64 paths.
