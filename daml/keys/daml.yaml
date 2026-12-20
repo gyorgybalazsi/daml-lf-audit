@@ -1,0 +1,9 @@
+# Daml written for the lfaudit tests of issue #81: a contract key query
+# (lookupNByKey), an update that is applied to its arguments.
+sdk-version: 3.7.1
+name: lfaudit-keys
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib

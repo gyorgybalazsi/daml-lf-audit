@@ -2465,6 +2465,13 @@ impl<'w, 'a> Ev<'w, 'a> {
                 Th::done(self.apply(self.force(&b), args)),
             ),
             V::Fail(_) | V::Opaque(_) => f,
+            // Issue #81: Daml-LF's contract key query (`QueryNByKey`, what
+            // `lookupNByKey` compiles to) is an update that takes the number
+            // of contracts and the key as arguments. Keys are not modelled.
+            V::Upd(_, _, u) => V::Opaque(format!(
+                "{} updates",
+                u.sum.as_ref().map_or("unsupported", update_kind)
+            )),
             _ => V::Opaque("application of a non-function".into()),
         }
     }
