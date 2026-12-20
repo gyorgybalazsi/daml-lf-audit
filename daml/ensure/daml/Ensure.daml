@@ -1,5 +1,7 @@
 module Ensure where
 
+import DA.Foldable (mapA_)
+
 -- What a plan's run leaves behind.
 template Note
   with
