@@ -1543,6 +1543,11 @@ struct Ev<'w, 'a> {
     /// `needs_types` of each type abstraction (by address) and each global.
     ty_needs: RefCell<HashMap<usize, bool>>,
     ty_needs_global: RefCell<HashMap<Key, bool>>,
+    /// Issue #34: list fields of the current action's stored contracts that
+    /// their template's `ensure` makes empty, as Quint (`x_3.a.b`). Every
+    /// contract on the ledger satisfies its `ensure`, so a projection that
+    /// names one of them is `[]`.
+    known_nil: RefCell<HashSet<String>>,
 }
 
 impl<'w, 'a> Ev<'w, 'a> {
@@ -2139,7 +2144,14 @@ impl<'w, 'a> Ev<'w, 'a> {
                 Some((_, t)) => self.force(t),
                 None => V::Opaque(format!("no field {field}")),
             },
-            V::Q(s) => V::Q(format!("{s}.{}", fname(field))),
+            V::Q(s) => {
+                let q = format!("{s}.{}", fname(field));
+                if self.known_nil.borrow().contains(&q) {
+                    V::Nil
+                } else {
+                    V::Q(q)
+                }
+            }
             _ => V::Opaque(format!("projection .{field} of a non-record")),
         })
     }
@@ -3753,6 +3765,9 @@ struct Tmpl<'a> {
     p: P<'a>,
     def: &'a lf::DefTemplate,
     fields: Vec<(String, QTy)>,
+    /// Issue #34: the paths (`.a.b`) of list fields the template's `ensure`
+    /// requires to be empty (see `ensure_nil`).
+    nil_facts: Vec<String>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -4196,6 +4211,15 @@ impl<'w, 'a> Gen<'w, 'a> {
         }
     }
 
+    /// Issue #34: `this` names a contract of template `ti` read from the
+    /// ledger, so the list fields its `ensure` makes empty are `[]`.
+    fn stored(&self, ti: usize, this: &str) {
+        let mut k = self.ev.known_nil.borrow_mut();
+        for f in &self.tmpls[ti].nil_facts {
+            k.insert(format!("{this}{f}"));
+        }
+    }
+
     fn tmpl_env(&self, ti: usize, this: &str) -> Env<'a> {
         let t = &self.tmpls[ti];
         extend(
@@ -4299,6 +4323,7 @@ impl<'w, 'a> Gen<'w, 'a> {
         let r = self.fresh("f");
         tx.steps
             .push(Step::Let(r.clone(), format!("{cur}.get({c})")));
+        self.stored(ti, &r);
         let Some(stk) = self.stakeholders(&mut tx, ti, &r)? else {
             return Ok(vec![]);
         };
@@ -4352,6 +4377,7 @@ impl<'w, 'a> Gen<'w, 'a> {
         let r = self.fresh("x");
         tx.steps
             .push(Step::Let(r.clone(), format!("{cur}.get({c})")));
+        self.stored(ti, &r);
         let mut env = match iface {
             None => self.tmpl_env(ti, &r),
             Some(idef) => extend(
@@ -4652,6 +4678,7 @@ impl<'w, 'a> Gen<'w, 'a> {
                             if let Some(g) = x.guard.as_deref() {
                                 let cur = self.map(&t2, ti);
                                 t2.guard(format!("{cur}.keys().contains({c})"));
+                                self.stored(ti, &format!("{cur}.get({c})"));
                                 let iv = V::Iface(
                                     self.tmpls[ti].key.clone(),
                                     Th::done(V::Q(format!("{cur}.get({c})"))),
@@ -5419,6 +5446,96 @@ pub fn generate<'a>(
 /// Rounds of adding the templates a model's code uses (`generate`).
 const IMPORT_ROUNDS: usize = 8;
 
+/// Issue #34: the list fields that the template's `ensure` requires to be
+/// empty, as paths from the contract (`.a.b`). The precondition is
+/// evaluated on a symbolic contract; a condition on the way to `true` whose
+/// other branch can only be `false` or an error must hold, and the ones of
+/// the form `this.a.b.length() == 0` (Daml's `null`, or a `case` with a `[]`
+/// alternative) are kept.
+fn ensure_nil<'a>(ev: &Ev<'_, 'a>, t: &Tmpl<'a>) -> Vec<String> {
+    const THIS: &str = "ensure_this";
+    let Some(pc) = t.def.precond.as_ref() else {
+        return vec![];
+    };
+    /// The conditions that hold on every way `v` can be `true`, or `None`
+    /// when it never is. `left` bounds the work: past it, nothing is claimed.
+    fn holds<'a>(ev: &Ev<'_, 'a>, v: &V<'a>, left: &Cell<u32>) -> Option<std::collections::BTreeSet<String>> {
+        if left.get() == 0 {
+            return Some(Default::default());
+        }
+        left.set(left.get() - 1);
+        match v {
+            V::Bool(false) | V::Fail(_) => None,
+            V::Ite(c, a, b) => {
+                let a = holds(ev, &ev.force(a), left).map(|mut x| {
+                    x.insert(c.clone());
+                    x
+                });
+                match (a, holds(ev, &ev.force(b), left)) {
+                    (Some(x), Some(y)) => Some(x.intersection(&y).cloned().collect()),
+                    (x, None) => x,
+                    (None, y) => y,
+                }
+            }
+            _ => Some(Default::default()),
+        }
+    }
+    ev.fuel.set(FUEL);
+    let env = extend(&None, t.p.id(t.def.param_interned_str), Th::done(V::Q(THIS.into())));
+    let v = ev.eval(t.p, &env, pc);
+    let conds = holds(ev, &v, &Cell::new(10_000)).unwrap_or_default();
+    let mut out: Vec<String> = conds
+        .iter()
+        .filter_map(|c| c.strip_prefix(&format!("({THIS}"))?.strip_suffix(".length() == 0)").map(String::from))
+        .filter(|p| {
+            !p.is_empty()
+                && p.split('.').skip(1).all(|f| !f.is_empty() && f.chars().all(|c| c.is_alphanumeric() || c == '_'))
+                && p.starts_with('.')
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// A fresh evaluator over `w`, whose Quint type names avoid `reserved`.
+fn new_ev<'w, 'a>(w: &'w World<'a>, reserved: Vec<String>, opts: &Options, any_value: bool, defs: bool) -> Ev<'w, 'a> {
+    Ev {
+        w,
+        fuel: Cell::new(0),
+        globals: RefCell::new(HashMap::new()),
+        types: RefCell::new(Types {
+            reserved,
+            ..Types::default()
+        }),
+        uses_now: Cell::new(false),
+        any_value,
+        any_bools: RefCell::new(Vec::new()),
+        approx: RefCell::new(Vec::new()),
+        bounded: Cell::new(false),
+        fresh: Cell::new(0),
+        any_depth: Cell::new(0),
+        lists: ListBounds::new(opts.max_list),
+        unknown_folds: RefCell::new(Vec::new()),
+        in_cmp: Cell::new(0),
+        helpers: Cell::new(false),
+        defs,
+        all_defs: opts.all_defs,
+        pd_memo: RefCell::new(HashMap::new()),
+        pd_busy: RefCell::new(HashSet::new()),
+        pd_text: RefCell::new(Vec::new()),
+        pd_next: Cell::new(0),
+        pd_refund: Cell::new(FUEL),
+        sorted: Cell::new(false),
+        exploded: Cell::new(false),
+        no_sort: Cell::new(false),
+        ty_needs: RefCell::new(HashMap::new()),
+        key_lts: RefCell::new(BTreeMap::new()),
+        ty_needs_global: RefCell::new(HashMap::new()),
+        known_nil: RefCell::new(HashSet::new()),
+    }
+}
+
 fn generate_with<'a>(
     w: &World<'a>,
     main: &'a LoadedPackage,
@@ -5455,44 +5572,13 @@ fn generate_with<'a>(
             cands.push((k.clone(), name, tp, owner));
         }
     }
-    let ev = Ev {
-        w,
-        fuel: Cell::new(0),
-        globals: RefCell::new(HashMap::new()),
-        types: RefCell::new(Types {
-            reserved: cands
-                .iter()
-                .map(|c| c.1.clone())
-                .chain(["Set", "List", "Int", "Bool", "Str", "Nat", "Map"].map(String::from))
-                .collect(),
-            ..Types::default()
-        }),
-        uses_now: Cell::new(false),
-        any_value: opts.any_value,
-        any_bools: RefCell::new(Vec::new()),
-        approx: RefCell::new(Vec::new()),
-        bounded: Cell::new(false),
-        fresh: Cell::new(0),
-        any_depth: Cell::new(0),
-        lists: ListBounds::new(opts.max_list),
-        unknown_folds: RefCell::new(Vec::new()),
-        in_cmp: Cell::new(0),
-        helpers: Cell::new(false),
-        defs: opts.defs,
-        all_defs: opts.all_defs,
-        pd_memo: RefCell::new(HashMap::new()),
-        pd_busy: RefCell::new(HashSet::new()),
-        pd_text: RefCell::new(Vec::new()),
-        pd_next: Cell::new(0),
-        pd_refund: Cell::new(FUEL),
-        sorted: Cell::new(false),
-        exploded: Cell::new(false),
-        no_sort: Cell::new(false),
-        ty_needs: RefCell::new(HashMap::new()),
-        key_lts: RefCell::new(BTreeMap::new()),
-        ty_needs_global: RefCell::new(HashMap::new()),
-    };
-    let mut tmpls = Vec::new();
+    let reserved: Vec<String> = cands
+        .iter()
+        .map(|c| c.1.clone())
+        .chain(["Set", "List", "Int", "Bool", "Str", "Nat", "Map"].map(String::from))
+        .collect();
+    let ev = new_ev(w, reserved.clone(), opts, opts.any_value, opts.defs);
+    let mut tmpls: Vec<Tmpl<'a>> = Vec::new();
     for (key, name, def, owner) in &cands {
         match ev.qty_con(key, vec![], 0) {
             Ok(QTy::Rec(fields)) => tmpls.push(Tmpl {
@@ -5501,6 +5587,7 @@ fn generate_with<'a>(
                 p: owner,
                 def,
                 fields,
+                nil_facts: Vec::new(),
             }),
             Ok(_) => skipped.push((
                 format!("create {}", ident(&key.2)),
@@ -5519,6 +5606,14 @@ fn generate_with<'a>(
                 }
             }
         }
+    }
+
+    // Issue #34: what each template's `ensure` says about its list fields,
+    // found by a separate evaluator, so that nothing it records (types,
+    // globals, defs) reaches the model.
+    let facts = new_ev(w, reserved, opts, false, false);
+    for t in tmpls.iter_mut() {
+        t.nil_facts = ensure_nil(&facts, t);
     }
 
     let imported: Vec<String> = tmpls
@@ -5703,6 +5798,7 @@ fn generate_with<'a>(
             g.ev.approx.borrow_mut().clear();
             g.ev.any_bools.borrow_mut().clear();
             g.ev.fuel.set(FUEL);
+            g.ev.known_nil.borrow_mut().clear();
             g.ev.pd_refund.set(FUEL);
             // A cached global may hold an `anyb` declared in another action,
             // or a sort helper's call.
@@ -5868,6 +5964,7 @@ fn generate_with<'a>(
                 g.ev.approx.borrow_mut().clear();
                 g.ev.any_bools.borrow_mut().clear();
                 g.ev.fuel.set(FUEL);
+                g.ev.known_nil.borrow_mut().clear();
                 g.ev.pd_refund.set(FUEL);
                 // A cached global may also hold a sort helper's call.
                 if g.ev.any_value || no_sort {

@@ -1,0 +1,73 @@
+module Ensure where
+
+-- What a plan's run leaves behind.
+template Note
+  with
+    owner : Party
+    n : Int
+  where
+    signatory owner
+
+data PView = PView with owner : Party
+
+-- A view of anything with pending items.
+interface HasPending where
+  viewtype PView
+  pendingOf : [Int]
+
+  choice Flush : ()
+    controller (view this).owner
+    do mapA_ (\n -> create Note with owner = (view this).owner; n) (pendingOf this)
+
+-- A plan's pending list is empty on the ledger, whatever its cap: the
+-- ensure checks `null pending` in both branches of the case, the shape of
+-- Splice's AmuletRules (`null configSchedule.futureValues`).
+template Plan
+  with
+    owner : Party
+    cap : Optional Int
+    pending : [Int]
+  where
+    signatory owner
+    ensure case cap of
+      None -> null pending
+      Some c -> c > 0 && null pending
+
+    -- A loop over a field of the contract read from the ledger.
+    choice Run : ()
+      controller owner
+      do mapA_ (\n -> create Note with owner; n) pending
+
+    interface instance HasPending for Plan where
+      view = PView with owner
+      pendingOf = pending
+
+-- Pending may be non-empty when the flag is set: the ensure does not make
+-- it empty, so a loop over it has an unknown length.
+template Loose
+  with
+    owner : Party
+    flag : Bool
+    pending : [Int]
+  where
+    signatory owner
+    ensure null pending || flag
+
+    choice RunLoose : ()
+      controller owner
+      do mapA_ (\n -> create Note with owner; n) pending
+
+-- A plan fetched by another contract's choice.
+template Driver
+  with
+    owner : Party
+  where
+    signatory owner
+
+    nonconsuming choice RunFor : ()
+      with
+        plan : ContractId Plan
+      controller owner
+      do
+        p <- fetch plan
+        mapA_ (\n -> create Note with owner; n) p.pending
