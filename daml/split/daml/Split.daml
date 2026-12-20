@@ -55,7 +55,7 @@ template Desk
   where
     signatory operator
 
-    nonconsuming choice List : ContractId Listing
+    nonconsuming choice Offer : ContractId Listing
       with
         owner : Party
       controller operator
@@ -63,14 +63,14 @@ template Desk
         create Listing with operator; owner; tags = "silver,gold"
 
     -- A text without the separator: splitOn gives it back as one piece.
-    nonconsuming choice ListPlain : ContractId Listing
+    nonconsuming choice OfferPlain : ContractId Listing
       with
         owner : Party
       controller operator
       do
         create Listing with operator; owner; tags = "gold"
 
-    nonconsuming choice ListKeys : ContractId Listing
+    nonconsuming choice OfferKeys : ContractId Listing
       with
         owner : Party
       controller operator
