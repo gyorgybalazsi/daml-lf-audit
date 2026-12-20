@@ -2615,7 +2615,8 @@ fn ensure_makes_a_stored_list_empty() {
 }
 
 /// Issue #81: `lookupNByKey` compiles to Daml-LF's `QueryNByKey`, an update
-/// applied to its count and key. Contract keys are not modelled, so the
+/// applied to its count and key (`fetchByKey`'s `FetchByKey`, applied to the
+/// key, takes the same arm; no fixture calls it). Contract keys are not modelled, so the
 /// action is left out with a reason that names them, in both modes; a
 /// choice without a key is translated.
 #[test]

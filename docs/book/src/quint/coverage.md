@@ -395,7 +395,9 @@ remaining budget drops then pass 64 paths.
 ([#81](https://github.com/gyorgybalazsi/daml-lf-audit/issues/81)) was a
 contract key query: Splice's `GovernanceLock` code calls `lookupNByKey`,
 which compiles to Daml-LF's `QueryNByKey`, an update that takes the number
-of contracts and the key as arguments. The evaluator applied that update and
+of contracts and the key as arguments (as `FetchByKey` takes the key;
+`typeOfUpdate` in Canton's
+[`Typing.scala`](https://github.com/digital-asset/canton/blob/main/community/daml-lf/validation/src/main/scala/com/digitalasset/daml/lf/validation/Typing.scala)). The evaluator applied that update and
 had no name for what went wrong. Contract keys are not modelled, so the 10
 business choices with `--any-value` that reach it (transfer instructions and
 factories through `GovernanceLockTransfer`, the token-standard
