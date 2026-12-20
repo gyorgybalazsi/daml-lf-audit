@@ -3142,8 +3142,10 @@ impl<'w, 'a> Ev<'w, 'a> {
     }
 
     /// Whether the type abstraction `e` must keep its type arguments: its
-    /// body applies GENMAP_KEYS or GENMAP_VALUES, or a global that needs
-    /// them, at a type that names a type variable. Every other type
+    /// body applies GENMAP_KEYS or GENMAP_VALUES (the key order), EQUAL,
+    /// EQUAL_LIST or a GenMap insert, lookup or delete (refused at a type
+    /// holding a recursive type's placeholder, issue #113), or a global that
+    /// needs them, at a type that names a type variable. Every other type
     /// abstraction is evaluated with its types ignored, as before #74.
     fn needs_types(&self, p: P<'a>, e: &'a lf::Expr) -> bool {
         use lf::expr::Sum as S;
@@ -3161,7 +3163,18 @@ impl<'w, 'a> Ev<'w, 'a> {
                 let Some(S::TyApp(t)) = &x.sum else { return };
                 let Some(h) = t.expr.as_deref().map(|h| p.expr(h)) else { return };
                 found = match &h.sum {
-                    Some(S::Builtin(b)) if matches!(BF::try_from(*b), Ok(BF::GenmapKeys | BF::GenmapValues)) => {
+                    Some(S::Builtin(b))
+                        if matches!(
+                            BF::try_from(*b),
+                            Ok(BF::GenmapKeys
+                                | BF::GenmapValues
+                                | BF::Equal
+                                | BF::EqualList
+                                | BF::GenmapInsert
+                                | BF::GenmapLookup
+                                | BF::GenmapDelete)
+                        ) =>
+                    {
                         t.types.first().is_some_and(|t| lf_has_var(p, t))
                     }
                     Some(S::Val(v)) => t.types.iter().any(|t| lf_has_var(p, t)) && self.global_needs(p, v),

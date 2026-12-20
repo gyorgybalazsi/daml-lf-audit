@@ -2361,24 +2361,45 @@ fn recursive_dar() -> PathBuf {
 fn recursive_variants_unfold_one_level() {
     let dar = recursive_dar();
     let dar = dar.to_str().unwrap();
-    let why = "recursive data type Val";
+    let rec = "recursive data type Val";
+    let eq = "equality on values of the recursive data type Val";
+    let dead = "a contract id of Anything, which no template implements inside the recursive data type Val";
+    // Reading the unknown elements (First, Nested through the map arm, Opt
+    // through the optional arm), building a payload that holds them (Wrap),
+    // equality where they can sit (Same through EQUAL, SameList through
+    // EQUAL_LIST, Look through a GenMap lookup on the recursive Key) and a
+    // contract id nothing can have (Redeem) are refused.
+    let expect = [
+        ("Desk.First", rec),
+        ("Desk.Wrap", rec),
+        ("Desk.Same", eq),
+        ("Desk.SameList", eq),
+        ("Desk.Look", "equality on values of the recursive data type Key"),
+        ("Desk.Nested", rec),
+        ("Desk.Opt", rec),
+        ("Desk.Redeem", dead),
+    ];
     let rep = report(&["quint", "--report", dar]);
-    let drop = |a: &str| serde_json::json!({"action": a, "reason": why});
-    assert_eq!(rep["dropped"], serde_json::json!([drop("Desk.First"), drop("Desk.Wrap"), drop("Desk.Same")]), "{rep}");
+    let mut dropped: Vec<_> = expect.iter().map(|(a, r)| serde_json::json!({"action": a, "reason": r})).collect();
+    let iface = serde_json::json!({"action": "Anything.Archive", "reason": "no template in the model implements this interface"});
+    dropped.push(iface.clone());
+    assert_eq!(rep["dropped"], serde_json::Value::Array(dropped), "{rep}");
     assert_eq!(paths_of(&rep, "Desk.Pay"), Some(1), "{rep}");
+    // Building a payload with no placeholder in it translates.
+    assert_eq!(paths_of(&rep, "Desk.Tag"), Some(1), "{rep}");
     let rep = report(&["quint", "--any-value", "--report", dar]);
-    assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
-    let approx = |a: &str| serde_json::json!({"action": a, "why": [why]});
-    assert_eq!(
-        rep["approximated"],
-        serde_json::json!([approx("Desk.First"), approx("Desk.Wrap"), approx("Desk.Same")]),
-        "{rep}"
-    );
+    assert_eq!(rep["dropped"], serde_json::json!([iface]), "{rep}");
+    let approx: Vec<_> = rep["approximated"].as_array().unwrap().iter().map(|a| a["action"].as_str().unwrap().to_string()).collect();
+    assert_eq!(approx, expect.iter().map(|(a, _)| a.to_string()).collect::<Vec<_>>(), "{rep}");
+    let first_why = |a: &str| rep["approximated"].as_array().unwrap().iter().find(|x| x["action"] == a).unwrap()["why"][0].clone();
+    for (a, r) in expect {
+        assert_eq!(first_why(a), r, "{a}: {rep}");
+    }
     let (code, qnt) = run(&["quint", dar]);
     assert_eq!(code, 0);
     // The payloads stay; only the list's elements are the placeholder.
     assert!(
-        qnt.contains("type Val = | Val_VInt(int) | Val_VText(str) | Val_VParty(str) | Val_VList(List[str])"),
+        qnt.contains("type Val = | Val_VInt(int) | Val_VText(str) | Val_VParty(str) | Val_VList(List[str]) | Val_VMap((str -> str)) | Val_VOpt(Set[str]) | Val_VCid(int)"),
         "{qnt}"
     );
     let pay = action_block(&qnt, "Desk_Pay");
@@ -2393,7 +2414,14 @@ fn recursive_variants_unfold_one_level() {
     std::fs::copy(root().join("samples/recursive/props.qnt"), dir.join("props.qnt")).unwrap();
     let out = dir.join("recursive.qnt");
     // The context's keys range over the parties, so one of them is "to".
-    assert_eq!(run(&["quint", dar, "--parties", "alice,to", "-o", out.to_str().unwrap()]).0, 0);
+    // Both models: Pay is exact in each, and the approximated choices pay
+    // no Slip through Pay.
+    for any in [false, true] {
+    let mut args = vec!["quint", dar, "--parties", "alice,to", "-o", out.to_str().unwrap()];
+    if any {
+        args.push("--any-value");
+    }
+    assert_eq!(run(&args).0, 0);
     for (inv, holds) in [("payGoesToTo", true), ("noPay", false)] {
         let out = Command::new(quint[0])
             .args(&quint[1..])
@@ -2405,6 +2433,7 @@ fn recursive_variants_unfold_one_level() {
             .unwrap();
         let r = String::from_utf8_lossy(&out.stdout);
         let seen = if holds { r.contains("[ok] No violation found") } else { r.contains(&format!("❌ {inv}")) };
-        assert!(seen, "{inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
+        assert!(seen, "{inv} (any-value {any}): {r}{}", String::from_utf8_lossy(&out.stderr));
+    }
     }
 }

@@ -60,8 +60,8 @@ template Desk
       do
         create this with context = TM.insert "all" (VList [VInt 1]) context
 
-    -- Compares two values of the type: the derived Eq takes the values
-    -- apart with a case, so it reads a list's elements, which are unknown.
+    -- Compares two values of the type: EQUAL at a type that holds the
+    -- unknown elements, refused.
     nonconsuming choice Same : ContractId Slip
       with
         other : Val
