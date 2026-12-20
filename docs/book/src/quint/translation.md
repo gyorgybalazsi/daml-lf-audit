@@ -174,6 +174,46 @@ map whose keys are contract ids, lists, maps or of a recursive type, or of a
 type the evaluator cannot name, is not listed: the choice is dropped by default and the list is
 approximated with `--any-value`.
 
+## What a contract's `ensure` says
+
+A template's `ensure` holds for every contract on the ledger: the ledger
+checks it when the contract is created, and again, against the template the
+choice is compiled for, when a contract is fetched or exercised
+(`unpackValidateDstContract` in Canton's
+[`SBuiltinFun.scala`](https://github.com/digital-asset/canton/blob/main/community/daml-lf/interpreter/src/main/scala/com/digitalasset/daml/lf/speedy/SBuiltinFun.scala),
+read 2026-12-20), which covers a contract created under an older package
+version. The model's `create_T` action has the same guard, and its
+generated `init` starts with no contracts; a hand-written initial state
+must satisfy each `ensure` too. Where the `ensure` requires a list field to be empty,
+the evaluator uses that on every contract the action reads from a contract
+map (the exercised contract, a fetched one, the contract behind an
+interface choice): that field is `[]`, not an unknown list
+([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)). A loop
+over it then runs zero times, where it would otherwise be unrolled up to the
+list bound, or exhaust the evaluation budget. Splice's `AmuletRules` is the
+case that matters: its `ensure` checks `null configSchedule.futureValues`,
+and the code that looks a value up in the schedule (`getValueAsOf`) loops
+over that list.
+
+* The `ensure` is evaluated once per template, by an evaluator of its own,
+  on a symbolic contract. A field counts when `length() == 0` of it is a
+  condition on every way the `ensure` can be `true` (a `false` or an error
+  is not a way): `null xs`, `c && null xs`, or `null xs` in each branch of
+  a `case`. `null xs || c` does not count. At most 10,000 values are looked
+  at; past that, nothing more is claimed, which only loses facts. A list
+  the evaluator cuts at its bound is not an error: the `ensure` may be true
+  on a longer list, so such a way claims nothing either.
+* Only list fields reached by field names count (`configSchedule.futureValues`),
+  not an element of a list or a function of a field, and only fields that
+  must be empty, not other conditions.
+* The facts are used on contracts read from a map, not inside a `pure def`
+  (whose parameters stand for any argument), so a def's body is the same
+  whatever contracts it is called on.
+* With `--any-value` a `create_T` whose `ensure` is approximated may store a
+  contract that breaks it. The ledger has no such contract, so the action
+  that reads it behaves as on the ledger's contracts only: on a state the
+  ledger cannot reach.
+
 ## Functions as pure defs
 
 A call of a function of any package but the SDK's (daml-prim, daml-stdlib,

@@ -1,0 +1,12 @@
+# Daml written for the lfaudit tests of issue #34: a template's ensure that
+# makes a list field empty, so that a loop over that field on a contract
+# read from the ledger runs zero times.
+sdk-version: 3.7.1
+name: lfaudit-ensure
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib
+build-options:
+  - -Wno-upgrade-interfaces

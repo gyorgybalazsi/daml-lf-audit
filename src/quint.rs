@@ -1543,6 +1543,11 @@ struct Ev<'w, 'a> {
     /// `needs_types` of each type abstraction (by address) and each global.
     ty_needs: RefCell<HashMap<usize, bool>>,
     ty_needs_global: RefCell<HashMap<Key, bool>>,
+    /// Issue #34: list fields of the current action's stored contracts that
+    /// their template's `ensure` makes empty, as Quint (`x3.a.b`). Every
+    /// contract on the ledger satisfies its `ensure`, so a projection that
+    /// names one of them is `[]`.
+    known_nil: RefCell<HashSet<String>>,
 }
 
 impl<'w, 'a> Ev<'w, 'a> {
@@ -2139,7 +2144,14 @@ impl<'w, 'a> Ev<'w, 'a> {
                 Some((_, t)) => self.force(t),
                 None => V::Opaque(format!("no field {field}")),
             },
-            V::Q(s) => V::Q(format!("{s}.{}", fname(field))),
+            V::Q(s) => {
+                let q = format!("{s}.{}", fname(field));
+                if self.known_nil.borrow().contains(&q) {
+                    V::Nil
+                } else {
+                    V::Q(q)
+                }
+            }
             _ => V::Opaque(format!("projection .{field} of a non-record")),
         })
     }
@@ -2965,7 +2977,7 @@ impl<'w, 'a> Ev<'w, 'a> {
             // empty case must still be unrolled.
             if matches!(probe, V::Opaque(_)) && (self.lists.symbolic == 0 || !self.depth_bounded(l)) {
                 let max = self.lists.symbolic;
-                let mut acc = V::Fail("bound".into());
+                let mut acc = V::Fail(BOUND_CUT.into());
                 for n in (0..=max).rev() {
                     let mut lst = Th::done(V::Nil);
                     for i in (0..n).rev() {
@@ -3695,7 +3707,7 @@ impl<'w, 'a> Ev<'w, 'a> {
         };
         let mk = |i: usize, e: &Env<'a>, a: &'a lf::CaseAlt| {
             if cut == Some(i) {
-                Th::done(V::Fail("list longer than the unrolling bound".into()))
+                Th::done(V::Fail(UNROLL_CUT.into()))
             } else {
                 mk(e, a)
             }
@@ -3753,6 +3765,9 @@ struct Tmpl<'a> {
     p: P<'a>,
     def: &'a lf::DefTemplate,
     fields: Vec<(String, QTy)>,
+    /// Issue #34: the paths (`.a.b`) of list fields the template's `ensure`
+    /// requires to be empty (see `ensure_nil`).
+    nil_facts: Vec<String>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -4196,6 +4211,15 @@ impl<'w, 'a> Gen<'w, 'a> {
         }
     }
 
+    /// Issue #34: `this` names a contract of template `ti` read from the
+    /// ledger, so the list fields its `ensure` makes empty are `[]`.
+    fn stored(&self, ti: usize, this: &str) {
+        let mut k = self.ev.known_nil.borrow_mut();
+        for f in &self.tmpls[ti].nil_facts {
+            k.insert(format!("{this}{f}"));
+        }
+    }
+
     fn tmpl_env(&self, ti: usize, this: &str) -> Env<'a> {
         let t = &self.tmpls[ti];
         extend(
@@ -4299,6 +4323,7 @@ impl<'w, 'a> Gen<'w, 'a> {
         let r = self.fresh("f");
         tx.steps
             .push(Step::Let(r.clone(), format!("{cur}.get({c})")));
+        self.stored(ti, &r);
         let Some(stk) = self.stakeholders(&mut tx, ti, &r)? else {
             return Ok(vec![]);
         };
@@ -4352,6 +4377,7 @@ impl<'w, 'a> Gen<'w, 'a> {
         let r = self.fresh("x");
         tx.steps
             .push(Step::Let(r.clone(), format!("{cur}.get({c})")));
+        self.stored(ti, &r);
         let mut env = match iface {
             None => self.tmpl_env(ti, &r),
             Some(idef) => extend(
@@ -5419,6 +5445,116 @@ pub fn generate<'a>(
 /// Rounds of adding the templates a model's code uses (`generate`).
 const IMPORT_ROUNDS: usize = 8;
 
+/// Issue #34: the list fields that the template's `ensure` requires to be
+/// empty, as paths from the contract (`.a.b`). The precondition is
+/// evaluated on a symbolic contract by an evaluator of its own (`ev`); the
+/// conditions that hold on every way it can be `true` (`ensure_holds`) and
+/// read `this.a.b.length() == 0` (Daml's `null`, or a `case` with a `[]`
+/// alternative) are kept.
+fn ensure_nil<'a>(ev: &Ev<'_, 'a>, t: &Tmpl<'a>) -> Vec<String> {
+    let Some(pc) = t.def.precond.as_ref() else {
+        return vec![];
+    };
+    ev.fuel.set(FUEL);
+    let env = extend(&None, t.p.id(t.def.param_interned_str), Th::done(V::Q(ENSURE_THIS.into())));
+    let v = ev.eval(t.p, &env, pc);
+    let conds = ensure_holds(&|x| ev.force(x), &v, &Cell::new(ENSURE_WORK)).unwrap_or_default();
+    nil_paths(&conds)
+}
+
+/// What a list cut at its bound evaluates to (`V::Fail`, so that the path
+/// is left out): a limit of the evaluator, not an error of Daml.
+const BOUND_CUT: &str = "bound";
+const UNROLL_CUT: &str = "list longer than the unrolling bound";
+
+/// The name the contract has while `ensure_nil` evaluates its `ensure`.
+const ENSURE_THIS: &str = "ensure_this";
+
+/// How many values `ensure_holds` looks at, at most.
+const ENSURE_WORK: u32 = 10_000;
+
+/// The conditions that hold on every way `v` can be `true`, or `None` when
+/// it never can (`false`, or an error). A list cut at its bound may be a way
+/// to `true` on longer lists, so it claims nothing. `left` bounds the work:
+/// past it, nothing more is claimed.
+fn ensure_holds<'a>(
+    force: &dyn Fn(&Th<'a>) -> V<'a>,
+    v: &V<'a>,
+    left: &Cell<u32>,
+) -> Option<std::collections::BTreeSet<String>> {
+    if left.get() == 0 {
+        return Some(Default::default());
+    }
+    left.set(left.get() - 1);
+    match v {
+        V::Fail(m) if m == BOUND_CUT || m == UNROLL_CUT => Some(Default::default()),
+        V::Bool(false) | V::Fail(_) => None,
+        V::Ite(c, a, b) => {
+            let a = ensure_holds(force, &force(a), left).map(|mut x| {
+                x.insert(c.clone());
+                x
+            });
+            match (a, ensure_holds(force, &force(b), left)) {
+                (Some(x), Some(y)) => Some(x.intersection(&y).cloned().collect()),
+                (x, None) => x,
+                (None, y) => y,
+            }
+        }
+        _ => Some(Default::default()),
+    }
+}
+
+/// The paths (`.a.b`) of the conditions `(ensure_this.a.b.length() == 0)`.
+fn nil_paths(conds: &std::collections::BTreeSet<String>) -> Vec<String> {
+    conds
+        .iter()
+        .filter_map(|c| c.strip_prefix(&format!("({ENSURE_THIS}"))?.strip_suffix(".length() == 0)"))
+        .filter(|p| {
+            p.starts_with('.')
+                && p[1..].split('.').all(|f| !f.is_empty() && f.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        })
+        .map(String::from)
+        .collect()
+}
+
+/// A fresh evaluator over `w`, whose Quint type names avoid `reserved`.
+fn new_ev<'w, 'a>(w: &'w World<'a>, reserved: Vec<String>, opts: &Options, any_value: bool, defs: bool) -> Ev<'w, 'a> {
+    Ev {
+        w,
+        fuel: Cell::new(0),
+        globals: RefCell::new(HashMap::new()),
+        types: RefCell::new(Types {
+            reserved,
+            ..Types::default()
+        }),
+        uses_now: Cell::new(false),
+        any_value,
+        any_bools: RefCell::new(Vec::new()),
+        approx: RefCell::new(Vec::new()),
+        bounded: Cell::new(false),
+        fresh: Cell::new(0),
+        any_depth: Cell::new(0),
+        lists: ListBounds::new(opts.max_list),
+        unknown_folds: RefCell::new(Vec::new()),
+        in_cmp: Cell::new(0),
+        helpers: Cell::new(false),
+        defs,
+        all_defs: opts.all_defs,
+        pd_memo: RefCell::new(HashMap::new()),
+        pd_busy: RefCell::new(HashSet::new()),
+        pd_text: RefCell::new(Vec::new()),
+        pd_next: Cell::new(0),
+        pd_refund: Cell::new(FUEL),
+        sorted: Cell::new(false),
+        exploded: Cell::new(false),
+        no_sort: Cell::new(false),
+        ty_needs: RefCell::new(HashMap::new()),
+        key_lts: RefCell::new(BTreeMap::new()),
+        ty_needs_global: RefCell::new(HashMap::new()),
+        known_nil: RefCell::new(HashSet::new()),
+    }
+}
+
 fn generate_with<'a>(
     w: &World<'a>,
     main: &'a LoadedPackage,
@@ -5455,44 +5591,13 @@ fn generate_with<'a>(
             cands.push((k.clone(), name, tp, owner));
         }
     }
-    let ev = Ev {
-        w,
-        fuel: Cell::new(0),
-        globals: RefCell::new(HashMap::new()),
-        types: RefCell::new(Types {
-            reserved: cands
-                .iter()
-                .map(|c| c.1.clone())
-                .chain(["Set", "List", "Int", "Bool", "Str", "Nat", "Map"].map(String::from))
-                .collect(),
-            ..Types::default()
-        }),
-        uses_now: Cell::new(false),
-        any_value: opts.any_value,
-        any_bools: RefCell::new(Vec::new()),
-        approx: RefCell::new(Vec::new()),
-        bounded: Cell::new(false),
-        fresh: Cell::new(0),
-        any_depth: Cell::new(0),
-        lists: ListBounds::new(opts.max_list),
-        unknown_folds: RefCell::new(Vec::new()),
-        in_cmp: Cell::new(0),
-        helpers: Cell::new(false),
-        defs: opts.defs,
-        all_defs: opts.all_defs,
-        pd_memo: RefCell::new(HashMap::new()),
-        pd_busy: RefCell::new(HashSet::new()),
-        pd_text: RefCell::new(Vec::new()),
-        pd_next: Cell::new(0),
-        pd_refund: Cell::new(FUEL),
-        sorted: Cell::new(false),
-        exploded: Cell::new(false),
-        no_sort: Cell::new(false),
-        ty_needs: RefCell::new(HashMap::new()),
-        key_lts: RefCell::new(BTreeMap::new()),
-        ty_needs_global: RefCell::new(HashMap::new()),
-    };
-    let mut tmpls = Vec::new();
+    let reserved: Vec<String> = cands
+        .iter()
+        .map(|c| c.1.clone())
+        .chain(["Set", "List", "Int", "Bool", "Str", "Nat", "Map"].map(String::from))
+        .collect();
+    let ev = new_ev(w, reserved.clone(), opts, opts.any_value, opts.defs);
+    let mut tmpls: Vec<Tmpl<'a>> = Vec::new();
     for (key, name, def, owner) in &cands {
         match ev.qty_con(key, vec![], 0) {
             Ok(QTy::Rec(fields)) => tmpls.push(Tmpl {
@@ -5501,6 +5606,7 @@ fn generate_with<'a>(
                 p: owner,
                 def,
                 fields,
+                nil_facts: Vec::new(),
             }),
             Ok(_) => skipped.push((
                 format!("create {}", ident(&key.2)),
@@ -5519,6 +5625,14 @@ fn generate_with<'a>(
                 }
             }
         }
+    }
+
+    // Issue #34: what each template's `ensure` says about its list fields,
+    // found by a separate evaluator, so that nothing it records (types,
+    // globals, defs) reaches the model.
+    let facts = new_ev(w, reserved, opts, false, false);
+    for t in tmpls.iter_mut() {
+        t.nil_facts = ensure_nil(&facts, t);
     }
 
     let imported: Vec<String> = tmpls
@@ -5703,6 +5817,8 @@ fn generate_with<'a>(
             g.ev.approx.borrow_mut().clear();
             g.ev.any_bools.borrow_mut().clear();
             g.ev.fuel.set(FUEL);
+            // (Names are fresh across the module; this only keeps the set small.)
+            g.ev.known_nil.borrow_mut().clear();
             g.ev.pd_refund.set(FUEL);
             // A cached global may hold an `anyb` declared in another action,
             // or a sort helper's call.
@@ -5868,6 +5984,8 @@ fn generate_with<'a>(
                 g.ev.approx.borrow_mut().clear();
                 g.ev.any_bools.borrow_mut().clear();
                 g.ev.fuel.set(FUEL);
+                // (Names are fresh across the module; this only keeps the set small.)
+                g.ev.known_nil.borrow_mut().clear();
                 g.ev.pd_refund.set(FUEL);
                 // A cached global may also hold a sort helper's call.
                 if g.ev.any_value || no_sort {
@@ -6277,6 +6395,65 @@ fn generate_with<'a>(
 
 #[cfg(test)]
 mod tests {
+    /// Issue #34: what holds on every way an `ensure` can be `true`.
+    #[test]
+    fn ensure_holds_keeps_what_every_true_way_checks() {
+        let d = |v: V<'static>| Th::done(v);
+        let ite = |c: &str, a: V<'static>, b: V<'static>| V::Ite(c.into(), d(a), d(b));
+        let force = |t: &Th<'static>| match &*t.0.borrow() {
+            TS::Done(v) => v.clone(),
+            _ => V::Opaque("not done".into()),
+        };
+        let holds = |v: &V<'static>, work: u32| {
+            ensure_holds(&force, v, &Cell::new(work)).map(|x| x.into_iter().collect::<Vec<_>>())
+        };
+        // `c && null xs`, with `false` (not an error) on the other ways.
+        let v = ite("c", ite("(x.length() == 0)", V::Bool(true), V::Bool(false)), V::Bool(false));
+        assert_eq!(holds(&v, 100), Some(vec!["(x.length() == 0)".into(), "c".into()]));
+        // Only what both branches check: `case o of None -> null xs; Some _ -> null xs && d`.
+        let v = ite(
+            "o",
+            ite("n", V::Bool(true), V::Fail("e".into())),
+            ite("n", ite("d", V::Bool(true), V::Bool(false)), V::Bool(false)),
+        );
+        assert_eq!(holds(&v, 100), Some(vec!["n".into()]));
+        // `null xs || f`: neither holds on every way.
+        let v = ite("n", V::Bool(true), ite("f", V::Bool(true), V::Bool(false)));
+        assert_eq!(holds(&v, 100), Some(vec![]));
+        // A list cut at the bound may be true on longer lists (an `ensure`
+        // of `null xs || atLeastFive xs`): it is no error, and claims nothing.
+        for cut in [BOUND_CUT, UNROLL_CUT] {
+            let v = ite("(x.length() == 0)", V::Bool(true), ite("(x.tail().length() == 0)", V::Bool(false), V::Fail(cut.into())));
+            assert_eq!(holds(&v, 100), Some(vec![]), "{cut}");
+        }
+        // Never true, and a symbolic `true` that claims nothing.
+        assert_eq!(holds(&ite("c", V::Bool(false), V::Fail("e".into())), 100), None);
+        assert_eq!(holds(&V::Q("b".into()), 100), Some(vec![]));
+        // Past the work bound a value claims nothing, and is not taken to
+        // be never true: the bound only loses facts.
+        let v = ite("c", ite("n", V::Bool(true), V::Bool(false)), V::Bool(false));
+        assert_eq!(holds(&v, 5), Some(vec!["c".into(), "n".into()]));
+        assert_eq!(holds(&v, 4), Some(vec![]));
+        assert_eq!(holds(&v, 0), Some(vec![]));
+    }
+
+    #[test]
+    fn nil_paths_reads_only_fields_of_the_contract() {
+        let conds: std::collections::BTreeSet<String> = [
+            "(ensure_this.a.b.length() == 0)",
+            "(ensure_this.c.length() == 0)",
+            "(ensure_this.length() == 0)",
+            "(ensure_this.a.nth(0).length() == 0)",
+            "(other.a.length() == 0)",
+            "(ensure_this.a.length() > 0)",
+            "(ensure_this.a.length() == 0) and (ensure_this.b.length() == 0)",
+            "(ensure_thisx.a.length() == 0)",
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(nil_paths(&conds), [".a.b", ".c"]);
+    }
+
     use super::*;
 
     /// #70: `STR_RANK` ranks the strings themselves, unescaped, in

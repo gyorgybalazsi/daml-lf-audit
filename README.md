@@ -40,8 +40,8 @@ This is a research prototype, started in November 2026. In short:
   attack traces, and tell the buggy variants of our own vault benchmark apart
   from the correct one.
 * On Canton Network's [Splice](https://github.com/canton-network/splice),
-  249 of 369 business choices are translated into the model by default so
-  far, and 263 with `--any-value`; no properties have been checked on it yet.
+  257 of 369 business choices are translated into the model by default so
+  far, and 271 with `--any-value`; no properties have been checked on it yet.
 
 [Status](docs/book/src/status.md) in the book gives the details and what is still open,
 and the open work is tracked in the

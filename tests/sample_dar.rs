@@ -2538,3 +2538,78 @@ fn split_on_an_unknown_text_is_a_table_lookup() {
         assert!(seen, "{inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
     }
 }
+
+fn ensure_dar() -> PathBuf {
+    root().join("samples/ensure/lfaudit-ensure-1.0.0.dar")
+}
+
+/// Issue #34: a list field that a template's `ensure` requires to be empty
+/// (on every way the `ensure` can hold) is `[]` on a contract read from the
+/// ledger, so a loop of updates over it runs zero times: exact, where a
+/// loop over a stored list is otherwise unrolled to the list bound and
+/// marked bounded. Plan's `ensure` checks `null pending` in both branches
+/// of a `case`; Loose's `null pending || flag` does not make the list
+/// empty, and its loop stays bounded.
+#[test]
+fn ensure_makes_a_stored_list_empty() {
+    let dar = ensure_dar();
+    let dar = dar.to_str().unwrap();
+    for any in [false, true] {
+        let mut args = vec!["quint", "--report", dar];
+        if any {
+            args.push("--any-value");
+        }
+        let rep = report(&args);
+        assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
+        assert_eq!(rep["approximated"], serde_json::json!([]), "{rep}");
+        // The exercised contract, the one an interface choice reads, and a
+        // fetched one: each loop is over an empty list, one exact path.
+        for a in ["Plan.Run", "Plan.HasPending.Flush", "Driver.RunFor"] {
+            assert_eq!(paths_of(&rep, a), Some(1), "{a} (any {any}): {rep}");
+        }
+        // Only the creates pick their list argument from short lists, and
+        // Loose's loop is unrolled to the bound.
+        assert_eq!(rep["bounded"], serde_json::json!(["create Loose", "create Plan", "Loose.RunLoose"]), "{rep}");
+    }
+    let (code, qnt) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    // No loop is written: the runs make no Note.
+    for a in ["Plan_Run", "Plan_HasPending_Flush", "Driver_RunFor"] {
+        let b = action_block(&qnt, a);
+        assert!(b.contains("Note_acs' = Note_acs,") && b.contains("nextCid' = nextCid + 0,"), "{a}: {b}");
+        assert!(!b.contains(".pending"), "{a}: {b}");
+    }
+    let b = action_block(&qnt, "Loose_RunLoose");
+    assert!(b.contains("pending.length() <= 4"), "{b}");
+    // The create still checks the ensure: a Plan with items is never made.
+    let create = action_block(&qnt, "create_Plan");
+    assert!(create.contains(".pending.length() == 0"), "{create}");
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let dir = root().join("target/ensure-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root().join("samples/ensure/props.qnt"), dir.join("props.qnt")).unwrap();
+    let out = dir.join("ensure.qnt");
+    assert_eq!(run(&["quint", dar, "-o", out.to_str().unwrap()]).0, 0);
+    for (inv, holds) in [
+        ("planRunMakesNoNote", true),
+        ("noPlanRun", false),
+        ("noDriverRun", false),
+        ("looseEmpty", false),
+    ] {
+        let out = Command::new(quint[0])
+            .args(&quint[1..])
+            .current_dir(&dir)
+            .args(["run", "props.qnt", "--main=props"])
+            .arg(format!("--invariant={inv}"))
+            .args(["--max-samples=2000", "--max-steps=4", "--backend=typescript", "--seed=7"])
+            .output()
+            .unwrap();
+        let r = String::from_utf8_lossy(&out.stdout);
+        let seen = if holds { r.contains("[ok] No violation found") } else { r.contains(&format!("❌ {inv}")) };
+        assert!(seen, "{inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
+    }
+}

@@ -39,9 +39,9 @@ This is a research prototype, started in November 2026. What it shows so far:
   ([#54](https://github.com/gyorgybalazsi/daml-lf-audit/issues/54)): the
   choices it reaches then exhaust the evaluation budget or exceed 64 paths.
   Counted over all 369 business choices of the 34 packages, by default and
-  with `--any-value`, the count is 249 and 263 since `splitOn` of an unknown
-  text became a table lookup
-  ([#117](https://github.com/gyorgybalazsi/daml-lf-audit/issues/117)); the
+  with `--any-value`, the count is 257 and 271 since the evaluator reads a
+  contract's `ensure`
+  ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)); the
   steps in between are in [Splice coverage](quint/coverage.md).
   No properties have been checked on Splice yet.
 
