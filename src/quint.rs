@@ -2465,6 +2465,19 @@ impl<'w, 'a> Ev<'w, 'a> {
                 Th::done(self.apply(self.force(&b), args)),
             ),
             V::Fail(_) | V::Opaque(_) => f,
+            // Issue #81: two Daml-LF updates are functions, `FetchByKey` of
+            // the key and `QueryNByKey` (what `lookupNByKey` compiles to) of
+            // the number of contracts and the key (`typeOfUpdate` in Canton's
+            // validation/Typing.scala). Keys are not modelled. Any other
+            // update applied to an argument is an evaluator bug, below.
+            V::Upd(_, _, u)
+                if matches!(
+                    u.sum,
+                    Some(lf::update::Sum::FetchByKey(_) | lf::update::Sum::QueryNByKey(_))
+                ) =>
+            {
+                V::Opaque("contract key updates".into())
+            }
             _ => V::Opaque("application of a non-function".into()),
         }
     }

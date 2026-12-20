@@ -2613,3 +2613,28 @@ fn ensure_makes_a_stored_list_empty() {
         assert!(seen, "{inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
     }
 }
+
+/// Issue #81: `lookupNByKey` compiles to Daml-LF's `QueryNByKey`, an update
+/// applied to its count and key (`fetchByKey`'s `FetchByKey`, applied to the
+/// key, takes the same arm; no fixture calls it). Contract keys are not modelled, so the
+/// action is left out with a reason that names them, in both modes; a
+/// choice without a key is translated.
+#[test]
+fn a_key_query_is_dropped_as_a_contract_key_update() {
+    let dar = root().join("samples/keys/lfaudit-keys-1.0.0.dar");
+    let dar = dar.to_str().unwrap();
+    for any in [false, true] {
+        let mut args = vec!["quint", "--report", dar];
+        if any {
+            args.push("--any-value");
+        }
+        let rep = report(&args);
+        assert_eq!(
+            rep["dropped"],
+            serde_json::json!([{"action": "Desk.Sum", "reason": "contract key updates"}]),
+            "any {any}: {rep}"
+        );
+        assert_eq!(rep["approximated"], serde_json::json!([]), "{rep}");
+        assert_eq!(paths_of(&rep, "Desk.Plain"), Some(1), "{rep}");
+    }
+}

@@ -1,0 +1,44 @@
+module Keys where
+
+import DA.ContractKeys (lookupNByKey)
+
+-- A lock, found by its owner and tag.
+template Lock
+  with
+    owner : Party
+    tag : Text
+    amount : Int
+  where
+    signatory owner
+    key (owner, tag) : (Party, Text)
+    maintainer key._1
+
+-- What a desk adds up.
+template Total
+  with
+    owner : Party
+    amount : Int
+  where
+    signatory owner
+
+template Desk
+  with
+    owner : Party
+  where
+    signatory owner
+
+    -- Adds up the amounts of at most three of the owner's locks with a tag.
+    nonconsuming choice Sum : ContractId Total
+      with
+        tag : Text
+      controller owner
+      do
+        locks <- lookupNByKey @Lock 3 (owner, tag)
+        create Total with owner; amount = sum (map (\(_, l) -> l.amount) locks)
+
+    -- No key: translated as before.
+    nonconsuming choice Plain : ContractId Total
+      with
+        amount : Int
+      controller owner
+      do create Total with owner; amount
