@@ -1,0 +1,139 @@
+module Recursive where
+
+import DA.Map qualified as Map
+import DA.TextMap qualified as TM
+
+-- A recursive value, shaped like Splice's AnyValue: a list, a map and an
+-- optional hold more values of the same type, and a contract id names an
+-- interface no template implements (Splice's AnyContract).
+data Val
+  = VInt Int
+  | VText Text
+  | VParty Party
+  | VList [Val]
+  | VMap (TM.TextMap Val)
+  | VOpt (Optional Val)
+  | VCid (ContractId Anything)
+  deriving (Eq, Show)
+
+data NoView = NoView with note : Text deriving (Eq, Show)
+
+interface Anything where
+  viewtype NoView
+
+-- A recursive type used as a map key.
+data Key = KLeaf Int | KNode [Key] deriving (Eq, Ord, Show)
+
+-- A context of named values, as Splice passes one with each choice.
+template Desk
+  with
+    clerk : Party
+    context : TM.TextMap Val
+  where
+    signatory clerk
+
+    -- A case on a value of the type: the beneficiary is the party stored
+    -- under "to". The model unfolds the type one level, so this translates
+    -- exactly in both modes.
+    nonconsuming choice Pay : ContractId Slip
+      with
+        amount : Int
+      controller clerk
+      do
+        case TM.lookup "to" context of
+          Some (VParty to) -> create Slip with clerk; to; amount
+          _ -> abort "no beneficiary"
+
+    -- Reads inside a list: the elements are values of the type itself,
+    -- which the model leaves unknown. Dropped by default, approximated
+    -- with --any-value.
+    nonconsuming choice First : ContractId Slip
+      controller clerk
+      do
+        case TM.lookup "to" context of
+          Some (VList (VParty to :: _)) -> create Slip with clerk; to; amount = 1
+          _ -> abort "no list"
+
+    -- Builds a list of values: a payload the model cannot write, refused.
+    choice Wrap : ContractId Desk
+      controller clerk
+      do
+        create this with context = TM.insert "all" (VList [VInt 1]) context
+
+    -- Compares two values of the type: EQUAL at a type that holds the
+    -- unknown elements, refused.
+    nonconsuming choice Same : ContractId Slip
+      with
+        other : Val
+      controller clerk
+      do
+        case TM.lookup "to" context of
+          Some v | v == other -> create Slip with clerk; to = clerk; amount = 2
+          _ -> abort "different"
+
+    -- Compares two lists of the type: EQUAL_LIST at a type that holds the
+    -- unknown elements, refused.
+    nonconsuming choice SameList : ContractId Slip
+      with
+        xs : [Val]
+        ys : [Val]
+      controller clerk
+      do
+        if xs == ys then create Slip with clerk; to = clerk; amount = 3
+        else abort "different"
+
+    -- Looks up a key of a recursive type in a map: two keys Daml tells
+    -- apart can be one model value, refused.
+    nonconsuming choice Look : ContractId Slip
+      with
+        m : Map.Map Key Int
+      controller clerk
+      do
+        case Map.lookup (KLeaf 1) m of
+          Some n -> create Slip with clerk; to = clerk; amount = n
+          None -> abort "no key"
+
+    -- Reads a map and an optional of values of the type: their contents
+    -- are unknown. Dropped by default, approximated with --any-value.
+    nonconsuming choice Nested : ContractId Slip
+      controller clerk
+      do
+        case TM.lookup "m" context of
+          Some (VMap m) -> create Slip with clerk; to = clerk; amount = TM.size m
+          _ -> abort "no map"
+
+    nonconsuming choice Opt : ContractId Slip
+      controller clerk
+      do
+        case TM.lookup "o" context of
+          Some (VOpt (Some _)) -> create Slip with clerk; to = clerk; amount = 5
+          _ -> abort "no optional"
+
+    -- Builds a value whose payload is known: translated.
+    choice Tag : ContractId Desk
+      with
+        p : Party
+      controller clerk
+      do
+        create this with context = TM.insert "to" (VParty p) context
+
+    -- Reads a contract id no template can have and fetches through it
+    -- as a Slip, as Splice coerces an AnyContract id: unknown, so dropped
+    -- by default and approximated with --any-value.
+    nonconsuming choice Redeem : ContractId Slip
+      controller clerk
+      do
+        case TM.lookup "c" context of
+          Some (VCid c) -> do
+            s <- fetch (coerceContractId c : ContractId Slip)
+            create s with amount = s.amount + 1
+          _ -> abort "no id"
+
+template Slip
+  with
+    clerk : Party
+    to : Party
+    amount : Int
+  where
+    signatory clerk
+    observer to

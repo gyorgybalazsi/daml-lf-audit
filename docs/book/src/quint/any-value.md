@@ -1,7 +1,8 @@
 # Approximating unknown values: `--any-value`
 
 With the `--any-value` flag, a value the evaluator cannot compute (a
-hash, text processing, a field of a recursive type such as `AnyValue`) no
+hash, text processing, a value inside a recursive type such as `AnyValue`'s
+`AV_List`) no
 longer drops the choice. It becomes a nondeterministic value of the right type
 (`nondet any12 = PARTIES.oneOf()`), an unknown condition becomes a
 nondeterministic boolean, and a `case` on an unknown value that decides which
@@ -51,8 +52,10 @@ computed even when the check passes; the evaluator skips it, which changes
 nothing because `show` and joining texts never fail.
 
 A loop whose update runs once per element of a list of unknown length, such
-as `mapA_ archive (ids v)` over contract ids read out of a recursive value
-(Splice's `AnyValue`), is approximated by running it 0, 1 or 2 times (or up
+as `mapA_ archive (ids v)` over contract ids read out of the list inside a
+recursive value (Splice's `AnyValue`; since
+[#113](https://github.com/gyorgybalazsi/daml-lf-audit/issues/113) the value
+itself is unfolded one level, so only the list's elements are unknown), is approximated by running it 0, 1 or 2 times (or up
 to `--max-list N`), each element an unknown value, picked by fresh
 nondeterministic booleans. Every list of at most that length is covered, and
 a violation that needs a longer list is missed, so the action is listed as

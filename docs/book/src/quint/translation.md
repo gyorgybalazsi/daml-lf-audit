@@ -66,7 +66,7 @@ except interfaces:
 | `Optional a` | `Set[a]` with at most one element |
 | `[a]`, `Map k v`, `TextMap v` | `List[a]`, `k -> v` |
 | variants, enums | Quint sum types, declared at the top of the module |
-| recursive types (such as `AnyValue`) | an opaque `str`: a choice that inspects one is not translated |
+| recursive variants (such as `AnyValue`) | unfolded one level: a Quint sum type whose constructors keep their payloads, except that a position holding the type itself (the elements of `AnyValue`'s `AV_List`, the values of its `AV_Map`) is an opaque `str`. A `case` on the value translates; a binder on such a payload is an unknown value (the choice is dropped by default, approximated with `--any-value`), and so is a payload holding a contract id that no loaded template can have (`AnyValue`'s `AV_ContractId`, whose `AnyContract` nothing implements). Other payloads range over the model's domains, as choice arguments do: a text is one of `PARTIES`, so a comparison such as `t == "x"` takes one branch. Building a value whose payload holds the opaque `str`, and `EQUAL`, `EQUAL_LIST` or a `GenMap` insert, lookup or delete at a type that can hold it (so `==` on lists and maps of the type too), are not translated: two values Daml tells apart can be one Quint value. With mutually recursive variants, which one keeps the other's payloads depends on which is translated first. Other recursive types are an opaque `str` |
 
 Pattern matches on symbolic values become `if` chains over Quint operators
 (`size()`, `length()`, `match`), and `foldl`/`foldr` on a symbolic list become

@@ -959,8 +959,10 @@ enum QTy {
     Named(usize, Vec<QTy>),
     /// A type parameter of a generic variant.
     Var(String),
-    /// A recursive data type: an uninterpreted value. Choices that inspect
-    /// or build one are not translated.
+    /// A recursive data type below its one unfolded level (issue #113), or
+    /// a recursive record: one placeholder value. A choice that inspects it,
+    /// builds a value holding it, or compares values holding it is not
+    /// translated (approximated with --any-value).
     Abstract(String),
 }
 
@@ -981,9 +983,36 @@ struct Types {
     reserved: Vec<String>,
     uses_time: bool,
     recursive: HashMap<Key, bool>,
+    /// Recursive variants whose constructors are being translated: inside
+    /// them the type is `Abstract` (unfolded one level, issue #113).
+    unfolding: std::collections::HashSet<Key>,
 }
 
 impl Types {
+    /// The recursive type whose placeholder a value of type `t` can hold,
+    /// looking through the constructors of the variants it names (issue
+    /// #113). Two such values can differ in Daml where the model holds the
+    /// same placeholder, so Quint's `==` cannot decide them.
+    fn placeholder(&self, t: &QTy) -> Option<String> {
+        fn go(ty: &Types, t: &QTy, seen: &mut std::collections::HashSet<usize>) -> Option<String> {
+            match t {
+                QTy::Abstract(n) => Some(n.clone()),
+                QTy::List(x) | QTy::Opt(x) => go(ty, x, seen),
+                QTy::Map(k, v) => go(ty, k, seen).or_else(|| go(ty, v, seen)),
+                QTy::Rec(fs) => fs.iter().find_map(|(_, t)| go(ty, t, seen)),
+                QTy::Named(i, args) => args.iter().find_map(|t| go(ty, t, seen)).or_else(|| {
+                    if !seen.insert(*i) {
+                        return None;
+                    }
+                    let d = ty.decls.get(*i)?.as_ref()?;
+                    d.ctors.iter().find_map(|(_, t)| go(ty, t, seen))
+                }),
+                _ => None,
+            }
+        }
+        go(self, t, &mut Default::default())
+    }
+
     fn decl(&self, i: usize) -> &Decl {
         self.decls[i].as_ref().expect("declaration in progress")
     }
@@ -1227,7 +1256,15 @@ impl<'w, 'a> Ev<'w, 'a> {
     fn qty_con(&self, key: &Key, args: Vec<QTy>, depth: u32) -> Result<QTy, String> {
         use lf::def_data_type::DataCons as D;
         if self.is_recursive(key) {
-            return Ok(QTy::Abstract(ident(&key.2)));
+            let variant = matches!(
+                self.w.data_type_by_key(key).and_then(|(_, dt)| dt.data_cons.as_ref()),
+                Some(D::Variant(_))
+            );
+            if !variant || self.types.borrow().unfolding.contains(key) {
+                return Ok(QTy::Abstract(ident(&key.2)));
+            }
+            let i = self.named(key)?;
+            return Ok(QTy::Named(i, args));
         }
         let (owner, dt) = self
             .w
@@ -1274,9 +1311,6 @@ impl<'w, 'a> Ev<'w, 'a> {
     /// The Quint sum type for a Daml variant or enum, declared on first use.
     fn named(&self, key: &Key) -> Result<usize, String> {
         use lf::def_data_type::DataCons as D;
-        if self.is_recursive(key) {
-            return Err(format!("recursive data type {}", key.2));
-        }
         if let Some(r) = self.types.borrow().by_key.get(key) {
             return match r {
                 Ok(i) if self.types.borrow().decls[*i].is_none() => {
@@ -1305,6 +1339,10 @@ impl<'w, 'a> Ev<'w, 'a> {
             .iter()
             .map(|n| (n.clone(), QTy::Var(tyvar(n))))
             .collect();
+        let rec = self.is_recursive(key);
+        if rec {
+            self.types.borrow_mut().unfolding.insert(key.clone());
+        }
         let ctors: Result<Vec<(String, QTy)>, String> = match dt.data_cons.as_ref() {
             Some(D::Variant(v)) => v
                 .fields
@@ -1325,6 +1363,9 @@ impl<'w, 'a> Ev<'w, 'a> {
             _ => Err("not a variant".into()),
         };
         let mut ty = self.types.borrow_mut();
+        if rec {
+            ty.unfolding.remove(key);
+        }
         match ctors {
             Ok(ctors) => {
                 let base = ident(key.2.rsplit('.').next().unwrap_or(&key.2));
@@ -1350,6 +1391,18 @@ impl<'w, 'a> Ev<'w, 'a> {
                 Err(e)
             }
         }
+    }
+}
+
+/// Whether a type holds a recursive type's placeholder.
+fn has_abstract(t: &QTy) -> bool {
+    match t {
+        QTy::Abstract(_) => true,
+        QTy::List(x) | QTy::Opt(x) => has_abstract(x),
+        QTy::Map(k, v) => has_abstract(k) || has_abstract(v),
+        QTy::Rec(fs) => fs.iter().any(|(_, t)| has_abstract(t)),
+        QTy::Named(_, args) => args.iter().any(has_abstract),
+        _ => false,
     }
 }
 
@@ -1427,6 +1480,22 @@ struct Ev<'w, 'a> {
 
 impl<'w, 'a> Ev<'w, 'a> {
     /// Whether the template implements the interface (directly).
+    /// A contract id in `t` that no template in the loaded DARs can have:
+    /// an unknown template, or an interface nothing implements. The model's
+    /// domain for it is `Set(-1)` (see `domain`).
+    fn dead_cid(&self, ty: &Types, t: &QTy) -> Option<String> {
+        match t {
+            QTy::Cid(None) => Some("a contract id of an unknown template".into()),
+            QTy::Cid(Some(k)) => (self.w.template_by_key(k).is_none() && self.w.implementers_of(k).is_empty())
+                .then(|| format!("a contract id of {}, which no template implements", k.2)),
+            QTy::List(x) | QTy::Opt(x) => self.dead_cid(ty, x),
+            QTy::Map(k, v) => self.dead_cid(ty, k).or_else(|| self.dead_cid(ty, v)),
+            QTy::Rec(fs) => fs.iter().find_map(|(_, t)| self.dead_cid(ty, t)),
+            QTy::Named(_, args) => args.iter().find_map(|t| self.dead_cid(ty, t)),
+            _ => None,
+        }
+    }
+
     fn implements(&self, t: &Key, i: &Key) -> bool {
         self.w.template_by_key(t).is_some_and(|(owner, def)| {
             def.implements
@@ -1514,6 +1583,9 @@ impl<'w, 'a> Ev<'w, 'a> {
         let key = key.as_ref().ok_or("variant of an unknown type")?;
         let i = self.named(key)?;
         let ty = self.types.borrow();
+        if arg.is_some() && ty.decl(i).ctors.iter().any(|(c, t)| c == con && has_abstract(t)) {
+            return Err(format!("recursive data type {}", key.2));
+        }
         let unit = ty
             .decl(i)
             .ctors
@@ -1813,6 +1885,23 @@ impl<'w, 'a> Ev<'w, 'a> {
                         },
                         _ => None,
                     });
+                // Equality, and a map's key lookup, at a type that holds a
+                // recursive type's placeholder: two values Daml tells apart
+                // can be the same Quint value, so the builtin is refused
+                // (issue #113). The first type argument is the compared
+                // element (EQUAL, EQUAL_LIST) or the key (GENMAP_*).
+                let eq = a.expr.as_deref().map(|x| p.expr(x)).is_some_and(|x| {
+                    matches!(&x.sum, Some(S::Builtin(b)) if matches!(BF::try_from(*b), Ok(BF::Equal | BF::EqualList | BF::GenmapInsert | BF::GenmapLookup | BF::GenmapDelete)))
+                });
+                if eq {
+                    if let Some(t) = a.types.first() {
+                        if let Ok(qt) = self.qty(p, t, &self.ty_sub(env), 0) {
+                            if let Some(n) = self.types.borrow().placeholder(&qt) {
+                                return V::Opaque(format!("equality on values of the recursive data type {n}"));
+                            }
+                        }
+                    }
+                }
                 // GENMAP_KEYS and GENMAP_VALUES list the keys in Daml's
                 // order on the key type, so they take it as an argument.
                 let keys = a.expr.as_deref().map(|x| p.expr(x)).is_some_and(|x| {
@@ -3053,8 +3142,10 @@ impl<'w, 'a> Ev<'w, 'a> {
     }
 
     /// Whether the type abstraction `e` must keep its type arguments: its
-    /// body applies GENMAP_KEYS or GENMAP_VALUES, or a global that needs
-    /// them, at a type that names a type variable. Every other type
+    /// body applies GENMAP_KEYS or GENMAP_VALUES (the key order), EQUAL,
+    /// EQUAL_LIST or a GenMap insert, lookup or delete (refused at a type
+    /// holding a recursive type's placeholder, issue #113), or a global that
+    /// needs them, at a type that names a type variable. Every other type
     /// abstraction is evaluated with its types ignored, as before #74.
     fn needs_types(&self, p: P<'a>, e: &'a lf::Expr) -> bool {
         use lf::expr::Sum as S;
@@ -3072,7 +3163,18 @@ impl<'w, 'a> Ev<'w, 'a> {
                 let Some(S::TyApp(t)) = &x.sum else { return };
                 let Some(h) = t.expr.as_deref().map(|h| p.expr(h)) else { return };
                 found = match &h.sum {
-                    Some(S::Builtin(b)) if matches!(BF::try_from(*b), Ok(BF::GenmapKeys | BF::GenmapValues)) => {
+                    Some(S::Builtin(b))
+                        if matches!(
+                            BF::try_from(*b),
+                            Ok(BF::GenmapKeys
+                                | BF::GenmapValues
+                                | BF::Equal
+                                | BF::EqualList
+                                | BF::GenmapInsert
+                                | BF::GenmapLookup
+                                | BF::GenmapDelete)
+                        ) =>
+                    {
                         t.types.first().is_some_and(|t| lf_has_var(p, t))
                     }
                     Some(S::Val(v)) => t.types.iter().any(|t| lf_has_var(p, t)) && self.global_needs(p, v),
@@ -3379,21 +3481,39 @@ impl<'w, 'a> Ev<'w, 'a> {
                         Ok(i) => i,
                         Err(e) => return V::Opaque(e),
                     };
-                    let (c, unit, total) = {
+                    let (c, unit, total, abs, dead) = {
                         let ty = self.types.borrow();
                         let d = ty.decl(i);
+                        let payload = d.ctors.iter().find(|(n, _)| *n == con).map(|(_, t)| t);
                         (
                             ty.ctor(i, &con),
-                            d.ctors.iter().any(|(n, t)| *n == con && *t == QTy::Unit),
+                            payload == Some(&QTy::Unit),
                             d.ctors.len(),
+                            payload.is_some_and(has_abstract),
+                            payload.and_then(|t| self.dead_cid(&ty, t)),
                         )
                     };
+                    // In a recursive variant (issue #113), a payload is drawn
+                    // from the model's domain of its type. A contract id no
+                    // modelled template can have is `-1` there, a known value
+                    // standing in for an unknown one (a coerced id would never
+                    // match a contract), so the payload stays unknown instead.
+                    let abs = abs || (dead.is_some() && self.is_recursive(&key));
                     ctor_total = total;
                     if !seen_ctors.contains(&con) {
                         seen_ctors.push(con);
                     }
                     let (pat, get) = if unit {
                         (c.clone(), V::Unit)
+                    } else if abs {
+                        // A payload that holds the recursive type itself, or
+                        // a contract id as above (issue #113): its contents
+                        // are unknown.
+                        let why = match dead {
+                            Some(d) => format!("{d} inside the recursive data type {}", key.2),
+                            None => format!("recursive data type {}", key.2),
+                        };
+                        (format!("{c}(_)"), V::Opaque(why))
                     } else {
                         let v = self.fresh("m");
                         (
@@ -4962,8 +5082,9 @@ fn has_list(g: &Gen, q: &QTy) -> bool {
     holds_list(&g.ev.types.borrow(), q, 0)
 }
 
-/// `has_list` over the declarations in `ty`. A recursive type is
-/// `Abstract`, one placeholder value, and holds no list here.
+/// `has_list` over the declarations in `ty`. A recursive type below its
+/// unfolded level is `Abstract`, one placeholder value, and holds no list;
+/// its unfolded level can (issue #113).
 fn holds_list(ty: &Types, q: &QTy, depth: u32) -> bool {
     // A deep type is only a deeply nested one (recursion is `Abstract`);
     // count it as holding a list rather than walk on.
