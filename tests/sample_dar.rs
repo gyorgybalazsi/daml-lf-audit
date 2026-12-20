@@ -911,16 +911,21 @@ fn any_value_stops_recursion_over_an_unknown_text() {
     };
     let pair = |a: &str, r: &str| (a.to_string(), r.to_string());
     // Default: since #71 the unknown text is one of the model's strings,
-    // whose code points `STR_CHARS` lists, so `splitOn` runs on them. Tag
-    // and Pick only count the pieces and translate; Claim and Shared's
-    // ensure clause read a piece, which IMPLODE_TEXT builds from the
-    // unknown text's code points: a concatenation Quint cannot write
-    // (#109).
+    // and since #117 `splitOn` on it is a lookup in `STR_SPLIT`, a list of
+    // the pieces. Tag counts them with a Quint `foldl` (exact); Claim's
+    // recursive search is unrolled up to the list bound (bounded); Shared's
+    // observers are an exact fold in `extraParties`'s `pure def`. Before
+    // #117 Claim and Shared.Archive were dropped as `text concatenation of
+    // symbolic text` (#109).
     let rep = report(&["quint", "--report", dar]);
-    let concat = "text concatenation of symbolic text";
-    assert_eq!(dropped(&rep), vec![pair("Listing.Claim", concat), pair("Shared.Archive", concat)]);
+    assert_eq!(dropped(&rep), vec![]);
     assert_eq!(paths_of(&rep, "Listing.Tag"), Some(1), "{rep}");
+    assert_eq!(paths_of(&rep, "Listing.Claim"), Some(1), "{rep}");
+    assert_eq!(paths_of(&rep, "Shared.Archive"), Some(1), "{rep}");
     assert!(paths_of(&rep, "Listing.Pick").is_some(), "{rep}");
+    let bounded = rep["bounded"].as_array().unwrap();
+    assert!(bounded.contains(&serde_json::json!("Listing.Claim")), "{rep}");
+    assert!(!bounded.contains(&serde_json::json!("Shared.Archive")), "{rep}");
     // --any-value: the number of tags is any amount, so Tag is kept and
     // listed as approximated.
     let rep = report(&["quint", "--any-value", "--report", dar]);
@@ -989,11 +994,15 @@ fn any_value_stops_recursion_over_an_unknown_text() {
 fn any_value_approximates_a_party_list_with_an_unknown_branch() {
     let dar = meta_dar();
     let dar = dar.to_str().unwrap();
-    // Default: Shared.Archive needs the stakeholders, so it is dropped.
-    let rep = report(&["quint", "--report", dar]);
-    let dropped: Vec<&str> =
-        rep["dropped"].as_array().unwrap().iter().map(|d| d["action"].as_str().unwrap()).collect();
-    assert!(dropped.contains(&"Shared.Archive"), "{rep}");
+    // Default: Shared.Archive needs the stakeholders. Before #117 it was
+    // dropped; now the observers are the pieces `STR_SPLIT` gives, in
+    // `extraParties`'s `pure def` (#104).
+    let (code, qnt) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    let arch = action_block(&qnt, "Shared_Archive");
+    assert!(arch.contains("_extraParties(Shared_acs.get(self).extra)"), "{arch}");
+    let def = qnt.lines().find(|l| l.contains("pure def pd") && l.contains("_extraParties(")).unwrap_or_else(|| panic!("{qnt}"));
+    assert!(def.contains(r#"strSplit(",", "#), "{def}");
     // --any-value: kept, with the stakeholders as the signatory united with
     // any non-empty set of parties.
     let (code, qnt) = run(&["quint", "--any-value", dar]);
@@ -1161,6 +1170,8 @@ fn merging_changes_only_path_counts_in_other_fixtures() {
     assert_eq!(
         fewer,
         [
+            // Since #117 Claim's `splitOn` is a table lookup by default.
+            "Listing.Claim default",
             "Listing.Pick --any-value",
             // Since #71 Pick runs `splitOn` on the code points by default.
             "Listing.Pick default",
@@ -2435,5 +2446,95 @@ fn recursive_variants_unfold_one_level() {
         let seen = if holds { r.contains("[ok] No violation found") } else { r.contains(&format!("❌ {inv}")) };
         assert!(seen, "{inv} (any-value {any}): {r}{}", String::from_utf8_lossy(&out.stderr));
     }
+    }
+}
+
+fn split_dar() -> PathBuf {
+    root().join("samples/split/lfaudit-split-1.0.0.dar")
+}
+
+/// Issue #117: by default `DA.Text.splitOn` with a known separator on a text
+/// the model does not know (a contract field, so one of the model's
+/// strings) is a lookup in `STR_SPLIT`, which holds Daml's pieces for every
+/// model string with the separator; any other string is its own one piece.
+/// Before, `splitOn` imploded slices of the text's code points, a
+/// concatenation Quint cannot write, and Claim, ClaimKey and Touch were
+/// dropped. The pieces are model strings, and a piece split again by
+/// another separator has its own entry (ClaimKey: "&", then "="). An empty
+/// separator runs Daml's definition, `[t]` (Whole). --any-value is as
+/// before: no lookup, the three choices approximated.
+#[test]
+fn split_on_an_unknown_text_is_a_table_lookup() {
+    let dar = split_dar();
+    let dar = dar.to_str().unwrap();
+    let rep = report(&["quint", "--report", dar]);
+    assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
+    for a in ["Listing.Claim", "Listing.ClaimKey", "Listing.Whole", "Shared.Touch"] {
+        assert_eq!(paths_of(&rep, a), Some(1), "{a}: {rep}");
+    }
+    // The lookup is exact: no list bound, no approximation.
+    assert_eq!(rep["bounded"], serde_json::json!([]), "{rep}");
+    let (code, qnt) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    let table = qnt.lines().find(|l| l.contains("pure val STR_SPLIT")).unwrap_or_else(|| panic!("{qnt}"));
+    for entry in [
+        r#"(",", "silver,gold") -> ["silver", "gold"]"#,
+        r#"(",", "alice,bob") -> ["alice", "bob"]"#,
+        r#"("&", "j=silver&k=gold") -> ["j=silver", "k=gold"]"#,
+        // The fixpoint: pieces of the "&" split, split on "=".
+        r#"("=", "j=silver") -> ["j", "silver"]"#,
+        r#"("=", "k=gold") -> ["k", "gold"]"#,
+        // Daml's pieces at the ends: "," is a model string too.
+        r#"(",", ",") -> ["", ""]"#,
+    ] {
+        assert!(table.contains(entry), "{entry}\n{table}");
+    }
+    // A string without the separator has no entry: it is one piece.
+    assert!(!table.contains(r#"(",", "gold")"#), "{table}");
+    assert!(qnt.contains("else [t]"), "{qnt}");
+    // (That the pieces join `STR_RANK` and `STR_CHARS` is the unit test
+    // `split_pieces_are_model_strings`: this model uses neither table.)
+    // An empty separator is no lookup: Daml's `splitOn "" t = [t]`.
+    assert!(!qnt.contains(r#"strSplit("""#), "{qnt}");
+    let whole = action_block(&qnt, "Listing_Whole");
+    assert!(whole.contains("count: 101 }"), "{whole}");
+    // --any-value: as before #117.
+    let rep = report(&["quint", "--any-value", "--report", dar]);
+    assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
+    let approx: Vec<_> = rep["approximated"].as_array().unwrap().iter().map(|a| a["action"].as_str().unwrap().to_string()).collect();
+    assert_eq!(approx, ["Listing.Claim", "Listing.ClaimKey", "Shared.Touch"], "{rep}");
+    let (code, qnt) = run(&["quint", "--any-value", dar]);
+    assert_eq!(code, 0);
+    assert!(!qnt.contains("strSplit") && !qnt.contains("STR_SPLIT"), "{qnt}");
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let dir = root().join("target/split-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root().join("samples/split/props.qnt"), dir.join("props.qnt")).unwrap();
+    let out = dir.join("split.qnt");
+    // Touch needs both of its controllers to submit.
+    assert_eq!(run(&["quint", dar, "--multi-party", "-o", out.to_str().unwrap()]).0, 0);
+    for (inv, holds) in [
+        ("noTwoTags", false),
+        ("noOneTag", false),
+        ("noKeyClaim", false),
+        ("noWhole", false),
+        ("noShareTouch", false),
+        ("onlyListedTouch", true),
+    ] {
+        let out = Command::new(quint[0])
+            .args(&quint[1..])
+            .current_dir(&dir)
+            .args(["run", "props.qnt", "--main=props"])
+            .arg(format!("--invariant={inv}"))
+            .args(["--max-samples=2000", "--max-steps=4", "--backend=typescript", "--seed=7"])
+            .output()
+            .unwrap();
+        let r = String::from_utf8_lossy(&out.stdout);
+        let seen = if holds { r.contains("[ok] No violation found") } else { r.contains(&format!("❌ {inv}")) };
+        assert!(seen, "{inv}: {r}{}", String::from_utf8_lossy(&out.stderr));
     }
 }

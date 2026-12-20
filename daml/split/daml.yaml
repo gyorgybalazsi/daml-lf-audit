@@ -1,0 +1,10 @@
+# Daml written for the lfaudit tests of issue #117: DA.Text.splitOn of a
+# text the model does not know, by default a lookup in a table over the
+# model's strings.
+sdk-version: 3.7.1
+name: lfaudit-split
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib

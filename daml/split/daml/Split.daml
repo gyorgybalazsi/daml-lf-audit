@@ -1,0 +1,97 @@
+module Split where
+
+import DA.Optional (fromSomeNote)
+import DA.Text (splitOn)
+
+-- A listing carries its tags as one comma-separated text, the way Splice
+-- keeps parties in a metadata value (partiesFromMeta). The text is a
+-- contract field, so the model does not know it: it is one of the model's
+-- strings.
+template Listing
+  with
+    operator : Party
+    owner : Party
+    tags : Text
+  where
+    signatory operator
+    observer owner
+
+    -- A gold-tagged listing earns a badge that counts its tags.
+    choice Claim : ContractId Badge
+      controller owner
+      do
+        let ts = splitOn "," tags
+        assertMsg "not gold" ("gold" `elem` ts)
+        create Badge with operator; owner; count = length ts
+
+    -- Tags written as key=value pairs joined by "&": a split of each piece
+    -- of a split. The badge counts 7 when key k holds gold.
+    choice ClaimKey : ContractId Badge
+      controller owner
+      do
+        let pairs = map (splitOn "=") (splitOn "&" tags)
+        assertMsg "k is not gold" (["k", "gold"] `elem` pairs)
+        create Badge with operator; owner; count = 7
+
+    -- An empty separator: Daml gives the text back whole.
+    choice Whole : ContractId Badge
+      controller owner
+      do
+        create Badge with operator; owner; count = 100 + length (splitOn "" tags)
+
+template Badge
+  with
+    operator : Party
+    owner : Party
+    count : Int
+  where
+    signatory operator
+    observer owner
+
+-- The operator's desk writes the only texts with separators the model holds.
+template Desk
+  with
+    operator : Party
+  where
+    signatory operator
+
+    nonconsuming choice Offer : ContractId Listing
+      with
+        owner : Party
+      controller operator
+      do
+        create Listing with operator; owner; tags = "silver,gold"
+
+    -- A text without the separator: splitOn gives it back as one piece.
+    nonconsuming choice OfferPlain : ContractId Listing
+      with
+        owner : Party
+      controller operator
+      do
+        create Listing with operator; owner; tags = "gold"
+
+    nonconsuming choice OfferKeys : ContractId Listing
+      with
+        owner : Party
+      controller operator
+      do
+        create Listing with operator; owner; tags = "j=silver&k=gold"
+
+    -- Controllers read from a comma-separated text, as Splice reads extra
+    -- executors from metadata.
+    nonconsuming choice Share : ContractId Shared
+      controller operator
+      do
+        create Shared with operator; extra = "alice,bob"
+
+template Shared
+  with
+    operator : Party
+    extra : Text
+  where
+    signatory operator
+
+    choice Touch : ()
+      controller map (\p -> fromSomeNote ("invalid party " <> p) (partyFromText p)) (splitOn "," extra)
+      do
+        pure ()
