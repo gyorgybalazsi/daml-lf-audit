@@ -21,6 +21,13 @@ module props {
   val onlyGuardianRemovesLocker = prev_Locker_acs.keys().forall(k =>
     Locker_acs.keys().contains(k) or lastActor == prev_Locker_acs.get(k).guardian)
 
+  // The same, with Prune allowed: only the choices the default model drops
+  // (Unlock, TakeSmallest) break it, so it holds there and is violated in
+  // approx_any.qnt.
+  val onlyGuardianOrPruneRemovesLocker = prev_Locker_acs.keys().forall(k =>
+    Locker_acs.keys().contains(k) or lastActor == prev_Locker_acs.get(k).guardian
+      or lastAction == "Locker.Prune")
+
   // A Payout made by a top-level create has owner == guardian, because both
   // sign it and a transaction has one submitter. TakeSmallest and Prune pay a
   // locker's owner on the authority of its guardian.

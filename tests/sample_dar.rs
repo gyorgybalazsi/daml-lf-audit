@@ -660,8 +660,9 @@ fn saved_default() -> String {
 
 /// The point of --any-value: a property broken by choices the default drops
 /// is violated once they are kept. Since #113 the default keeps one of them,
-/// Prune, exactly, and finds the violations through it alone. Runs only when
-/// QUINT is set.
+/// Prune, exactly, and finds the first two violations through it alone; the
+/// third property allows Prune, so only the dropped choices break it. Runs
+/// only when QUINT is set.
 #[test]
 fn quint_finds_what_dropped_choices_hide() {
     let Ok(quint) = std::env::var("QUINT") else {
@@ -715,6 +716,15 @@ fn quint_finds_what_dropped_choices_hide() {
     assert!(r.contains("❌ payoutsAreSelfIssued"), "{r}");
     let c = culprit(&r);
     assert!(["Locker.TakeSmallest", "Locker.Prune"].contains(&c.as_str()), "{c}: {r}");
+    // A property only the dropped choices break: it holds by default and
+    // --any-value finds the violation.
+    let inv = "onlyGuardianOrPruneRemovesLocker";
+    let r = check("approx.qnt", inv);
+    assert!(r.contains("[ok] No violation found"), "{r}");
+    let r = check("approx_any.qnt", inv);
+    assert!(r.contains(&format!("❌ {inv}")), "{r}");
+    let c = culprit(&r);
+    assert!(["Locker.Unlock", "Locker.TakeSmallest"].contains(&c.as_str()), "{c}: {r}");
 }
 
 fn iface_dar() -> PathBuf {

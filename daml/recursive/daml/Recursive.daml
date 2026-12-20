@@ -102,7 +102,7 @@ template Desk
           Some (VMap m) -> create Slip with clerk; to = clerk; amount = TM.size m
           _ -> abort "no map"
 
-    nonconsuming choice Maybe : ContractId Slip
+    nonconsuming choice Opt : ContractId Slip
       controller clerk
       do
         case TM.lookup "o" context of
