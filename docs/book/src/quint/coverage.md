@@ -355,11 +355,16 @@ the count rises by 9 by default, from 238 to 247 of 338: the `Allocation`
 interface's `Allocation_Cancel` and `Allocation_Withdraw` (V1 and V2), the
 wallet and proxy choices that call `Allocation_Withdraw`, and
 `AmuletAllocation_DsoExpire`. 8 of the 9 are bounded, by the loop over the
-parties. Over all 34 packages it rises by 5, from 244 to 249 of 369 (the
+parties. No Splice string holds a `,`, so by default the metadata text is
+always one piece and these choices are modelled with exactly one extra
+executor (see the translation chapter). The other 7 of the 16 stop at the
+next limit: 4 at more than 64 paths, 1 at a contract id of `AnyContract`,
+1 at `translation too large` and 1 at `TEXT_TO_NUMERIC`. Over all 34 packages it rises by 5, from 244 to 249 of 369 (the
 proxy and wallet choices still reach the test token there). `--any-value`
 does not change (258 of 338, 263 of 369), and no choice is lost, nor does any
 path count move. The 2 direct drops left are splitwell's `InitiateTransfer`
 choices, which `show` a party (`"'" <> p <> "'"`). The 7 payment choices
 whose list of events is unknown because a `DA.Map` value holds a joined text
-are [#116](https://github.com/gyorgybalazsi/daml-lf-audit/issues/116): with
-the text let through, they stop at more than 64 paths.
+are [#116](https://github.com/gyorgybalazsi/daml-lf-audit/issues/116): in a
+scratch run that let every joined text through (unsound, a ceiling only),
+they stopped at more than 64 paths.

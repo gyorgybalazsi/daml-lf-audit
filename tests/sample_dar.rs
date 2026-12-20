@@ -912,16 +912,20 @@ fn any_value_stops_recursion_over_an_unknown_text() {
     let pair = |a: &str, r: &str| (a.to_string(), r.to_string());
     // Default: since #71 the unknown text is one of the model's strings,
     // and since #117 `splitOn` on it is a lookup in `STR_SPLIT`, a list of
-    // the pieces. Tag counts them with a Quint `foldl` (exact); Claim
-    // searches them and Shared's observers read them, unrolled up to the
-    // list bound (bounded). Before #117 Claim and Shared.Archive were
-    // dropped as `text concatenation of symbolic text` (#109).
+    // the pieces. Tag counts them with a Quint `foldl` (exact); Claim's
+    // recursive search is unrolled up to the list bound (bounded); Shared's
+    // observers are an exact fold in `extraParties`'s `pure def`. Before
+    // #117 Claim and Shared.Archive were dropped as `text concatenation of
+    // symbolic text` (#109).
     let rep = report(&["quint", "--report", dar]);
     assert_eq!(dropped(&rep), vec![]);
     assert_eq!(paths_of(&rep, "Listing.Tag"), Some(1), "{rep}");
     assert_eq!(paths_of(&rep, "Listing.Claim"), Some(1), "{rep}");
     assert_eq!(paths_of(&rep, "Shared.Archive"), Some(1), "{rep}");
     assert!(paths_of(&rep, "Listing.Pick").is_some(), "{rep}");
+    let bounded = rep["bounded"].as_array().unwrap();
+    assert!(bounded.contains(&serde_json::json!("Listing.Claim")), "{rep}");
+    assert!(!bounded.contains(&serde_json::json!("Shared.Archive")), "{rep}");
     // --any-value: the number of tags is any amount, so Tag is kept and
     // listed as approximated.
     let rep = report(&["quint", "--any-value", "--report", dar]);

@@ -609,8 +609,12 @@ fn str_tables(module: &str) -> String {
             .collect();
         // `strSplit` gives the table's pieces, and a string without the
         // separator whole, as Daml does. Every string of the model is a
-        // literal of the module, so the table covers each one that holds
-        // the separator.
+        // literal of the module, a piece (added by this loop) or a code
+        // point (added below). A code point holds a separator only if it is
+        // a one-character separator, itself a literal of the module
+        // (`strSplit("…"`), so the table covers each one that holds the
+        // separator. A string outside the table is returned whole, not
+        // stopped on as `STR_CHARS.get` would be.
         let _ = write!(
             out,
             "  // DA.Text.splitOn on every string of the model that holds the separator.\n  \
@@ -2460,7 +2464,8 @@ impl<'w, 'a> Ev<'w, 'a> {
     ///   in Daml's key order. The two lists have the same length. Any other
     ///   pair of lists runs Daml's `zip`.
     /// - `splitOn sep t` (issue #117), by default, with a known non-empty
-    ///   `sep` and a `t` Quint writes: `strSplit(sep, t)`, a lookup in the
+    ///   `sep` and a `t` the model does not know (a Quint expression; a known
+    ///   text runs the definition): `strSplit(sep, t)`, a lookup in the
     ///   module's `STR_SPLIT` table (`str_tables`). `t` is one of the model's
     ///   strings, as for EXPLODE_TEXT (#71), and the table lists Daml's
     ///   pieces for each that holds `sep`. Daml's definition
@@ -2472,7 +2477,8 @@ impl<'w, 'a> Ev<'w, 'a> {
     ///   on the model's strings, so unlike an `STR_CHARS` lookup it does not
     ///   mark the action (`exploded`): a `pure def` may hold it, and an
     ///   action that meets a limit is not retried without it; a retry
-    ///   without the sort helpers keeps it. With --any-value the definition
+    ///   without the sort helpers keeps it (by construction: no fixture
+    ///   reaches that retry with a split, so no test pins it). With --any-value the definition
     ///   runs as before (an exploded unknown text stays unknown there, #71).
     fn native(&self, name: &str, args: &[Th<'a>]) -> Option<V<'a>> {
         match name {
@@ -6350,6 +6356,19 @@ mod tests {
         }
         let chars = line("pure val STR_CHARS");
         assert!(chars.contains(r#""v&j" -> ["v", "&", "j"]"#), "{chars}");
+    }
+
+    /// #117: the pieces are Daml's: the leftmost match each time, without
+    /// overlap (`splitOn "aa" "aaa"` is `["", "a"]`), and a separator with a
+    /// `"` in it is read back from its quoted literal (`unquote`).
+    #[test]
+    fn split_matches_leftmost_and_reads_quoted_separators() {
+        let q = quote("\"");
+        let module = format!("  val a = strSplit(\"aa\", x)\n  val b = strSplit({q}, y)\n  val c = \"aaa\"\n  val d = {}\n", quote("a\"b"));
+        let t = str_tables(&module);
+        let split = t.lines().find(|l| l.contains("pure val STR_SPLIT")).unwrap_or_else(|| panic!("{t}"));
+        assert!(split.contains(r#"("aa", "aaa") -> ["", "a"]"#), "{split}");
+        assert!(split.contains(&format!(r#"({q}, {}) -> ["a", "b"]"#, quote("a\"b"))), "{split}");
     }
 
     /// #73: Quint strings have no escapes, so a quoted text holds no `"`
