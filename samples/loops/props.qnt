@@ -82,8 +82,45 @@ module props {
     }),
   }
 
-  // Issue creates one token per amount, all the clerk's.
-  val issueOk = lastAction == "Desk.Issue" implies Token_acs.keys().exclude(prev_Token_acs.keys()).forall(k => Desk_acs.keys().exists(d => Desk_acs.get(d).clerk == Token_acs.get(k).owner))
+  // Issue's result, logged: one id per amount, in order, each a new token
+  // of the clerk with that amount.
+  val issueLogs: int -> IssueLog = newOf(IssueLog_acs, prev_IssueLog_acs, "Desk.Issue")
+  val issueOk = issueLogs.keys().forall(k => {
+    val l = issueLogs.get(k)
+    l.ids.length() == l.amounts.length() and
+    0.to(l.ids.length() - 1).forall(i =>
+      if (issued.keys().contains(l.ids[i]))
+        issued.get(l.ids[i]).amount == l.amounts[i] and issued.get(l.ids[i]).owner == l.clerk
+      else false)
+    and issued.keys().size() == l.ids.length()
+  })
+
+  // Read's result, logged: the amount of each token it read, in order.
+  val readLogs: int -> ReadLog = newOf(ReadLog_acs, prev_ReadLog_acs, "Desk.Read")
+  val readOk = readLogs.keys().forall(k => {
+    val l = readLogs.get(k)
+    l.ids.length() == l.amounts.length() and
+    0.to(l.ids.length() - 1).forall(i =>
+      if (prev_Token_acs.keys().contains(l.ids[i])) prev_Token_acs.get(l.ids[i]).amount == l.amounts[i]
+      else false)
+  })
+
+  // Nest: one new token per number of every batch; NestIf only for
+  // batches of more than one. The ids are distinct keys, so a collision
+  // would lose a token.
+  val nestLogs: int -> NestLog = newOf(NestLog_acs, prev_NestLog_acs, "Desk.Nest")
+  val nestIfLogs: int -> NestLog = newOf(NestLog_acs, prev_NestLog_acs, "Desk.NestIf")
+  val nested: int -> Token = newOf(Token_acs, prev_Token_acs, "Desk.Nest")
+  val nestedIf: int -> Token = newOf(Token_acs, prev_Token_acs, "Desk.NestIf")
+  val nestOk = and {
+    nestLogs.keys().forall(k =>
+      nested.keys().size() == nestLogs.get(k).batches.foldl(0, (n, b) => n + b.length())),
+    nestIfLogs.keys().forall(k =>
+      nestedIf.keys().size() == nestIfLogs.get(k).batches.foldl(0, (n, b) => if (b.length() > 1) n + b.length() else n)),
+    // nextCid moved past every new contract.
+    (lastAction == "Desk.Nest" or lastAction == "Desk.NestIf") implies
+      Token_acs.keys().forall(k => k < nextCid),
+  }
 
   // Sort: a Big gives two tokens of 100 with ids next to each other, a
   // Small one token of 1, a Mid none.
@@ -102,7 +139,7 @@ module props {
   // Hash makes at most one token per text it read.
   val hashOk = hashLogs.keys().forall(h => hashed.keys().size() <= hashLogs.get(h).n)
 
-  val allOk = and { mintOk, burnOk, totalOk, chainOk, issueOk, sortOk, hashOk }
+  val allOk = and { mintOk, burnOk, totalOk, chainOk, issueOk, readOk, nestOk, sortOk, hashOk }
 
   // Witnesses.
   val noBigMint = minted.keys().forall(k => minted.get(k).amount <= 10)
@@ -121,6 +158,10 @@ module props {
     val m = hashed.keys().size()
     m == 0 or m == hashLogs.get(h).n
   })
+  val noIssueOfTwo = issueLogs.keys().forall(k => issueLogs.get(k).ids.length() < 2)
+  val noReadOfTwo = readLogs.keys().forall(k => readLogs.get(k).ids.length() < 2)
+  val noNestOfThree = nested.keys().size() < 3
+  val noNestIf = nestedIf.keys().size() == 0
   val noBigSort = sorted.keys().forall(k => sorted.get(k).amount != 100)
   val noAlarm = alarms.keys().size() == 0
   val noAlert = alerts.keys().size() == 0

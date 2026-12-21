@@ -278,9 +278,11 @@ loops fixture's `Desk.Poke` has 31 paths unrolled at the default bound and
 one folded, and with `--max-list 7` its unrolled form passes 64 paths and is
 dropped. A loop is still unrolled, as before, when its step draws a value
 (`nondet`) or forks on an unknown value (`--any-value`'s `anyb`), when its
-paths part any other way, when it is not the innermost loop the step
-reaches, when its step returns something other than an update, or when the
-list starts with known elements. `--no-fold` unrolls every loop, and gives
+paths part any other way, when its step runs an enclosing loop's rest
+instead of its own, when its step returns something other than an update or
+a value the fold cannot write, or when the list starts with known elements.
+A loop inside the step is a fold of its own, nested in the outer one; the
+outer fold counts the contracts both create. `--no-fold` unrolls every loop, and gives
 the model of the version before #57 byte for byte. The fold model is also
 smaller: the loops fixture at `--max-list 6` is 41 KB folded and 640 KB
 unrolled, and Quint finds the same alarm in 6 s and in 253 s.

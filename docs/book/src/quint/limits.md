@@ -18,7 +18,8 @@ text building, hashing. Three things keep this from undermining the idea:
 * **What is left can be approximated soundly.** The two modes fail in
   opposite directions. By default a choice the evaluator cannot fully compute
   (a hash, text built from an unknown value) is dropped, and a walk over a
-  symbolic list is cut after 4 elements. Everything Quint then reports is
+  symbolic list that is not a Quint fold
+  ([Loops as folds](translation.md#loops-as-folds)) is cut after 4 elements. Everything Quint then reports is
   something the real code can do, so there are no false alarms, but the model
   does strictly less than the ledger: a property can hold only because the
   choice that would break it was dropped. Both are listed at the top of the

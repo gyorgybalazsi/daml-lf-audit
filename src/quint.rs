@@ -895,6 +895,9 @@ fn after_unsorted<T>(first: Option<String>, res: Result<T, String>) -> Result<T,
     }
 }
 
+/// The evaluation budget's message (`is_limit`'s first case).
+const BUDGET: &str = "evaluation budget exhausted";
+
 /// Reasons that are limits of the translation itself, not unknown values:
 /// --any-value does not approximate these. Matched on the shape of each
 /// message, not on a word anywhere in it, because some messages carry
@@ -3867,7 +3870,7 @@ struct Tx {
 }
 
 impl Tx {
-    /// A path with no steps.
+    /// A path made of `steps`, with no contract maps changed or created.
     fn new(steps: Vec<Step>) -> Tx {
         Tx { steps, maps: BTreeMap::new(), created: 0, seen: vec![], cbase: String::new(), marks: vec![] }
     }
@@ -4868,9 +4871,13 @@ impl<'w, 'a> Gen<'w, 'a> {
                 }
             }
             V::Loop(lp) => {
+                // A failed attempt leaves the fork count as it found it, so
+                // the unrolled run gets the whole path limit (#57 review).
+                let forks = self.forks.get();
                 if let Some(out) = self.fold_loop(&tx, &lp, auth)? {
                     return Ok(out);
                 }
+                self.forks.set(forks);
                 if lp.bounded {
                     self.ev.bounded.set(true);
                 }
@@ -4909,10 +4916,12 @@ impl<'w, 'a> Gen<'w, 'a> {
     /// of the loop, from contract maps and ids read from the fold's
     /// accumulator. Each of its paths must run the rest once, with no
     /// effect after it (the element's effects come first, as in `mapA_`)
-    /// or none before it (as in `foldlA`). Where the paths part, they must
-    /// part at a condition and its negation, so that the chain of branches
-    /// picks the one Daml runs. A step with a `nondet` or an `anyb` is
-    /// unrolled.
+    /// or nothing at all before it (as in `foldlA`). Where the paths part,
+    /// they must part at a condition and its negation or at an interface
+    /// dispatch (`loop_tree`), so that the chain of branches picks the one
+    /// Daml runs. A step with a `nondet` or an `anyb` is unrolled, and so is
+    /// any step whose value the fold cannot write; only the action's
+    /// evaluation budget is an error.
     fn fold_loop(&self, outer: &Tx, lp: &LoopV<'a>, auth: &str) -> Result<Option<Vec<(Tx, V<'a>)>>, String> {
         let a = self.ev.fresh("acc");
         let x = self.ev.fresh("x");
@@ -4922,6 +4931,7 @@ impl<'w, 'a> Gen<'w, 'a> {
         inner.marks = vec![];
         inner.created = 0;
         inner.cbase = format!("({} + {a}.n)", outer.next_cid());
+        let (icbase, ocid) = (inner.cbase.clone(), outer.next_cid());
         inner.maps = (0..self.tmpls.len()).map(|ti| (ti, field(ti))).collect();
         let rest = V::LoopRest(a.clone());
         let elem = Th::done(V::Q(x.clone()));
@@ -4933,12 +4943,16 @@ impl<'w, 'a> Gen<'w, 'a> {
         self.loops.borrow_mut().pop();
         let paths = match ran {
             Ok(p) => p,
-            Err(e) if is_limit(&e) && e != "translation too large" => return Err(e),
-            Err(_) => return Ok(None)
+            // The evaluation budget is the action's, not the attempt's;
+            // any other failure only means the loop is unrolled.
+            Err(e) if e == BUDGET => return Err(e),
+            Err(_) => return Ok(None),
         };
+        // A new `anyb` is one choice for the whole action, so every element
+        // would take the same branch: unroll. The attempt's `anyb`s stay
+        // declared (unused) rather than truncated, since a value forced
+        // during the attempt may name one (#57 review).
         if self.ev.any_bools.borrow().len() != anyb || paths.is_empty() || paths.len() > MAX_PATHS {
-            // The unrolled run declares its own; drop the attempt's.
-            self.ev.any_bools.borrow_mut().truncate(anyb);
             return Ok(None);
         }
         // Where each path runs the rest: first (nothing changes the
@@ -4952,7 +4966,10 @@ impl<'w, 'a> Gen<'w, 'a> {
             if t.steps.iter().any(|s| matches!(s, Step::Nondet(..))) {
                 return Ok(None);
             }
-            first &= *created == 0 && maps.iter().all(|(ti, m)| *m == field(*ti));
+            // First means the step does nothing before the rest, not even
+            // a read: a read before it would run in another order (#57
+            // review).
+            first &= *at == 0 && *created == 0 && maps.iter().all(|(ti, m)| *m == field(*ti));
             last &= *at == t.steps.len() && *created == t.created && *maps == t.maps;
         }
         // The loop's value: `()` passed through (`mapA_`), the element's
@@ -4966,7 +4983,7 @@ impl<'w, 'a> Gen<'w, 'a> {
                 let c = match v {
                     V::Q(q) if *q == accv => false,
                     V::Cons(h, tl) if matches!(self.ev.force(tl), V::Q(q) if q == accv) => {
-                        match self.ev.qv(self.ev.force(h))? {
+                        match fallible(self.ev.qv(self.ev.force(h)))? {
                             Some(q) => {
                                 leaves.push(Some(q));
                                 true
@@ -4987,7 +5004,7 @@ impl<'w, 'a> Gen<'w, 'a> {
             if collect == Some(true) { 1 } else { 0 }
         } else if first {
             for (_, v) in &paths {
-                match self.ev.qv(v.clone())? {
+                match fallible(self.ev.qv(v.clone()))? {
                     Some(q) => leaves.push(Some(q)),
                     None => return Ok(None),
                 }
@@ -4998,7 +5015,10 @@ impl<'w, 'a> Gen<'w, 'a> {
         };
         // The step's own text may name `acc.v` only where it is the
         // running value.
-        if kind != 2 && paths.iter().any(|(t, _)| t.steps.iter().any(|s| step_text(s).contains(&accv))) {
+        if kind != 2
+            && (paths.iter().any(|(t, _)| t.steps.iter().any(|s| step_text(s).contains(&accv)))
+                || leaves.iter().flatten().any(|q| q.contains(&accv)))
+        {
             return Ok(None);
         }
         // The templates the loop changes; the others read the maps before it.
@@ -5014,7 +5034,7 @@ impl<'w, 'a> Gen<'w, 'a> {
         if kind == 2 {
             before = Vec::new();
             for (t, v) in self.run(outer.clone(), self.ev.force(&lp.z), auth)? {
-                match self.ev.qv(v)? {
+                match fallible(self.ev.qv(v))? {
                     Some(q) => before.push((t, Some(q))),
                     None => return Ok(None),
                 }
@@ -5022,6 +5042,11 @@ impl<'w, 'a> Gen<'w, 'a> {
         }
         let mut out = Vec::new();
         for (base, z0) in before {
+            // The lambda's ids start where `outer`'s next id was; a `z`
+            // that created contracts would collide with them (#57 review).
+            if base.cbase != outer.cbase || base.created != outer.created {
+                return Ok(None);
+            }
             let fix = |text: &str| -> String {
                 let mut r = text.to_string();
                 for ti in 0..self.tmpls.len() {
@@ -5036,7 +5061,14 @@ impl<'w, 'a> Gen<'w, 'a> {
                 for &ti in &touched {
                     fs.push(format!("m{ti}_: {}", self.map(t, ti)));
                 }
-                fs.push(format!("n: {a}.n + {}", t.created));
+                // A fold or a merged fork inside the step (#57 review) moves
+                // its creates into `cbase`: count them from the lambda's
+                // base as the difference of the two next ids.
+                if t.cbase == icbase {
+                    fs.push(format!("n: {a}.n + {}", t.created));
+                } else {
+                    fs.push(format!("n: ({}) - ({ocid})", t.next_cid()));
+                }
                 match (kind, leaf) {
                     (1, Some(h)) => fs.push(format!("ys: {a}.ys.append({h})")),
                     (2, Some(v)) => fs.push(format!("v: {v}")),
@@ -5112,70 +5144,11 @@ impl<'w, 'a> Gen<'w, 'a> {
         Ok(Some(out))
     }
 
-    /// The paths of one loop step as one Quint expression (issue #57): a
-    /// shared prefix once, gated as `render_branch` gates it, and where the
-    /// paths part, a `val` per branch chained on their `ok`. Two branches
-    /// only, parting at `c` and `not(c)`; anything else is `None`.
+    /// The paths of one loop step as one Quint expression: `loop_tree`
+    /// with this generator's recorded dispatch guards and fresh names.
     fn loop_body(&self, paths: &[(&[Step], &str)], fail: &str) -> Option<String> {
-        if let [(steps, leaf)] = paths {
-            return Some(render_branch(steps, leaf, fail));
-        }
-        let first = paths[0].0;
-        let n = (0..first.len())
-            .take_while(|&i| paths.iter().all(|(s, _)| s.get(i) == Some(&first[i])))
-            .count();
-        if n > 0 {
-            let rest: Vec<(&[Step], &str)> = paths.iter().map(|(s, l)| (&s[n..], *l)).collect();
-            let inner = self.loop_body(&rest, fail)?;
-            return Some(render_branch(&first[..n], &inner, fail));
-        }
-        let Some(Step::Guard(c)) = first.first() else {
-            return None;
-        };
-        // An interface dispatch: one branch per implementer, each starting
-        // with its recorded guard on the same contract id.
-        let dispatch = self.dispatch.borrow().get(c).cloned();
-        if let Some(cid) = dispatch {
-            let mut groups: Vec<(&String, Vec<(&[Step], &str)>)> = Vec::new();
-            for (s, l) in paths {
-                let Some(Step::Guard(g)) = s.first() else { return None };
-                if self.dispatch.borrow().get(g) != Some(&cid) {
-                    return None;
-                }
-                match groups.iter_mut().find(|(h, _)| *h == g) {
-                    Some((_, v)) => v.push((*s, *l)),
-                    None => groups.push((g, vec![(*s, *l)])),
-                }
-            }
-            let mut vals = String::new();
-            let mut names = Vec::new();
-            for (_, g) in &groups {
-                let b = self.ev.fresh("b");
-                let _ = write!(vals, "val {b} = {} ", self.loop_body(g, fail)?);
-                names.push(b);
-            }
-            let last = names.pop()?;
-            let chain = names.iter().rev().fold(last, |acc, b| format!("if ({b}.ok) {b} else {acc}"));
-            return Some(format!("{{ {vals}{chain} }}"));
-        }
-        let not_c = format!("not({c})");
-        let (mut ga, mut gb) = (Vec::new(), Vec::new());
-        for (s, l) in paths {
-            match s.first() {
-                Some(Step::Guard(g)) if g == c => ga.push((*s, *l)),
-                Some(Step::Guard(g)) if *g == not_c => gb.push((*s, *l)),
-                _ => return None,
-            }
-        }
-        if gb.is_empty() {
-            return None;
-        }
-        let (ba, bb) = (self.ev.fresh("b"), self.ev.fresh("b"));
-        Some(format!(
-            "{{ val {ba} = {} val {bb} = {} if ({ba}.ok) {ba} else {bb} }}",
-            self.loop_body(&ga, fail)?,
-            self.loop_body(&gb, fail)?
-        ))
+        let dispatch = self.dispatch.borrow();
+        loop_tree(paths, fail, &dispatch, &|b: &str| self.ev.fresh(b))
     }
 
     fn block(
@@ -5364,9 +5337,89 @@ fn names(s: &str, n: &str) -> bool {
     })
 }
 
-/// One branch of a merged fork (issue #46) as a Quint expression: each run
-/// of guards gates the rest as `if (..) rest else fail`, each run of `val`s
-/// opens a block, and `leaf` ends it.
+/// The paths of one loop step as one Quint expression (issue #57): a
+/// shared prefix once, gated as `render_branch` gates it, and where the
+/// paths part, a `val` per branch chained on their `ok`. They may part
+/// only at `c` and `not(c)`, or at an interface dispatch (a guard in
+/// `dispatch`, one per implementer, on the same contract id); anything
+/// else is `None`.
+fn loop_tree(
+    paths: &[(&[Step], &str)],
+    fail: &str,
+    dispatch: &HashMap<String, String>,
+    fresh: &dyn Fn(&str) -> String,
+) -> Option<String> {
+    if let [(steps, leaf)] = paths {
+        return Some(render_branch(steps, leaf, fail));
+    }
+    let first = paths[0].0;
+    let n = (0..first.len())
+        .take_while(|&i| paths.iter().all(|(s, _)| s.get(i) == Some(&first[i])))
+        .count();
+    if n > 0 {
+        let rest: Vec<(&[Step], &str)> = paths.iter().map(|(s, l)| (&s[n..], *l)).collect();
+        let inner = loop_tree(&rest, fail, dispatch, fresh)?;
+        return Some(render_branch(&first[..n], &inner, fail));
+    }
+    let Some(Step::Guard(c)) = first.first() else {
+        return None;
+    };
+    // An interface dispatch: one branch per implementer, each starting
+    // with its recorded guard on the same contract id.
+    let cid = dispatch.get(c).cloned();
+    if let Some(cid) = cid {
+        let mut groups: Vec<(&String, Vec<(&[Step], &str)>)> = Vec::new();
+        for (s, l) in paths {
+            let Some(Step::Guard(g)) = s.first() else { return None };
+            if dispatch.get(g) != Some(&cid) {
+                return None;
+            }
+            match groups.iter_mut().find(|(h, _)| *h == g) {
+                Some((_, v)) => v.push((*s, *l)),
+                None => groups.push((g, vec![(*s, *l)])),
+            }
+        }
+        let mut vals = String::new();
+        let mut names = Vec::new();
+        for (_, g) in &groups {
+            let b = fresh("b");
+            let _ = write!(vals, "val {b} = {} ", loop_tree(g, fail, dispatch, fresh)?);
+            names.push(b);
+        }
+        let last = names.pop()?;
+        let chain = names.iter().rev().fold(last, |acc, b| format!("if ({b}.ok) {b} else {acc}"));
+        return Some(format!("{{ {vals}{chain} }}"));
+    }
+    let not_c = format!("not({c})");
+    let (mut ga, mut gb) = (Vec::new(), Vec::new());
+    for (s, l) in paths {
+        match s.first() {
+            Some(Step::Guard(g)) if g == c => ga.push((*s, *l)),
+            Some(Step::Guard(g)) if *g == not_c => gb.push((*s, *l)),
+            _ => return None,
+        }
+    }
+    if gb.is_empty() {
+        return None;
+    }
+    let (ba, bb) = (fresh("b"), fresh("b"));
+    Some(format!(
+        "{{ val {ba} = {} val {bb} = {} if ({ba}.ok) {ba} else {bb} }}",
+        loop_tree(&ga, fail, dispatch, fresh)?,
+        loop_tree(&gb, fail, dispatch, fresh)?
+    ))
+}
+
+/// The fold attempt's view of a `qv` result: a value it cannot write is
+/// `None` (unroll instead), except the action's evaluation budget.
+fn fallible(r: Result<Option<String>, String>) -> Result<Option<String>, String> {
+    match r {
+        Err(e) if e == BUDGET => Err(e),
+        Err(_) => Ok(None),
+        ok => ok,
+    }
+}
+
 /// A loop step whose shape a fold cannot take (issue #57).
 const LOOP_SHAPE: &str = "a loop step a fold cannot take";
 
@@ -5378,6 +5431,9 @@ fn step_text(s: &Step) -> &str {
     }
 }
 
+/// One branch of a merged fork (issue #46) as a Quint expression: each run
+/// of guards gates the rest as `if (..) rest else fail`, each run of `val`s
+/// opens a block, and `leaf` ends it.
 fn render_branch(steps: &[Step], leaf: &str, fail: &str) -> String {
     match steps.first() {
         None => leaf.to_string(),
@@ -7331,6 +7387,39 @@ mod tests {
             "(if (m.keys().contains(k)) { val x = m.get(k) (if (and { x > 0, y }) { val n = m.put(k, x) (n, x) } else F) } else F)"
         );
         assert_eq!(render_branch(&[], "L", "F"), "L");
+    }
+
+    /// #57: a loop step's paths fold only where they part at `c` and
+    /// `not(c)`, or at recorded dispatch guards on one contract id; any
+    /// other split is refused, so the loop is unrolled.
+    #[test]
+    fn loop_steps_fold_only_at_exclusive_splits() {
+        let g = |xs: &[&str]| xs.iter().map(|x| Step::Guard(x.to_string())).collect::<Vec<_>>();
+        let n = std::cell::Cell::new(0);
+        let fresh = |b: &str| {
+            n.set(n.get() + 1);
+            format!("{b}{}", n.get())
+        };
+        let none = HashMap::new();
+        let (a, b, c) = (g(&["p", "c", "x"]), g(&["p", "not(c)"]), g(&["p", "q"]));
+        let tree = loop_tree(&[(&a, "A"), (&b, "B")], "F", &none, &fresh).unwrap();
+        assert_eq!(
+            tree,
+            "(if (p) { val b1 = (if (and { c, x }) A else F) val b2 = (if (not(c)) B else F) if (b1.ok) b1 else b2 } else F)"
+        );
+        // Two guards that are not each other's negation may both hold.
+        assert!(loop_tree(&[(&a, "A"), (&c, "C")], "F", &none, &fresh).is_none());
+        // Recorded dispatch guards on one contract id chain; on two ids, or
+        // unrecorded, they are refused.
+        let (t, u) = (g(&["T.keys().contains(i)"]), g(&["U.keys().contains(i)"]));
+        let mut d = HashMap::new();
+        d.insert("T.keys().contains(i)".to_string(), "i".to_string());
+        d.insert("U.keys().contains(i)".to_string(), "i".to_string());
+        let tree = loop_tree(&[(&t, "A"), (&u, "B")], "F", &d, &fresh).unwrap();
+        assert!(tree.ends_with("if (b3.ok) b3 else b4 }"), "{tree}");
+        d.insert("U.keys().contains(i)".to_string(), "j".to_string());
+        assert!(loop_tree(&[(&t, "A"), (&u, "B")], "F", &d, &fresh).is_none());
+        assert!(loop_tree(&[(&t, "A"), (&u, "B")], "F", &none, &fresh).is_none());
     }
 
     /// No guard-only merge when a branch has a `val` (a fetch, create or

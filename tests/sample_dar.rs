@@ -2672,7 +2672,8 @@ fn loops_dar() -> PathBuf {
 /// contracts or one (Mint), a check that can fail at any element (Total),
 /// and a step that exercises through an interface with two implementers
 /// (Poke, Alert), a step that reads a contract named outside the loop
-/// (Recheck) and a `case` of three constructors (Sort). Unrolled
+/// (Recheck), a `case` of three constructors (Sort), and a loop inside the
+/// step, alone (Nest) or in one branch of an `if` (NestIf). Unrolled
 /// (`--no-fold`), Poke has one path per implementer and length, 31 at the
 /// default bound. Hash's step checks a hash, an unknown value: it is
 /// dropped by default and, with `--any-value`, whose forks on unknown
@@ -2681,7 +2682,8 @@ fn loops_dar() -> PathBuf {
 fn loops_fold_to_one_path() {
     let dar = loops_dar();
     let dar = dar.to_str().unwrap();
-    let choices = ["Burn", "Mint", "Issue", "Read", "Total", "Chain", "Poke", "Stack", "Alert", "Recheck", "Sort"];
+    let choices =
+        ["Burn", "Mint", "Issue", "Read", "Total", "Chain", "Poke", "Stack", "Alert", "Recheck", "Sort", "Nest", "NestIf"];
     let hash = serde_json::json!([{"action": "Desk.Hash", "reason": "builtin SHA256_TEXT"}]);
     let hash_any = serde_json::json!([{"action": "Desk.Hash", "why": ["builtin SHA256_TEXT"]}]);
     for mode in [None, Some("--any-value")] {
@@ -2722,8 +2724,13 @@ fn loops_fold_to_one_path() {
     assert_eq!(code, 0);
     for c in choices {
         let b = action_block(&qnt, &format!("Desk_{c}"));
-        assert_eq!(b.matches(".foldl({ ok: true").count(), 1, "{c}: {b}");
+        let folds = if c.starts_with("Nest") { 2 } else { 1 };
+        assert_eq!(b.matches(".foldl({ ok: true").count(), folds, "{c}: {b}");
     }
+    // The outer fold of Nest counts the inner fold's creates: its record's
+    // `n` is the next id after the step, less the next id before the loop.
+    let nest = action_block(&qnt, "Desk_Nest");
+    assert!(nest.contains(".n) + 0) - (nextCid + 0)"), "{nest}");
     // Recheck reads `t` in the loop and after it: the check that the
     // submitter sees `t` is written in both places, because the loop may
     // run no step.
@@ -2768,7 +2775,9 @@ fn loops_verdicts(quint: &[&str], tag: &str, extra: &[&str], invs: &[&str], run_
 
 /// Issue #57, criterion 3: the folded model computes what Daml does
 /// (`allOk` restates Mint's pairs, Burn, Total's sum and cap over the tokens
-/// its receipt lists, Chain's reverse order against its log, and Issue),
+/// its receipt lists, Chain's reverse order against its log, Issue's and
+/// Read's results in order, the tokens of Nest's and NestIf's inner loops,
+/// Sort and Hash),
 /// every branch is reachable (each witness is violated), and
 /// the verdicts equal the unrolled model's at `--max-list` 2 and 3. The
 /// alarms need six elements; the next test checks them.
@@ -2781,6 +2790,10 @@ fn folded_loops_keep_the_unrolled_verdicts() {
     let quint: Vec<&str> = quint.split_whitespace().collect();
     let invs = [
         "allOk",
+        "noIssueOfTwo",
+        "noReadOfTwo",
+        "noNestOfThree",
+        "noNestIf",
         "noBigMint",
         "noSmallMint",
         "noTwoBurnt",
@@ -2794,7 +2807,7 @@ fn folded_loops_keep_the_unrolled_verdicts() {
     ];
     for (n, samples) in [("2", "--max-samples=5000"), ("3", "--max-samples=10000")] {
         // Two elements make no chain of three links.
-        let want = [true, false, false, false, false, false, n == "2", false, false, false, false];
+        let want = [true, false, false, false, false, false, false, false, false, false, n == "2", false, false, false, false];
         let args = ["--max-steps=6", samples];
         let folded = loops_verdicts(&quint, &format!("fold{n}"), &["--max-list", n], &invs, &args);
         assert_eq!(folded, want, "--max-list {n} {invs:?}");
