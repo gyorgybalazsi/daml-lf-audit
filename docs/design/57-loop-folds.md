@@ -12,8 +12,78 @@ that stage: sharing values (#96) or loops as folds over state-passing steps.
 ([96-amulet-transfer-findings.md](96-amulet-transfer-findings.md)), so this
 design is the other candidate. The section [Stage 3: the gain
 today](#stage-3-the-gain-today) re-measures the gain after #100, #104, #105
-and #109. The rest of the design is the 2026-12-17 text, with the changes
-noted there.
+and #109. György parked it again on 2026-12-19 to fix the walls behind it
+first, and took it up on 2026-12-21 once they were fixed (#113, #117, #34,
+#81). [Steps with several paths](#steps-with-several-paths) amends the
+design from that day's measurement. The rest of the design is the
+2026-12-17 text, with the changes noted there.
+
+## Steps with several paths (2026-12-21)
+
+**The ceiling again.** The same `LOOP1` probe on main c4c61ba, after the
+walls were fixed, with the same counting:
+
+| | Default | `--any-value` |
+|---|---|---|
+| All 34 packages, today → `LOOP1` | 257 → 262 (+5) | 271 → 279 (+8) |
+| 29 packages without the examples (#55) | 255 → 259 (+4) | 266 → 271 (+5) |
+
+**Most gains have steps with several paths.** Unrolling each gained loop
+to length 0 and to length 1 (a scratch `LOOPN`) gives the number of paths
+one element's step has after merging. That number is the paths at length 1
+divided by the paths at length 0, which were 1 for every gain:
+
+| Choice | Paths of one step |
+|---|---|
+| `AmuletRules_Amulet_ExpireTransferInstructions` | 27 |
+| `ExternalPartyAmuletRules_ExpireAmuletAllocations`, and its `DsoRules` caller | 9 |
+| `MintingDelegation_AssignAndMint` (`--any-value`) | 42 |
+| `TokenRules`' `AllocationFactory_Allocate`, `TransferFactory_Transfer` (example) | 3 |
+| `DsoRules_SetSynchronizerNodeConfig` | 1 |
+| `OTCTrade`'s `AllocationRequest_Reject` (example) | 1 |
+
+Under the rule above ("one path after merging"), only the last two would
+fold: about +1 outside the examples. So this amendment brings **a step with
+several paths** into scope.
+
+**How.** The step's paths come from splitting on conditions the evaluator
+cannot decide, such as `if c` or a `case` on a symbolic value. So the
+first step of each branch, where two paths part, is a guard, and the guards
+of sibling branches exclude each other (`c` and `not(c)`, or one
+constructor against the others). Daml runs one of them, so at most one
+path's guards all hold for a given element. The lambda body writes the
+paths as the tree `render_tree` already writes an action's paths (#105),
+but as an expression:
+
+- A shared prefix is written once. Its guards are gated as `render_branch`
+  gates them: `if (g) rest else { ...acc, ok: false }`.
+- Where paths part, each branch becomes a `val` holding the accumulator
+  that branch leaves: the record `{ ok, m_T…, n, v }`, or `ok: false` where
+  one of its guards fails. The branches are then chained:
+  `if (b1.ok) b1 else if (b2.ok) b2 else … else bk`. The branches exclude
+  each other, so at most one is `ok`, and the chain picks it. When none is
+  `ok`, the element's step fails, and the last branch already says so.
+- A branch's `n` and value are its own, so branches with different numbers
+  of creates are fine.
+
+**What still falls back to unrolling:**
+
+- a step with a `nondet`;
+- a step whose branches part at anything but a guard, which the evaluator
+  does not produce today: the build checks for it rather than assuming it;
+- a step with more than 64 paths, the action's own limit;
+- every other condition in [The marker](#the-marker).
+
+**What it costs.** The lambda holds one copy of every path of the step,
+which is what the model holds today at length 1. At length N, today's
+model holds the step's paths N times over: a step of 27 paths over 4
+elements is 27 + 27² + … paths, which is why these choices are dropped. The
+fold writes the 27 once and leaves the length to Quint.
+
+The acceptance criteria below change with this amendment: criterion 1
+reads "has no `nondet` and its paths part only at guards" instead of "has
+one path", and the fixture of criterion 3 gains a step with an `if` on the
+element.
 
 ## Stage 3: the gain today
 
@@ -320,7 +390,9 @@ well as paths. The build measures the real gain.
 
 - Loops over lists of unknown length (see above).
 - A loop whose step has a `nondet` (an `--any-value` choice inside the
-  step), or more than one path after merging. These are unrolled as today.
+  step), or whose paths part at anything but a guard. These are unrolled
+  as today. (Until the 2026-12-21 amendment, a step with more than one path
+  was out of scope too.)
 - Recursion written as a `case` on the list rather than a fold.
 - Maps of more than one entry (#66).
 
@@ -329,12 +401,14 @@ well as paths. The build measures the real gain.
 1. A loop over a symbolic list, written with `mapA_`, `forA_`, `mapA`,
    `forA`, `foldlA` or `foldrA`, whose step creates, archives, fetches or
    exercises contracts, becomes one Quint `foldl` (one action path) when its
-   step has one path and no `nondet`. Otherwise it is unrolled as today.
+   step has no `nondet` and its paths part only at guards. Otherwise it is
+   unrolled as today.
 2. With `--no-fold`, the model is today's, byte for byte (golden files).
 3. On a new fixture, the fold and `--no-fold` give the same Quint verdicts
    at `--max-list 2` and 3. The fixture covers each of the functions in
    criterion 1, the reverse order of `foldrA`, a guard that fails in the
-   second element, and a create inside the loop.
+   second element, a create inside the loop, and a step with an `if` on
+   the element (several paths).
 4. A fixture choice whose bug needs 6 elements (a length compared to 5) is
    found with `--max-list 6` within the path limit, and is not found with
    `--no-fold` (dropped for paths, or not reached).
@@ -350,7 +424,8 @@ well as paths. The build measures the real gain.
   that need `QUINT`.
 - Sabotage rows: the marker accepted twice; reverse order taken as list
   order; `ok` not checked at the top of the lambda; `c0` left out of the
-  contract-id base; `seen` kept from inside the loop.
+  contract-id base; `seen` kept from inside the loop; the branch chain
+  taking the first branch without checking its `ok`.
 
 ## Risk
 
