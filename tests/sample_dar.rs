@@ -1547,9 +1547,13 @@ fn a_loop_over_an_unknown_list_is_dropped_by_default_and_named() {
         ])
     );
     // Since #71 Split's `explode` of the argument is a list of unknown
-    // length the model computes (`STR_CHARS`), so its loop runs up to the
-    // list bound and the action is bounded, not dropped.
-    assert!(rep["bounded"].as_array().unwrap().contains(&serde_json::json!("Desk.Split")), "{rep}");
+    // length the model computes (`STR_CHARS`). Unrolled, its loop runs up
+    // to the list bound and the action is bounded, not dropped; since #57
+    // the loop is a Quint fold over the whole list, and nothing bounds it.
+    assert!(!rep["bounded"].as_array().unwrap().contains(&serde_json::json!("Desk.Split")), "{rep}");
+    assert_eq!(paths_of(&rep, "Desk.Split"), Some(1), "{rep}");
+    let unrolled = report(&["quint", "--report", "--no-fold", dar.to_str().unwrap()]);
+    assert!(unrolled["bounded"].as_array().unwrap().contains(&serde_json::json!("Desk.Split")), "{unrolled}");
     assert_eq!(rep["list_bounds"], serde_json::json!({"symbolic": 4, "values": 2, "unknown_loops": 2}));
 }
 
@@ -1562,7 +1566,10 @@ fn a_list_argument_marks_the_action_bounded() {
     let dar = unknown_lists_dar();
     let dar = dar.to_str().unwrap();
     let rep = report(&["quint", "--report", dar]);
-    // Desk.Split loops over the code points of its argument (#71).
+    // Desk.Split loops over the code points of its argument (#71), as a
+    // fold since #57, so only `--no-fold` bounds it.
+    assert_eq!(rep["bounded"], serde_json::json!(["create Note", "Desk.Pick", "Desk.Flags"]));
+    let rep = report(&["quint", "--report", "--no-fold", dar]);
     assert_eq!(rep["bounded"], serde_json::json!(["create Note", "Desk.Split", "Desk.Pick", "Desk.Flags"]));
     let (code, def) = run(&["quint", dar]);
     assert_eq!(code, 0);
@@ -1645,7 +1652,12 @@ fn max_list_sets_every_list_bound() {
     assert_eq!(action_block(&qnt, "Desk_Sweep").matches("nondet anyb_").count(), 3);
     // A list in a contract (Note's flags): lists of up to 3 in its domain.
     assert!(qnt.contains("tuples(Set(true, false), Set(true, false), Set(true, false))"));
-    // A loop over a list argument: unrolled 3 deep.
+    // A loop over a list argument: a fold (#57), or with --no-fold unrolled
+    // 3 deep.
+    let pick = action_block(&qnt, "Desk_Pick");
+    assert!(pick.contains(".foldl("), "{pick}");
+    let (code, qnt) = run(&["quint", "--any-value", "--max-list", "3", "--no-fold", dar]);
+    assert_eq!(code, 0);
     let pick = action_block(&qnt, "Desk_Pick");
     assert!(pick.contains("length() <= 3)") && pick.contains("length() == 2)"), "{pick}");
 
@@ -2025,20 +2037,29 @@ fn joins_dar() -> PathBuf {
 /// paths it had before #87. Desk.Apply returns a function on both branches,
 /// which no Quint expression writes: its fork stays unmerged. With
 /// `--max-list 3` Tally's summaries fit, and it falls from 4 paths (before
-/// #87) to 2, one per class of list length.
+/// #87) to 2, one per class of list length. Those numbers are `--no-fold`'s:
+/// since #57 Tally's and Build's loops are Quint folds, one path each, and
+/// Build's loop, over a list of any length, is no longer bounded.
 #[test]
 fn joins_of_different_forms_merge_and_flag_lists() {
     let dar = joins_dar();
     let dar = dar.to_str().unwrap();
     for mode in [None, Some("--any-value")] {
-        let with = |extra: Option<&str>| {
+        let with = |extra: &[&str]| {
             let mut args = vec!["quint", "--report"];
             args.extend(mode);
             args.extend(extra);
             args.push(dar);
             report(&args)
         };
-        let merged = with(None);
+        for extra in [&[][..], &["--no-merge"], &["--max-list", "3"]] {
+            let folded = with(extra);
+            assert_eq!(folded["dropped"], serde_json::json!([]), "{folded}");
+            assert_eq!(folded["approximated"], serde_json::json!([]), "{folded}");
+            assert_eq!(paths_of(&folded, "Desk.Tally"), Some(1), "{extra:?} {folded}");
+            assert_eq!(folded["bounded"], serde_json::json!(["create TallyLog", "Desk.Tally"]), "{folded}");
+        }
+        let merged = with(&["--no-fold"]);
         assert_eq!(merged["dropped"], serde_json::json!([]), "{merged}");
         assert_eq!(merged["approximated"], serde_json::json!([]), "{merged}");
         assert_eq!(paths_of(&merged, "Desk.Tally"), Some(6), "{merged}");
@@ -2049,20 +2070,14 @@ fn joins_of_different_forms_merge_and_flag_lists() {
             serde_json::json!(["create TallyLog", "Desk.Tally", "Desk.Build"]),
             "{merged}"
         );
-        let unmerged = with(Some("--no-merge"));
+        let unmerged = with(&["--no-fold", "--no-merge"]);
         assert_eq!(paths_of(&unmerged, "Desk.Tally"), Some(31), "{unmerged}");
         assert_eq!(paths_of(&unmerged, "Desk.Build"), Some(2), "{unmerged}");
         assert_eq!(paths_of(&unmerged, "Desk.Apply"), Some(2), "{unmerged}");
         // Unmerged, Build's list keeps its length: nothing bounds it.
         assert_eq!(unmerged["bounded"], serde_json::json!(["create TallyLog", "Desk.Tally"]), "{unmerged}");
-        let short = |extra: Option<&str>| {
-            let mut args = vec!["quint", "--report", "--max-list", "3"];
-            args.extend(mode);
-            args.extend(extra);
-            args.push(dar);
-            report(&args)
-        };
-        let (merged, unmerged) = (short(None), short(Some("--no-merge")));
+        let (merged, unmerged) =
+            (with(&["--no-fold", "--max-list", "3"]), with(&["--no-fold", "--max-list", "3", "--no-merge"]));
         assert_eq!(merged["dropped"], serde_json::json!([]), "{merged}");
         assert_eq!(paths_of(&merged, "Desk.Tally"), Some(2), "{merged}");
         assert_eq!(paths_of(&unmerged, "Desk.Tally"), Some(15), "{unmerged}");
@@ -2567,8 +2582,12 @@ fn ensure_makes_a_stored_list_empty() {
         for a in ["Plan.Run", "Plan.HasPending.Flush", "Driver.RunFor"] {
             assert_eq!(paths_of(&rep, a), Some(1), "{a} (any {any}): {rep}");
         }
-        // Only the creates pick their list argument from short lists, and
-        // Loose's loop is unrolled to the bound.
+        // Only the creates pick their list argument from short lists.
+        // Loose's loop is a fold over the whole list (#57); with
+        // --no-fold it is unrolled to the bound.
+        assert_eq!(rep["bounded"], serde_json::json!(["create Loose", "create Plan"]), "{rep}");
+        args.push("--no-fold");
+        let rep = report(&args);
         assert_eq!(rep["bounded"], serde_json::json!(["create Loose", "create Plan", "Loose.RunLoose"]), "{rep}");
     }
     let (code, qnt) = run(&["quint", dar]);
@@ -2580,6 +2599,10 @@ fn ensure_makes_a_stored_list_empty() {
         assert!(!b.contains(".pending"), "{a}: {b}");
     }
     let b = action_block(&qnt, "Loose_RunLoose");
+    assert!(b.contains(".pending.foldl("), "{b}");
+    let (code, unrolled) = run(&["quint", "--no-fold", dar]);
+    assert_eq!(code, 0);
+    let b = action_block(&unrolled, "Loose_RunLoose");
     assert!(b.contains("pending.length() <= 4"), "{b}");
     // The create still checks the ensure: a Plan with items is never made.
     let create = action_block(&qnt, "create_Plan");
@@ -2637,4 +2660,131 @@ fn a_key_query_is_dropped_as_a_contract_key_update() {
         assert_eq!(rep["approximated"], serde_json::json!([]), "{rep}");
         assert_eq!(paths_of(&rep, "Desk.Plain"), Some(1), "{rep}");
     }
+}
+
+fn loops_dar() -> PathBuf {
+    root().join("samples/loops/lfaudit-loops-1.0.0.dar")
+}
+
+/// Issue #57: every loop of the loops fixture whose step changes the ledger
+/// is one Quint `foldl`, so each Desk choice has one path: `mapA_`, `forA_`,
+/// `mapA`, `forA`, `foldlA` and `foldrA`, a step whose `if` creates two
+/// contracts or one (Mint), a check that can fail at any element (Total),
+/// and a step that exercises through an interface with two implementers
+/// (Poke, Alert). Unrolled (`--no-fold`), Poke has one path per
+/// implementer and length, 31 at the default bound.
+#[test]
+fn loops_fold_to_one_path() {
+    let dar = loops_dar();
+    let dar = dar.to_str().unwrap();
+    let choices = ["Burn", "Mint", "Issue", "Read", "Total", "Chain", "Poke", "Stack", "Alert"];
+    for mode in [None, Some("--any-value")] {
+        let mut args = vec!["quint", "--report"];
+        args.extend(mode);
+        args.push(dar);
+        let rep = report(&args);
+        assert_eq!(rep["fold_loops"], serde_json::json!(true), "{rep}");
+        assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
+        assert_eq!(rep["approximated"], serde_json::json!([]), "{rep}");
+        for c in choices {
+            assert_eq!(paths_of(&rep, &format!("Desk.{c}")), Some(1), "{c} {rep}");
+        }
+        args.insert(2, "--no-fold");
+        let rep = report(&args);
+        assert_eq!(rep["fold_loops"], serde_json::json!(false), "{rep}");
+        assert_eq!(paths_of(&rep, "Desk.Poke"), Some(31), "{rep}");
+    }
+    let (code, qnt) = run(&["quint", dar]);
+    assert_eq!(code, 0);
+    for c in choices {
+        let b = action_block(&qnt, &format!("Desk_{c}"));
+        assert_eq!(b.matches(".foldl({ ok: true").count(), 1, "{c}: {b}");
+    }
+    // foldrA visits the list from its end.
+    let chain = action_block(&qnt, "Desk_Chain");
+    assert!(chain.contains("range(0, a_amounts.length()).foldl(") && chain.contains(".length() - 1 - i_"), "{chain}");
+    let (code, qnt) = run(&["quint", "--no-fold", dar]);
+    assert_eq!(code, 0);
+    assert!(!qnt.contains("{ ok: true, m"), "{qnt}");
+}
+
+/// Runs `samples/loops/props.qnt` on the loops model, folded or not, and
+/// returns whether each invariant held. Only when QUINT is set.
+fn loops_verdicts(quint: &[&str], tag: &str, extra: &[&str], invs: &[&str], run_args: &[&str]) -> Vec<bool> {
+    let dir = root().join("target/loops-test").join(tag);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root().join("samples/loops/props.qnt"), dir.join("props.qnt")).unwrap();
+    let (dar, out) = (loops_dar(), dir.join("loops.qnt"));
+    let mut args = vec!["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
+    args.extend(extra);
+    assert_eq!(run(&args).0, 0);
+    invs.iter()
+        .map(|inv| {
+            let out = Command::new(quint[0])
+                .args(&quint[1..])
+                .current_dir(&dir)
+                .args(["run", "props.qnt", "--main=props"])
+                .arg(format!("--invariant={inv}"))
+                .args(run_args)
+                .args(["--backend=typescript", "--seed=7"])
+                .output()
+                .unwrap();
+            let r = String::from_utf8_lossy(&out.stdout).into_owned();
+            let held = r.contains("[ok] No violation found");
+            assert!(held || r.contains(&format!("❌ {inv}")), "{inv}: {r}");
+            held
+        })
+        .collect()
+}
+
+/// Issue #57, criterion 3: the folded model computes what Daml does
+/// (`allOk` restates Mint's pairs, Burn, Total's cap, Chain's reverse order
+/// and Issue), every branch is reachable (each witness is violated), and
+/// the verdicts equal the unrolled model's at `--max-list` 2 and 3. The
+/// alarms need six elements; the next test checks them.
+#[test]
+fn folded_loops_keep_the_unrolled_verdicts() {
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let invs = ["allOk", "noBigMint", "noSmallMint", "noTwoBurnt", "noBigReceipt", "noLongChain", "noPoke"];
+    for (n, samples) in [("2", "--max-samples=5000"), ("3", "--max-samples=10000")] {
+        // Two elements make no chain of three links.
+        let want = [true, false, false, false, false, n == "2", false];
+        let args = ["--max-steps=6", samples];
+        let folded = loops_verdicts(&quint, &format!("fold{n}"), &["--max-list", n], &invs, &args);
+        assert_eq!(folded, want, "--max-list {n} {invs:?}");
+        let unrolled = loops_verdicts(&quint, &format!("nofold{n}"), &["--max-list", n, "--no-fold"], &invs, &args);
+        assert_eq!(unrolled, want, "--max-list {n} --no-fold {invs:?}");
+    }
+    let args = ["--max-steps=6", "--max-samples=5000"];
+    let any = loops_verdicts(&quint, "any", &["--max-list", "3", "--any-value"], &["allOk"], &args);
+    assert_eq!(any, [true]);
+}
+
+/// Issue #57, criterion 4: Desk.Alert's alarm needs six elements. With
+/// `--max-list 7` the folded choice has one path and Quint finds the alarm;
+/// unrolled, the choice has more than 64 paths and is dropped, so the
+/// alarm is out of the model.
+#[test]
+fn an_alarm_past_five_elements_needs_the_fold() {
+    let dar = loops_dar();
+    let dar = dar.to_str().unwrap();
+    let rep = report(&["quint", "--report", "--max-list", "7", dar]);
+    assert_eq!(paths_of(&rep, "Desk.Alert"), Some(1), "{rep}");
+    let rep = report(&["quint", "--report", "--max-list", "7", "--no-fold", dar]);
+    assert!(
+        rep["dropped"].as_array().unwrap().contains(&serde_json::json!({"action": "Desk.Alert", "reason": "more than 64 paths"})),
+        "{rep}"
+    );
+    let Ok(quint) = std::env::var("QUINT") else {
+        eprintln!("QUINT not set; skipping");
+        return;
+    };
+    let quint: Vec<&str> = quint.split_whitespace().collect();
+    let narrow = ["--step=alertStep", "--max-steps=3", "--max-samples=2000"];
+    let folded = loops_verdicts(&quint, "fold7", &["--max-list", "7"], &["noAlert"], &narrow);
+    assert_eq!(folded, [false]);
 }

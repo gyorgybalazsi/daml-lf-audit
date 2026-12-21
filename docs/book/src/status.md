@@ -39,16 +39,16 @@ This is a research prototype, started in November 2026. What it shows so far:
   ([#54](https://github.com/gyorgybalazsi/daml-lf-audit/issues/54)): the
   choices it reaches then exhaust the evaluation budget or exceed 64 paths.
   Counted over all 369 business choices of the 34 packages, by default and
-  with `--any-value`, the count is 257 and 271 since the evaluator reads a
-  contract's `ensure`
-  ([#34](https://github.com/gyorgybalazsi/daml-lf-audit/issues/34)); the
+  with `--any-value`, the count is 262 and 275 since a loop that changes the
+  ledger is one Quint fold
+  ([#57](https://github.com/gyorgybalazsi/daml-lf-audit/issues/57)); the
   steps in between are in [Splice coverage](quint/coverage.md).
   No properties have been checked on Splice yet.
 
 Still open:
 
-* **Whether it scales to a whole real application is unproven.** 120 Splice
-  business choices are still left out of the model by default (106 with
+* **Whether it scales to a whole real application is unproven.** 107 Splice
+  business choices are still left out of the model by default (94 with
   `--any-value`), and a choice left out can
   hide a violation. The plan to close that gap is in [Splice coverage](quint/coverage.md).
   The models are also large: one Splice package gives 7.8 MB of Quint, which

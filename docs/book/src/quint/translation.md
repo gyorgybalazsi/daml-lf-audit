@@ -251,6 +251,40 @@ to compare the two models. Two things differ from following the call:
   up to the list bound and lists the action as bounded, while the def folds
   over the whole list.
 
+## Loops as folds
+
+A loop that changes the ledger (`mapA_`, `forA_`, `mapA`, `forA`, `foldlA`
+or `foldrA` whose step creates, archives, fetches or exercises contracts)
+over a list whose length the model does not know is one Quint `foldl` since
+[#57](https://github.com/gyorgybalazsi/daml-lf-audit/issues/57) (design:
+[`57-loop-folds.md`](https://github.com/gyorgybalazsi/daml-lf-audit/blob/main/docs/design/57-loop-folds.md)).
+The evaluator runs the step once, on an element and a placeholder for what
+the earlier elements left, and writes the result as the fold's lambda. The
+fold carries a record: `ok` (no step has failed yet), the contract map of
+every template the step changes, `n` (the contracts created so far, which
+the next contract id adds) and the loop's value. A failed step sets `ok` to
+false and the elements after it change nothing; the action requires `ok` at
+the end, as Daml aborts the transaction. `foldrA` visits the list from its
+end (`range(0, l.length())` and `l.nth(l.length() - 1 - i)`). A step with
+several paths is a chain of `val`s, one per path, when its paths part only
+at splits that exclude each other: a condition and its negation, or an
+exercise or fetch through an interface, one path per implementer.
+
+The fold covers lists of any length, so such a loop no longer cuts a list
+at its bound, and an action whose only cut was that loop is no longer
+listed as "Bounded" (its list arguments are still picked from short lists).
+It is also one path where unrolling gave one per length and branch: the
+loops fixture's `Desk.Poke` has 31 paths unrolled at the default bound and
+one folded, and with `--max-list 7` its unrolled form passes 64 paths and is
+dropped. A loop is still unrolled, as before, when its step draws a value
+(`nondet`) or forks on an unknown value (`--any-value`'s `anyb`), when its
+paths part any other way, when it is not the innermost loop the step
+reaches, when its step returns something other than an update, or when the
+list starts with known elements. `--no-fold` unrolls every loop, and gives
+the model of the version before #57 byte for byte. The fold model is also
+smaller: the loops fixture at `--max-list 6` is 41 KB folded and 640 KB
+unrolled, and Quint finds the same alarm in 6 s and in 253 s.
+
 ## What is left out
 
 Anything the evaluator can't model is listed at the top of the module as "not
