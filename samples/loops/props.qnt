@@ -166,6 +166,19 @@ module props {
   val noAlarm = alarms.keys().size() == 0
   val noAlert = alerts.keys().size() == 0
 
+  // The Desk choices and the contracts they read, without the logs' own
+  // creates, which pick from every list of lists (NestLog's batches) at
+  // each step. `loopStep3` also leaves out Nest and NestIf: at
+  // --max-list 3 Quint's TypeScript simulator takes about 4 s per run of
+  // their nested folds, so the tests check them at --max-list 2.
+  action loopStep3 = any {
+    create_Coin, create_Desk, create_Token, Coin_Archive, Token_Archive,
+    Desk_Burn, Desk_Mint, Desk_Issue, Desk_Read, Desk_Total, Desk_Chain, Desk_Poke,
+    Desk_Stack, Desk_Alert, Desk_Recheck, Desk_Sort,
+    Coin_Asset_Ping, Token_Asset_Ping,
+  }
+  action loopStep = any { loopStep3, Desk_Nest, Desk_NestIf }
+
   // Only the actions Alert's alarm needs (a desk, a coin, the choice), so a
   // few samples reach it: `--step=alertStep`.
   action alertStep = any { create_Desk, create_Coin, Desk_Alert }

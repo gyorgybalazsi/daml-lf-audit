@@ -4920,8 +4920,9 @@ impl<'w, 'a> Gen<'w, 'a> {
     /// they must part at a condition and its negation or at an interface
     /// dispatch (`loop_tree`), so that the chain of branches picks the one
     /// Daml runs. A step with a `nondet` or an `anyb` is unrolled, and so is
-    /// any step whose value the fold cannot write; only the action's
-    /// evaluation budget is an error.
+    /// any step whose value the fold cannot write. The errors left are the
+    /// action's evaluation budget and those of running `z`, which the
+    /// unrolled loop runs too.
     fn fold_loop(&self, outer: &Tx, lp: &LoopV<'a>, auth: &str) -> Result<Option<Vec<(Tx, V<'a>)>>, String> {
         let a = self.ev.fresh("acc");
         let x = self.ev.fresh("x");
@@ -5111,7 +5112,8 @@ impl<'w, 'a> Gen<'w, 'a> {
             let lname = self.ev.fresh("L");
             let expr = format!("{over}.foldl({{ {} }}, ({a}, {param}) => {body})", init.join(", "));
             if expr.len() > 50 * MAX_EXPR {
-                return Err("translation too large".into());
+                // Too large as one fold: the unrolled loop may still fit.
+                return Ok(None);
             }
             let mut t = base.clone();
             t.steps.push(Step::Let(lname.clone(), expr));
@@ -5129,7 +5131,7 @@ impl<'w, 'a> Gen<'w, 'a> {
                         let v = if kind == 0 {
                             zv
                         } else {
-                            match self.ev.qv(zv)? {
+                            match fallible(self.ev.qv(zv))? {
                                 Some(zq) if zq == "List()" => V::Q(format!("{lname}.ys")),
                                 Some(zq) => V::Q(format!("{lname}.ys.concat({zq})")),
                                 None => return Ok(None),

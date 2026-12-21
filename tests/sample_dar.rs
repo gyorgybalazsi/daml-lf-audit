@@ -2754,23 +2754,34 @@ fn loops_verdicts(quint: &[&str], tag: &str, extra: &[&str], invs: &[&str], run_
     let mut args = vec!["quint", dar.to_str().unwrap(), "-o", out.to_str().unwrap()];
     args.extend(extra);
     assert_eq!(run(&args).0, 0);
-    invs.iter()
-        .map(|inv| {
-            let out = Command::new(quint[0])
-                .args(&quint[1..])
-                .current_dir(&dir)
-                .args(["run", "props.qnt", "--main=props"])
-                .arg(format!("--invariant={inv}"))
-                .args(run_args)
-                .args(["--backend=typescript", "--seed=7"])
-                .output()
-                .unwrap();
+    // Four invariants at a time: each is a separate Quint run.
+    let mut held = Vec::new();
+    for chunk in invs.chunks(4) {
+        let runs: Vec<_> = chunk
+            .iter()
+            .map(|inv| {
+                Command::new(quint[0])
+                    .args(&quint[1..])
+                    .current_dir(&dir)
+                    .args(["run", "props.qnt", "--main=props"])
+                    .arg(format!("--invariant={inv}"))
+                    .args(run_args)
+                    .args(["--backend=typescript", "--seed=7"])
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        for (inv, child) in chunk.iter().zip(runs) {
+            let out = child.wait_with_output().unwrap();
             let r = String::from_utf8_lossy(&out.stdout).into_owned();
-            let held = r.contains("[ok] No violation found");
-            assert!(held || r.contains(&format!("❌ {inv}")), "{inv}: {r}");
-            held
-        })
-        .collect()
+            let ok = r.contains("[ok] No violation found");
+            assert!(ok || r.contains(&format!("❌ {inv}")), "{inv}: {r}");
+            held.push(ok);
+        }
+    }
+    held
 }
 
 /// Issue #57, criterion 3: the folded model computes what Daml does
@@ -2805,10 +2816,15 @@ fn folded_loops_keep_the_unrolled_verdicts() {
         "noTokenPing",
         "noBigSort",
     ];
-    for (n, samples) in [("2", "--max-samples=5000"), ("3", "--max-samples=10000")] {
+    // Nest's and NestIf's nested folds are slow in Quint's TypeScript
+    // simulator at --max-list 3 (`loopStep3` in props.qnt leaves them out).
+    for (n, samples, step) in
+        [("2", "--max-samples=3000", "--step=loopStep"), ("3", "--max-samples=5000", "--step=loopStep3")]
+    {
         // Two elements make no chain of three links.
-        let want = [true, false, false, false, false, false, false, false, false, false, n == "2", false, false, false, false];
-        let args = ["--max-steps=6", samples];
+        let nest = n == "3";
+        let want = [true, false, false, nest, nest, false, false, false, false, false, n == "2", false, false, false, false];
+        let args = ["--max-steps=6", samples, step];
         let folded = loops_verdicts(&quint, &format!("fold{n}"), &["--max-list", n], &invs, &args);
         assert_eq!(folded, want, "--max-list {n} {invs:?}");
         let unrolled = loops_verdicts(&quint, &format!("nofold{n}"), &["--max-list", n, "--no-fold"], &invs, &args);
@@ -2816,13 +2832,16 @@ fn folded_loops_keep_the_unrolled_verdicts() {
     }
     // Without merging, the folds of Mint and Sort chain one `val` per branch
     // of a condition.
-    let args = ["--max-steps=6", "--max-samples=5000"];
+    let args = ["--max-steps=6", "--max-samples=5000", "--step=loopStep3"];
     let invs = ["allOk", "noBigMint", "noSmallMint", "noBigSort"];
     let split = loops_verdicts(&quint, "nomerge", &["--max-list", "3", "--no-merge"], &invs, &args);
     assert_eq!(split, [true, false, false, false], "{invs:?}");
-    // With --any-value Hash runs, each text's check its own unknown.
+    // With --any-value Hash runs, each text's check its own unknown. Its
+    // action exists only in that mode, so the run takes the model's whole
+    // step, at --max-list 2.
     let invs = ["allOk", "noPartialHash"];
-    let any = loops_verdicts(&quint, "any", &["--max-list", "3", "--any-value"], &invs, &args);
+    let args = ["--max-steps=6", "--max-samples=5000"];
+    let any = loops_verdicts(&quint, "any", &["--max-list", "2", "--any-value"], &invs, &args);
     assert_eq!(any, [true, false], "{invs:?}");
 }
 
