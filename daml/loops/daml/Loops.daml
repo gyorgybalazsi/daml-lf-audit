@@ -66,6 +66,31 @@ template Receipt
   where
     signatory clerk
 
+-- What Issue and Read leave: the list they walked and their result.
+template IssueLog
+  with
+    clerk : Party
+    amounts : [Int]
+    ids : [ContractId Token]
+  where
+    signatory clerk
+
+template ReadLog
+  with
+    clerk : Party
+    ids : [ContractId Token]
+    amounts : [Int]
+  where
+    signatory clerk
+
+-- What Nest and NestIf leave: the batches they walked.
+template NestLog
+  with
+    clerk : Party
+    batches : [[Int]]
+  where
+    signatory clerk
+
 -- What Chain leaves besides its links: the list it walked.
 template ChainLog
   with
@@ -126,14 +151,20 @@ template Desk
       with
         amounts : [Int]
       controller clerk
-      do mapA (\a -> create Token with owner = clerk; amount = a) amounts
+      do
+        ids <- mapA (\a -> create Token with owner = clerk; amount = a) amounts
+        create IssueLog with clerk; amounts; ids
+        pure ids
 
     -- forA: the amounts of the tokens it reads.
     nonconsuming choice Read : [Int]
       with
         ids : [ContractId Token]
       controller clerk
-      do forA ids (\i -> do t <- fetch i; pure t.amount)
+      do
+        amounts <- forA ids (\i -> do t <- fetch i; pure t.amount)
+        create ReadLog with clerk; ids; amounts
+        pure amounts
 
     -- foldlA: the running sum, which may not pass 100 (a check that can
     -- fail at any element, the second say).
@@ -245,3 +276,26 @@ template Desk
             create Token with owner = clerk; amount = 100
             create Token with owner = clerk; amount = 100
             pure ()
+
+    -- A loop in the step: one token per number of every batch.
+    nonconsuming choice Nest : ()
+      with
+        batches : [[Int]]
+      controller clerk
+      do
+        forA_ batches \b -> forA_ b \a -> create Token with owner = clerk; amount = a
+        create NestLog with clerk; batches
+        pure ()
+
+    -- The same, with the inner loop in one branch of an if.
+    nonconsuming choice NestIf : ()
+      with
+        batches : [[Int]]
+      controller clerk
+      do
+        forA_ batches \b ->
+          if length b > 1
+            then forA_ b \a -> create Token with owner = clerk; amount = a
+            else pure ()
+        create NestLog with clerk; batches
+        pure ()
