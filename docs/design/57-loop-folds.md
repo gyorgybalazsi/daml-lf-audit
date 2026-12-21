@@ -13,8 +13,8 @@ that stage: sharing values (#96) or loops as folds over state-passing steps.
 design is the other candidate. The section [Stage 3: the gain
 today](#stage-3-the-gain-today) re-measures the gain after #100, #104, #105
 and #109. György parked it again on 2026-12-19 to fix the walls behind it
-first, and took it up on 2026-12-21 once they were fixed (#113, #117, #34,
-#81). [Steps with several paths](#steps-with-several-paths) amends the
+first, and took it up on 2026-12-21 after that work: #113, #117, #81, and
+the precondition rule of #119 (#34 and #24 stay open). [Steps with several paths](#steps-with-several-paths) amends the
 design from that day's measurement. The rest of the design is the
 2026-12-17 text, with the changes noted there.
 
@@ -28,32 +28,62 @@ walls were fixed, with the same counting:
 | All 34 packages, today → `LOOP1` | 257 → 262 (+5) | 271 → 279 (+8) |
 | 29 packages without the examples (#55) | 255 → 259 (+4) | 266 → 271 (+5) |
 
-**Most gains have steps with several paths.** Unrolling each gained loop
-to length 0 and to length 1 (a scratch `LOOPN`) gives the number of paths
-one element's step has after merging. That number is the paths at length 1
-divided by the paths at length 0, which were 1 for every gain:
+**Most gains have steps with several paths.** A scratch switch `LOOPN`
+unrolls each symbolic-tail loop to at most N elements. Every gained choice
+but the `AllocationRequestV2` pair has one path at `LOOPN=0`. At `LOOPN=1` it has 1 + k paths when it runs
+one such loop whose step has k paths after merging; with several loops the
+counts multiply instead (two loops of one-path steps also give 4). So the
+column below is the paths at `LOOPN=1` minus one: one step's paths if the
+choice has one loop, an upper bound on them otherwise. The build measures
+the real steps.
 
-| Choice | Paths of one step |
-|---|---|
-| `AmuletRules_Amulet_ExpireTransferInstructions` | 27 |
-| `ExternalPartyAmuletRules_ExpireAmuletAllocations`, and its `DsoRules` caller | 9 |
-| `MintingDelegation_AssignAndMint` (`--any-value`) | 42 |
-| `TokenRules`' `AllocationFactory_Allocate`, `TransferFactory_Transfer` (example) | 3 |
-| `DsoRules_SetSynchronizerNodeConfig` | 1 |
-| `OTCTrade`'s `AllocationRequest_Reject` (example) | 1 |
+| Choice | Gained in | Paths at `LOOPN=1`, minus one |
+|---|---|---|
+| `AmuletRules_Amulet_ExpireTransferInstructions` | both modes | 27 |
+| `ExternalPartyAmuletRules_ExpireAmuletAllocations`, and its `DsoRules` caller | both modes | 9 |
+| `DsoRules_SetSynchronizerNodeConfig` | both modes | 0 (its loop is cut at the size limit, not at paths) |
+| `TokenRules`' `AllocationFactory_Allocate`, `TransferFactory_Transfer` (example) | both modes | 3 |
+| `OTCTrade`'s `AllocationRequest_Reject` (example) | both modes | 0 |
+| `MintingDelegation_AssignAndMint` | `--any-value` | 42 |
+| `AllocationRequestV2`'s `AllocationRequest_Accept`, `_Reject` (example) | `--any-value` | 0 paths at `LOOPN=0`, 1 at `LOOPN=1` |
 
-Under the rule above ("one path after merging"), only the last two would
-fold: about +1 outside the examples. So this amendment brings **a step with
-several paths** into scope.
+Under the rule above ("one path after merging"), only the one-path loops
+would fold: about +1 outside the examples. So this amendment brings **a
+step with several paths** into scope.
 
-**How.** The step's paths come from splitting on conditions the evaluator
-cannot decide, such as `if c` or a `case` on a symbolic value. So the
-first step of each branch, where two paths part, is a guard, and the guards
-of sibling branches exclude each other (`c` and `not(c)`, or one
-constructor against the others). Daml runs one of them, so at most one
-path's guards all hold for a given element. The lambda body writes the
-paths as the tree `render_tree` already writes an action's paths (#105),
-but as an expression:
+**Where a step's paths part.** Two kinds of split make sibling paths in
+`Gen::run`, and in both the siblings exclude each other:
+
+1. A condition the evaluator cannot decide (`V::Ite`, which an `if` or a
+   `case` on a symbolic value becomes): the siblings start with the guards
+   `c` and `not(c)`.
+2. Interface dispatch (`exercise` or `fetch` through an interface): one
+   path per implementing template `T`, each starting with
+   `m_T.keys().contains(cid)`. These exclude each other because no
+   contract id is in two maps: the maps start empty and every create takes
+   a fresh id from `nextCid`. Inside the fold the ids `nextCid + c0 + acc.n`
+   are fresh as well, so the invariant holds there too.
+
+A third kind is **not** exclusive: an `anyb` fork. With `--any-value`, a
+`case` on an unknown value (`any_alt`) and a loop over an unknown list
+(`fold_unknown`) split on a fresh boolean `anyb_k`, which the action
+declares once at its top (`take_any`), not as a `Step::Nondet`. Inside a
+lambda that boolean would be one value for the whole loop, so every
+element would take the same alternative: an under-approximation. A step
+that creates an `anyb` (the action's `any_bools` grows while it runs)
+therefore falls back to unrolling, as a `nondet` does.
+
+An action today joins sibling paths with `any { … }` (`render_tree`),
+which allows both where guards overlap. A fold must choose one branch per
+element, so it relies on the exclusion above. That is new: nothing relied
+on it before. So the build records the kind of each split in `Tx` when it
+makes it (an `Ite` pair, or a dispatch over one contract id) and folds only
+a step whose every split is of kind 1 or 2. It does not parse guard text.
+A unit test feeds the fold hand-made steps with an unrecorded split, since
+the evaluator makes none today, and a sabotage row deletes the check.
+
+**How.** The lambda body writes the step's paths as a tree, as
+`render_tree` writes an action's paths (#105), but as an expression:
 
 - A shared prefix is written once. Its guards are gated as `render_branch`
   gates them: `if (g) rest else { ...acc, ok: false }`.
@@ -61,29 +91,42 @@ but as an expression:
   that branch leaves: the record `{ ok, m_T…, n, v }`, or `ok: false` where
   one of its guards fails. The branches are then chained:
   `if (b1.ok) b1 else if (b2.ok) b2 else … else bk`. The branches exclude
-  each other, so at most one is `ok`, and the chain picks it. When none is
-  `ok`, the element's step fails, and the last branch already says so.
+  each other, so at most one is `ok`, and the chain picks it. If a branch's
+  split guard held but a later guard failed, its siblings' split guards
+  are false, so every branch is `ok: false` and the element's step fails,
+  as in Daml.
 - A branch's `n` and value are its own, so branches with different numbers
-  of creates are fine.
+  of creates are fine: later elements count their ids from that branch's
+  `acc.n`.
+- Branch `val` names come from the evaluator's one `fresh` counter, so two
+  branches never define the same name (Quint does not allow shadowing).
+  A nested loop's lambda takes fresh names for its `acc` and `x` too.
 
 **What still falls back to unrolling:**
 
-- a step with a `nondet`;
-- a step whose branches part at anything but a guard, which the evaluator
-  does not produce today: the build checks for it rather than assuming it;
+- a step with a `nondet` or an `anyb`;
+- a step with a split that is neither kind 1 nor kind 2;
 - a step with more than 64 paths, the action's own limit;
+- a step whose lambda passes the size limit of one `val`
+  (`translation too large`, 50 × `MAX_EXPR`);
 - every other condition in [The marker](#the-marker).
 
 **What it costs.** The lambda holds one copy of every path of the step,
 which is what the model holds today at length 1. At length N, today's
-model holds the step's paths N times over: a step of 27 paths over 4
-elements is 27 + 27² + … paths, which is why these choices are dropped. The
-fold writes the 27 once and leaves the length to Quint.
+model holds 1 + k + k² + … + k^N paths for a step of k paths, which is why
+these choices are dropped. The fold writes the k paths once and leaves the
+length to Quint.
+
+`MintingDelegation_AssignAndMint` gains only with `--any-value`, where its
+step may well hold `anyb` forks; if so it stays unrolled and the gain is
+smaller. The build reports which gains it reaches.
 
 The acceptance criteria below change with this amendment: criterion 1
-reads "has no `nondet` and its paths part only at guards" instead of "has
-one path", and the fixture of criterion 3 gains a step with an `if` on the
-element.
+reads "has no `nondet` or `anyb` and its paths part only at splits of kind
+1 or 2" instead of "has one path", and the fixture of criterion 3 gains a
+step with an `if` on the element whose branches create different numbers
+of contracts, and a step that exercises through an interface with two
+implementers.
 
 ## Stage 3: the gain today
 
@@ -389,10 +432,11 @@ well as paths. The build measures the real gain.
 ## Out of scope
 
 - Loops over lists of unknown length (see above).
-- A loop whose step has a `nondet` (an `--any-value` choice inside the
-  step), or whose paths part at anything but a guard. These are unrolled
-  as today. (Until the 2026-12-21 amendment, a step with more than one path
-  was out of scope too.)
+- A loop whose step has a `nondet` or an `anyb` (an `--any-value` choice
+  inside the step), a split other than a condition or an interface
+  dispatch, more than 64 paths, or a lambda over the size limit. These are
+  unrolled as today. (Until the 2026-12-21 amendment, a step with more than
+  one path was out of scope too.)
 - Recursion written as a `case` on the list rather than a fold.
 - Maps of more than one entry (#66).
 
@@ -401,14 +445,16 @@ well as paths. The build measures the real gain.
 1. A loop over a symbolic list, written with `mapA_`, `forA_`, `mapA`,
    `forA`, `foldlA` or `foldrA`, whose step creates, archives, fetches or
    exercises contracts, becomes one Quint `foldl` (one action path) when its
-   step has no `nondet` and its paths part only at guards. Otherwise it is
-   unrolled as today.
+   step has no `nondet` or `anyb` and its paths part only at splits that
+   exclude each other (a condition, or an interface dispatch). Otherwise it
+   is unrolled as today.
 2. With `--no-fold`, the model is today's, byte for byte (golden files).
 3. On a new fixture, the fold and `--no-fold` give the same Quint verdicts
    at `--max-list 2` and 3. The fixture covers each of the functions in
    criterion 1, the reverse order of `foldrA`, a guard that fails in the
-   second element, a create inside the loop, and a step with an `if` on
-   the element (several paths).
+   second element, a create inside the loop, a step with an `if` on the
+   element whose branches create different numbers of contracts, and a
+   step that exercises through an interface with two implementers.
 4. A fixture choice whose bug needs 6 elements (a length compared to 5) is
    found with `--max-list 6` within the path limit, and is not found with
    `--no-fold` (dropped for paths, or not reached).
@@ -425,7 +471,8 @@ well as paths. The build measures the real gain.
 - Sabotage rows: the marker accepted twice; reverse order taken as list
   order; `ok` not checked at the top of the lambda; `c0` left out of the
   contract-id base; `seen` kept from inside the loop; the branch chain
-  taking the first branch without checking its `ok`.
+  taking the first branch without checking its `ok`; a step with an `anyb`
+  folded; the split-kind check deleted (unit test).
 
 ## Risk
 
