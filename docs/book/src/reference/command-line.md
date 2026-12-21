@@ -5,7 +5,7 @@ lfaudit manifest <dar|dalf>                      zip entries, manifest, packages
 lfaudit inspect  <dar|dalf> [--package NAME|ID] [--detail -2..1] [--width N]
 lfaudit raw      <dar|dalf> [--package NAME|ID] [--envelope]
 lfaudit check    <dar|dalf> [--all] [--json] [--fail-on SEVERITY]
-lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--no-merge] [--no-defs] [--with DAR,...] [--max-list N] [--report] [-o FILE]
+lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--no-merge] [--no-fold] [--no-defs] [--with DAR,...] [--max-list N] [--report] [-o FILE]
 ```
 
 `quint --parties` names must be ASCII, as Daml party ids are: sorting orders
@@ -14,8 +14,11 @@ parties by code point ([From the DAR to a Quint model](../quint/translation.md#t
 The protos are compiled at build time by [`protox`](https://crates.io/crates/protox)
 (pure Rust), so no `protoc` install is needed.
 
+`quint --no-fold` unrolls every loop over a list argument instead of
+writing it as a Quint `foldl` ([Loops as folds](../quint/translation.md#loops-as-folds)).
+
 `quint --max-list N` (0 to 16) sets every list bound of the model: a loop
-over a list argument is unrolled N deep (4 without the flag), nondeterministic
+over a list argument that is not a fold is unrolled N deep (4 without the flag), nondeterministic
 lists and the lists in a domain hold at most N elements (2), and with
 `--any-value` a loop over a list of unknown length runs at most N times (2).
 Longer lists are left out, and an action that cuts a loop, or whose

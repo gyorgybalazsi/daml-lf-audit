@@ -405,3 +405,25 @@ factories through `GovernanceLockTransfer`, the token-standard
 reason "contract key updates", which running any other key update already
 gave. No count moves (257 and 271 of 369); by default these choices stop
 earlier, at other limits.
+
+Writing a loop that changes the ledger as one Quint `foldl`
+([#57](https://github.com/gyorgybalazsi/daml-lf-audit/issues/57), see
+[Loops as folds](translation.md#loops-as-folds)) takes such loops past the
+path limit and the list bound. Over all 34 packages the count rises from
+257 to 262 of 369 by default and from 271 to 275 with `--any-value`; over
+the 29 packages without the examples, from 255 to 261 of 338 and from 266
+to 270. No choice is lost and no path count grows. By default the gains
+are `ExternalPartyAmuletRules_ExpireAmuletAllocations` and
+`DsoRules_ExpireAmuletAllocations` (their steps exercise through an
+interface, one path per implementer), `DsoRules_SetSynchronizerNodeConfig`,
+and the token standard's `AllocationFactory_Allocate` and
+`TransferFactory_Transfer` (counted once each as interface choices).
+With `--any-value` the gains include `AmuletRules_Transfer`, the Amulet
+transfer, whose loop over its inputs was the largest single cause of the
+64-path drops ([#76](https://github.com/gyorgybalazsi/daml-lf-audit/issues/76)).
+A scratch run that cut every such loop to one element gave the ceiling
+for this change: 262 and 279. The 4 choices `--any-value` misses
+(`ExpireAmuletAllocations` there, `AllocationRequest_Reject`, the V2
+`AllocationRequest_Accept` and `_Reject`) fork on an unknown value inside
+the step, which the fold leaves unrolled; they stop at 64 paths or the
+evaluation budget.

@@ -1,0 +1,301 @@
+module Loops where
+
+import DA.Action (foldlA, foldrA)
+import DA.Foldable (forA_, mapA_)
+import DA.Text (sha256)
+
+template Token
+  with
+    owner : Party
+    amount : Int
+  where
+    signatory owner
+
+    interface instance Asset for Token where
+      view = AssetView with holder = owner
+      tag = 1
+
+template Coin
+  with
+    owner : Party
+  where
+    signatory owner
+
+    interface instance Asset for Coin where
+      view = AssetView with holder = owner
+      tag = 2
+
+data AssetView = AssetView with holder : Party
+
+-- Implemented by Token and Coin: an exercise through it has one path per
+-- implementer. Ping logs which implementer ran it.
+interface Asset where
+  viewtype AssetView
+  tag : Int
+
+  nonconsuming choice Ping : ()
+    controller (view this).holder
+    do
+      create PingLog with holder = (view this).holder; implTag = tag this
+      pure ()
+
+template PingLog
+  with
+    holder : Party
+    implTag : Int
+  where
+    signatory holder
+
+-- What Hash leaves: how many texts it read.
+template HashLog
+  with
+    clerk : Party
+    n : Int
+  where
+    signatory clerk
+
+data Kind = Small | Mid | Big
+  deriving (Eq, Show)
+
+-- What Total leaves: the sum it checked, and the tokens it read.
+template Receipt
+  with
+    clerk : Party
+    total : Int
+    ids : [ContractId Token]
+  where
+    signatory clerk
+
+-- What Issue and Read leave: the list they walked and their result.
+template IssueLog
+  with
+    clerk : Party
+    amounts : [Int]
+    ids : [ContractId Token]
+  where
+    signatory clerk
+
+template ReadLog
+  with
+    clerk : Party
+    ids : [ContractId Token]
+    amounts : [Int]
+  where
+    signatory clerk
+
+-- What Nest and NestIf leave: the batches they walked.
+template NestLog
+  with
+    clerk : Party
+    batches : [[Int]]
+  where
+    signatory clerk
+
+-- What Chain leaves besides its links: the list it walked.
+template ChainLog
+  with
+    clerk : Party
+    amounts : [Int]
+  where
+    signatory clerk
+
+-- One link per element, with the value of the element after it.
+template Link
+  with
+    clerk : Party
+    value : Int
+    next : Int
+  where
+    signatory clerk
+
+-- Created when a batch has more than five elements.
+template Alarm
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+template Desk
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+    -- mapA_: archive every token; one whose owner is not the clerk stops
+    -- the transaction.
+    nonconsuming choice Burn : ()
+      with
+        ids : [ContractId Token]
+      controller clerk
+      do mapA_ archive ids
+
+    -- forA_ with an if on the element: two tokens for a large amount, one
+    -- otherwise (a step of two paths with different numbers of creates).
+    nonconsuming choice Mint : ()
+      with
+        amounts : [Int]
+      controller clerk
+      do
+        forA_ amounts \a ->
+          if a > 10
+            then do
+              create Token with owner = clerk; amount = a
+              create Token with owner = clerk; amount = a
+              pure ()
+            else do
+              create Token with owner = clerk; amount = a
+              pure ()
+
+    -- mapA: the ids of the tokens it creates, in order.
+    nonconsuming choice Issue : [ContractId Token]
+      with
+        amounts : [Int]
+      controller clerk
+      do
+        ids <- mapA (\a -> create Token with owner = clerk; amount = a) amounts
+        create IssueLog with clerk; amounts; ids
+        pure ids
+
+    -- forA: the amounts of the tokens it reads.
+    nonconsuming choice Read : [Int]
+      with
+        ids : [ContractId Token]
+      controller clerk
+      do
+        amounts <- forA ids (\i -> do t <- fetch i; pure t.amount)
+        create ReadLog with clerk; ids; amounts
+        pure amounts
+
+    -- foldlA: the running sum, which may not pass 100 (a check that can
+    -- fail at any element, the second say).
+    nonconsuming choice Total : Int
+      with
+        ids : [ContractId Token]
+      controller clerk
+      do
+        total <- foldlA (\acc i -> do
+            t <- fetch i
+            let s = acc + t.amount
+            assertMsg "too much" (s <= 100)
+            pure s) 0 ids
+        create Receipt with clerk; total; ids
+        pure total
+
+    -- foldrA: visits the list backwards, so each link names the value of
+    -- the element after it, and the last element's link names 0.
+    nonconsuming choice Chain : Int
+      with
+        amounts : [Int]
+      controller clerk
+      do
+        r <- foldrA (\a next -> do create (Link with clerk; value = a; next); pure a) 0 amounts
+        create ChainLog with clerk; amounts
+        pure r
+
+    -- An exercise through an interface with two implementers in the step.
+    nonconsuming choice Poke : ()
+      with
+        ids : [ContractId Asset]
+      controller clerk
+      do mapA_ (\i -> exercise i Ping) ids
+
+    -- The bug needs six elements: an alarm for a batch of more than five.
+    -- The step has two paths, so unrolled to six elements it has more
+    -- than 64 paths.
+    nonconsuming choice Stack : ()
+      with
+        amounts : [Int]
+      controller clerk
+      do
+        forA_ amounts \a ->
+          if a > 10
+            then do
+              create Token with owner = clerk; amount = a
+              pure ()
+            else pure ()
+        if length amounts > 5 then do
+          create Alarm with clerk
+          pure ()
+        else pure ()
+
+    -- Criterion 4 with a step --no-fold cannot merge: an exercise through
+    -- the interface (two implementers) per element, and an alarm for more
+    -- than five elements. Unrolled to seven elements it has more than 64
+    -- paths.
+    nonconsuming choice Alert : ()
+      with
+        ids : [ContractId Asset]
+      controller clerk
+      do
+        mapA_ (\i -> exercise i Ping) ids
+        if length ids > 5 then do
+          create Alarm with clerk
+          pure ()
+        else pure ()
+
+    -- A hash the model cannot compute: by default the choice is dropped;
+    -- with --any-value each element's check is its own unknown boolean.
+    nonconsuming choice Hash : ()
+      with
+        secrets : [Text]
+      controller clerk
+      do
+        forA_ secrets \x ->
+          if sha256 x == "00"
+            then do
+              create Token with owner = clerk; amount = 1
+              pure ()
+            else pure ()
+        create HashLog with clerk; n = length secrets
+        pure ()
+
+    -- The step reads a contract named outside the loop; so does the code
+    -- after it, which must check it is visible even when the list is empty.
+    nonconsuming choice Recheck : ()
+      with
+        t : ContractId Token
+        ids : [ContractId Token]
+      controller clerk
+      do
+        forA_ ids (\_ -> fetch t)
+        fetch t
+        pure ()
+
+    -- A case of three constructors in the step.
+    nonconsuming choice Sort : ()
+      with
+        kinds : [Kind]
+      controller clerk
+      do
+        forA_ kinds \k -> case k of
+          Small -> do
+            create Token with owner = clerk; amount = 1
+            pure ()
+          Mid -> pure ()
+          Big -> do
+            create Token with owner = clerk; amount = 100
+            create Token with owner = clerk; amount = 100
+            pure ()
+
+    -- A loop in the step: one token per number of every batch.
+    nonconsuming choice Nest : ()
+      with
+        batches : [[Int]]
+      controller clerk
+      do
+        forA_ batches \b -> forA_ b \a -> create Token with owner = clerk; amount = a
+        create NestLog with clerk; batches
+        pure ()
+
+    -- The same, with the inner loop in one branch of an if.
+    nonconsuming choice NestIf : ()
+      with
+        batches : [[Int]]
+      controller clerk
+      do
+        forA_ batches \b ->
+          if length b > 1
+            then forA_ b \a -> create Token with owner = clerk; amount = a
+            else pure ()
+        create NestLog with clerk; batches
+        pure ()

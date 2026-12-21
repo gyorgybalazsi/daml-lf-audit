@@ -84,6 +84,12 @@ enum Cmd {
         /// transactions, up to the ids of new contracts).
         #[arg(long)]
         no_merge: bool,
+        /// Unroll every update loop over a symbolic list to its list bound,
+        /// instead of writing it as one Quint fold where its step allows
+        /// (for comparing models: both should allow the same transactions
+        /// up to the bound).
+        #[arg(long)]
+        no_fold: bool,
         /// Inline every function call, instead of writing calls of
         /// functions outside the Daml standard library as calls of Quint
         /// `pure def`s where it can (for comparing models: both should
@@ -343,6 +349,7 @@ fn main() -> Result<()> {
             multi_party,
             any_value,
             no_merge,
+            no_fold,
             no_defs,
             all_defs,
             with,
@@ -390,6 +397,7 @@ fn main() -> Result<()> {
                             any_value,
                             with: with_names.clone(),
                             merge_paths: !no_merge,
+                            fold_loops: !no_fold,
                             max_list: max_list.map(usize::from),
                             defs: !no_defs,
                             all_defs,
@@ -403,6 +411,7 @@ fn main() -> Result<()> {
                             "package_id": main.id,
                             "any_value": any_value,
                             "merge_paths": !no_merge,
+                            "fold_loops": !no_fold,
                             "pure_defs": !no_defs,
                             "with": with_names,
                             "list_bounds": {

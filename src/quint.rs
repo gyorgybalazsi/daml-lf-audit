@@ -252,6 +252,26 @@ enum V<'a> {
     /// `Ev::needs_types`): its type parameters are bound at `TyApp`. Every
     /// other type abstraction is evaluated at once, its types ignored.
     TyClo(Rc<TyClo<'a>>),
+    /// An update loop over a symbolic list (issue #57): `Gen::run` writes it
+    /// as one Quint `foldl` where it can (`Gen::fold_loop`), and runs
+    /// `unrolled`, today's unrolling, otherwise. Anywhere else it is that
+    /// unrolling.
+    Loop(Rc<LoopV<'a>>),
+    /// The rest of a loop, in place of the step's accumulator while
+    /// `Gen::fold_loop` runs one element's step: the name of the lambda's
+    /// accumulator.
+    LoopRest(String),
+}
+
+struct LoopV<'a> {
+    left: bool,
+    f: V<'a>,
+    z: Th<'a>,
+    /// The symbolic list, as a Quint expression.
+    list: String,
+    unrolled: Th<'a>,
+    /// Whether unrolling marked the action as bounded.
+    bounded: bool,
 }
 
 struct TyClo<'a> {
@@ -875,6 +895,9 @@ fn after_unsorted<T>(first: Option<String>, res: Result<T, String>) -> Result<T,
     }
 }
 
+/// The evaluation budget's message (`is_limit`'s first case).
+const BUDGET: &str = "evaluation budget exhausted";
+
 /// Reasons that are limits of the translation itself, not unknown values:
 /// --any-value does not approximate these. Matched on the shape of each
 /// message, not on a word anywhere in it, because some messages carry
@@ -1487,6 +1510,9 @@ struct Ev<'w, 'a> {
     any_value: bool,
     /// Those booleans, declared at the top of the current action.
     any_bools: RefCell<Vec<String>>,
+    /// Write update loops over symbolic lists as Quint folds (issue #57);
+    /// false is `--no-fold`.
+    fold_loops: bool,
     /// Why the current action was approximated.
     approx: RefCell<Vec<String>>,
     /// Set when the current action left out paths with lists longer than
@@ -1756,7 +1782,7 @@ impl<'w, 'a> Ev<'w, 'a> {
             }
             V::Ty(_) => return Err("a type in the state".into()),
             V::Iface(..) => return Err("an interface value in the state".into()),
-            V::Upd(..) => return Err("an update value in the state".into()),
+            V::Upd(..) | V::Loop(_) | V::LoopRest(_) => return Err("an update value in the state".into()),
         }))
     }
 
@@ -2464,6 +2490,12 @@ impl<'w, 'a> Ev<'w, 'a> {
                 Th::done(self.apply(self.force(&a), args.clone())),
                 Th::done(self.apply(self.force(&b), args)),
             ),
+            V::Loop(lp) => {
+                if lp.bounded {
+                    self.bounded.set(true);
+                }
+                self.apply(self.force(&lp.unrolled), args)
+            }
             V::Fail(_) | V::Opaque(_) => f,
             // Issue #81: two Daml-LF updates are functions, `FetchByKey` of
             // the key and `QueryNByKey` (what `lookupNByKey` compiles to) of
@@ -2989,6 +3021,7 @@ impl<'w, 'a> Ev<'w, 'a> {
             // With a bound of 0 every list is already that deep, but the
             // empty case must still be unrolled.
             if matches!(probe, V::Opaque(_)) && (self.lists.symbolic == 0 || !self.depth_bounded(l)) {
+                let was_bounded = self.bounded.get();
                 let max = self.lists.symbolic;
                 let mut acc = V::Fail(BOUND_CUT.into());
                 for n in (0..=max).rev() {
@@ -3006,6 +3039,21 @@ impl<'w, 'a> Ev<'w, 'a> {
                     } else {
                         V::Ite(format!("({l}.length() == {n})"), Th::done(r), Th::done(acc))
                     };
+                }
+                // Issue #57: a loop over the whole symbolic list may become
+                // a Quint fold when `Gen::run` runs it; until then it is not
+                // bounded.
+                if self.fold_loops && items.is_empty() && self.all_updates(&acc) {
+                    let bounded = self.bounded.get();
+                    self.bounded.set(was_bounded);
+                    return V::Loop(Rc::new(LoopV {
+                        left,
+                        f: f.clone(),
+                        z,
+                        list: l.clone(),
+                        unrolled: Th::done(acc),
+                        bounded,
+                    }));
                 }
                 return acc;
             }
@@ -3102,6 +3150,18 @@ impl<'w, 'a> Ev<'w, 'a> {
         v
     }
 
+    /// Whether every outcome of `v` is an update (issue #57): an unrolled
+    /// loop that builds a function (continuation-passing style) or a value
+    /// of another applicative (`mapA` over `Optional`) is not a loop of
+    /// updates.
+    fn all_updates(&self, v: &V<'a>) -> bool {
+        match v {
+            V::Upd(..) | V::Loop(_) | V::Fail(_) => true,
+            V::Ite(_, a, b) => self.all_updates(&self.force(a)) && self.all_updates(&self.force(b)),
+            _ => false,
+        }
+    }
+
     /// Whether `v` is, or may be, an update or a function: a fold whose
     /// result is one decides what the transaction does. A function covers
     /// folds in continuation-passing style (a `foldr` that builds the
@@ -3109,7 +3169,7 @@ impl<'w, 'a> Ev<'w, 'a> {
     /// applied later. `foldlA` and `mapA_` give updates directly.
     fn decides_update(&self, v: &V<'a>) -> bool {
         match v {
-            V::Upd(..) | V::Clo(_) | V::Prim(..) | V::OrdPrim(..) | V::Native(..) => true,
+            V::Upd(..) | V::Clo(_) | V::Prim(..) | V::OrdPrim(..) | V::Native(..) | V::Loop(_) => true,
             V::Ite(_, a, b) => {
                 self.decides_update(&self.force(a)) || self.decides_update(&self.force(b))
             }
@@ -3800,9 +3860,30 @@ struct Tx {
     created: u32,
     /// Contract ids whose visibility to the submitters is already guarded.
     seen: Vec<String>,
+    /// What new contract ids count from: `nextCid` when empty; after or
+    /// inside a fold (issue #57), an expression that adds the creates the
+    /// fold made.
+    cbase: String,
+    /// Where the current loop step ran its rest (`V::LoopRest`): the
+    /// number of steps, creates and the maps at that point (issue #57).
+    marks: Vec<(usize, u32, BTreeMap<usize, String>)>,
 }
 
 impl Tx {
+    /// A path made of `steps`, with no contract maps changed or created.
+    fn new(steps: Vec<Step>) -> Tx {
+        Tx { steps, maps: BTreeMap::new(), created: 0, seen: vec![], cbase: String::new(), marks: vec![] }
+    }
+
+    /// The id the next create takes, and the ids so far (`nextCid + n`).
+    fn next_cid(&self) -> String {
+        if self.cbase.is_empty() {
+            format!("nextCid + {}", self.created)
+        } else {
+            format!("{} + {}", self.cbase, self.created)
+        }
+    }
+
     fn guard(&mut self, g: String) {
         if g != "true" {
             self.steps.push(Step::Guard(g));
@@ -3840,6 +3921,11 @@ struct Gen<'w, 'a> {
     doms: RefCell<Vec<(QTy, String)>>,
     /// The parties that submit the transaction, as a Quint set.
     submitters: &'static str,
+    /// The accumulators of the loops `fold_loop` is running (issue #57).
+    loops: RefCell<Vec<String>>,
+    /// Guards that start one implementer's path of an interface dispatch
+    /// inside a loop step, and the contract id dispatched on (issue #57).
+    dispatch: RefCell<HashMap<String, String>>,
     /// --any-value: replace values the evaluator cannot compute by a
     /// nondeterministic value instead of leaving the action out.
     any_value: bool,
@@ -3979,7 +4065,7 @@ impl<'w, 'a> Gen<'w, 'a> {
             // Any contract id the ledger could hold here, including those
             // created earlier in this transaction and archived ones; the
             // guards on its use decide whether it is active.
-            QTy::Cid(_) => pick(tx, format!("0.to(nextCid + {})", tx.created)),
+            QTy::Cid(_) => pick(tx, format!("0.to({})", tx.next_cid())),
             q => pick(tx, domain(self, q)),
         }
     }
@@ -4310,7 +4396,7 @@ impl<'w, 'a> Gen<'w, 'a> {
             return Ok(vec![]);
         };
         tx.guard(format!("{sigs}.subseteq({auth})"));
-        let cid = format!("(nextCid + {})", tx.created);
+        let cid = format!("({})", tx.next_cid());
         tx.created += 1;
         let m = self.fresh(&format!("{}_", self.tmpls[ti].name));
         let cur = self.map(&tx, ti);
@@ -4471,6 +4557,11 @@ impl<'w, 'a> Gen<'w, 'a> {
         let ([(ta, va)], [(tb, vb)]) = (ra, rb) else {
             return Ok(None);
         };
+        // A loop step's rest (issue #57) must have run before the fork on
+        // both sides, or not at all.
+        if ta.marks != base.marks || tb.marks != base.marks {
+            return Ok(None);
+        }
         let (sa, sb) = (&ta.steps[ma..], &tb.steps[mb..]);
         let mut locals = Vec::new();
         for s in sa.iter().chain(sb) {
@@ -4487,6 +4578,12 @@ impl<'w, 'a> Gen<'w, 'a> {
         let j = self.fresh("j");
         let mut elems: Vec<(String, String)> =
             keys.iter().map(|&ti| (self.map(ta, ti), self.map(tb, ti))).collect();
+        // After a fold in a branch (issue #57) the next contract id names
+        // that branch's `val`s, so it is carried out like a map.
+        let cid_at = (ta.cbase != base.cbase || tb.cbase != base.cbase).then(|| {
+            elems.push((ta.next_cid(), tb.next_cid()));
+            elems.len()
+        });
         let force = |t: &Th<'a>| self.ev.force(t);
         // A part `join_val` cannot split is written with `qv` in its branch
         // (issue #87). A limit met there is the action's limit; any other
@@ -4546,6 +4643,10 @@ impl<'w, 'a> Gen<'w, 'a> {
                 m.maps.insert(ti, format!("{j}._{}", i + 1));
             }
             m.created = ta.created.max(tb.created);
+            if let Some(k) = cid_at {
+                m.cbase = format!("{j}._{k}");
+                m.created = 0;
+            }
             m.seen = ta.seen.iter().filter(|x| tb.seen.contains(x)).cloned().collect();
             return Ok(Some((m, v)));
         }
@@ -4579,6 +4680,10 @@ impl<'w, 'a> Gen<'w, 'a> {
             m.maps.insert(ti, format!("{j}._{}", i + 1));
         }
         m.created = ta.created.max(tb.created);
+        if let Some(k) = cid_at {
+            m.cbase = format!("{j}._{k}");
+            m.created = 0;
+        }
         m.seen = ta.seen.iter().filter(|x| tb.seen.contains(x)).cloned().collect();
         Ok(Some((m, v)))
     }
@@ -4688,6 +4793,7 @@ impl<'w, 'a> Gen<'w, 'a> {
                         // One path per implementing template; contract ids are unique.
                         for ti in impls {
                             let mut t2 = tx.clone();
+                            self.dispatch_guard(&mut t2, ti, &c);
                             if let Some(g) = x.guard.as_deref() {
                                 let cur = self.map(&t2, ti);
                                 t2.guard(format!("{cur}.keys().contains({c})"));
@@ -4728,7 +4834,9 @@ impl<'w, 'a> Gen<'w, 'a> {
                         };
                         let mut out = Vec::new();
                         for ti in impls {
-                            for (t2, v) in self.fetch(tx.clone(), ti, V::Q(c.clone()), auth)? {
+                            let mut t2 = tx.clone();
+                            self.dispatch_guard(&mut t2, ti, &c);
+                            for (t2, v) in self.fetch(t2, ti, V::Q(c.clone()), auth)? {
                                 out.push((t2, V::Iface(self.tmpls[ti].key.clone(), Th::done(v))));
                             }
                         }
@@ -4762,8 +4870,287 @@ impl<'w, 'a> Gen<'w, 'a> {
                     None => Err("empty update".into()),
                 }
             }
+            V::Loop(lp) => {
+                // A failed attempt leaves the fork count as it found it, so
+                // the unrolled run gets the whole path limit (#57 review).
+                let forks = self.forks.get();
+                if let Some(out) = self.fold_loop(&tx, &lp, auth)? {
+                    return Ok(out);
+                }
+                self.forks.set(forks);
+                if lp.bounded {
+                    self.ev.bounded.set(true);
+                }
+                self.run(tx, self.ev.force(&lp.unrolled), auth)
+            }
+            V::LoopRest(a) => {
+                // Only the innermost loop's own rest, once per path.
+                if self.loops.borrow().last() != Some(&a) || !tx.marks.is_empty() {
+                    return Err(LOOP_SHAPE.into());
+                }
+                tx.marks.push((tx.steps.len(), tx.created, tx.maps.clone()));
+                Ok(vec![(tx, V::Q(format!("{a}.v")))])
+            }
             _ => Err("expected an update".into()),
         }
+    }
+
+    /// Inside a loop step (issue #57), the guard that starts one
+    /// implementer's path of an interface dispatch on contract id `c`, and
+    /// a record of it: no contract id is in two maps, so such paths exclude
+    /// each other and `loop_body` may chain them. Outside a loop step the
+    /// paths start with the same guard written by `fetch` or `exercise`, so
+    /// nothing is added and the model is as before.
+    fn dispatch_guard(&self, tx: &mut Tx, ti: usize, c: &str) {
+        if self.loops.borrow().is_empty() {
+            return;
+        }
+        let g = format!("{}.keys().contains({c})", self.map(tx, ti));
+        self.dispatch.borrow_mut().insert(g.clone(), c.to_string());
+        tx.guard(g);
+    }
+
+    /// An update loop over a symbolic list as one Quint `foldl` (issue #57,
+    /// docs/design/57-loop-folds.md), or `None` to unroll it. The step runs
+    /// once, on a symbolic element, with `V::LoopRest` in place of the rest
+    /// of the loop, from contract maps and ids read from the fold's
+    /// accumulator. Each of its paths must run the rest once, with no
+    /// effect after it (the element's effects come first, as in `mapA_`)
+    /// or nothing at all before it (as in `foldlA`). Where the paths part,
+    /// they must part at a condition and its negation or at an interface
+    /// dispatch (`loop_tree`), so that the chain of branches picks the one
+    /// Daml runs. A step with a `nondet` or an `anyb` is unrolled, and so is
+    /// any step whose value the fold cannot write. The errors left are the
+    /// action's evaluation budget and those of running `z`, which the
+    /// unrolled loop runs too.
+    fn fold_loop(&self, outer: &Tx, lp: &LoopV<'a>, auth: &str) -> Result<Option<Vec<(Tx, V<'a>)>>, String> {
+        let a = self.ev.fresh("acc");
+        let x = self.ev.fresh("x");
+        let field = |ti: usize| format!("{a}.m{ti}_");
+        let mut inner = outer.clone();
+        inner.steps = vec![];
+        inner.marks = vec![];
+        inner.created = 0;
+        inner.cbase = format!("({} + {a}.n)", outer.next_cid());
+        let (icbase, ocid) = (inner.cbase.clone(), outer.next_cid());
+        inner.maps = (0..self.tmpls.len()).map(|ti| (ti, field(ti))).collect();
+        let rest = V::LoopRest(a.clone());
+        let elem = Th::done(V::Q(x.clone()));
+        let args = if lp.left { vec![Th::done(rest), elem] } else { vec![elem, Th::done(rest)] };
+        let step = self.ev.apply(lp.f.clone(), args);
+        let anyb = self.ev.any_bools.borrow().len();
+        self.loops.borrow_mut().push(a.clone());
+        let ran = self.run(inner, step, auth);
+        self.loops.borrow_mut().pop();
+        let paths = match ran {
+            Ok(p) => p,
+            // The evaluation budget is the action's, not the attempt's;
+            // any other failure only means the loop is unrolled.
+            Err(e) if e == BUDGET => return Err(e),
+            Err(_) => return Ok(None),
+        };
+        // A new `anyb` is one choice for the whole action, so every element
+        // would take the same branch: unroll. The attempt's `anyb`s stay
+        // declared (unused) rather than truncated, since a value forced
+        // during the attempt may name one (#57 review).
+        if self.ev.any_bools.borrow().len() != anyb || paths.is_empty() || paths.len() > MAX_PATHS {
+            return Ok(None);
+        }
+        // Where each path runs the rest: first (nothing changes the
+        // ledger before it) or last (nothing at all after it).
+        let mut first = true;
+        let mut last = true;
+        for (t, _) in &paths {
+            let [(at, created, maps)] = t.marks.as_slice() else {
+                return Ok(None);
+            };
+            if t.steps.iter().any(|s| matches!(s, Step::Nondet(..))) {
+                return Ok(None);
+            }
+            // First means the step does nothing before the rest, not even
+            // a read: a read before it would run in another order (#57
+            // review).
+            first &= *at == 0 && *created == 0 && maps.iter().all(|(ti, m)| *m == field(*ti));
+            last &= *at == t.steps.len() && *created == t.created && *maps == t.maps;
+        }
+        // The loop's value: `()` passed through (`mapA_`), the element's
+        // result consed onto the rest (`mapA`), or, when the rest runs
+        // first, the step's own result (`foldlA`).
+        let accv = format!("{a}.v");
+        let mut leaves = Vec::new();
+        let kind = if last {
+            let mut collect = None;
+            for (_, v) in &paths {
+                let c = match v {
+                    V::Q(q) if *q == accv => false,
+                    V::Cons(h, tl) if matches!(self.ev.force(tl), V::Q(q) if q == accv) => {
+                        match fallible(self.ev.qv(self.ev.force(h)))? {
+                            Some(q) => {
+                                leaves.push(Some(q));
+                                true
+                            }
+                            None => return Ok(None),
+                        }
+                    }
+                    _ => return Ok(None),
+                };
+                if !c {
+                    leaves.push(None);
+                }
+                if collect.is_some_and(|k| k != c) {
+                    return Ok(None);
+                }
+                collect = Some(c);
+            }
+            if collect == Some(true) { 1 } else { 0 }
+        } else if first {
+            for (_, v) in &paths {
+                match fallible(self.ev.qv(v.clone()))? {
+                    Some(q) => leaves.push(Some(q)),
+                    None => return Ok(None),
+                }
+            }
+            2
+        } else {
+            return Ok(None);
+        };
+        // The step's own text may name `acc.v` only where it is the
+        // running value.
+        if kind != 2
+            && (paths.iter().any(|(t, _)| t.steps.iter().any(|s| step_text(s).contains(&accv)))
+                || leaves.iter().flatten().any(|q| q.contains(&accv)))
+        {
+            return Ok(None);
+        }
+        // The templates the loop changes; the others read the maps before it.
+        let mut touched: Vec<usize> = paths
+            .iter()
+            .flat_map(|(t, _)| t.maps.iter().filter(|(ti, m)| **m != field(**ti)).map(|(ti, _)| *ti))
+            .collect();
+        touched.sort_unstable();
+        touched.dedup();
+        // The value the loop starts from: with the rest first, `z` runs
+        // before the loop and its value is the first `acc.v`.
+        let mut before = vec![(outer.clone(), None)];
+        if kind == 2 {
+            before = Vec::new();
+            for (t, v) in self.run(outer.clone(), self.ev.force(&lp.z), auth)? {
+                match fallible(self.ev.qv(v))? {
+                    Some(q) => before.push((t, Some(q))),
+                    None => return Ok(None),
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for (base, z0) in before {
+            // The lambda's ids start where `outer`'s next id was; a `z`
+            // that created contracts would collide with them (#57 review).
+            if base.cbase != outer.cbase || base.created != outer.created {
+                return Ok(None);
+            }
+            let fix = |text: &str| -> String {
+                let mut r = text.to_string();
+                for ti in 0..self.tmpls.len() {
+                    if !touched.contains(&ti) {
+                        r = r.replace(&field(ti), &self.map(&base, ti));
+                    }
+                }
+                r
+            };
+            let record = |t: &Tx, leaf: &Option<String>| -> String {
+                let mut fs = vec!["ok: true".to_string()];
+                for &ti in &touched {
+                    fs.push(format!("m{ti}_: {}", self.map(t, ti)));
+                }
+                // A fold or a merged fork inside the step (#57 review) moves
+                // its creates into `cbase`: count them from the lambda's
+                // base as the difference of the two next ids.
+                if t.cbase == icbase {
+                    fs.push(format!("n: {a}.n + {}", t.created));
+                } else {
+                    fs.push(format!("n: ({}) - ({ocid})", t.next_cid()));
+                }
+                match (kind, leaf) {
+                    (1, Some(h)) => fs.push(format!("ys: {a}.ys.append({h})")),
+                    (2, Some(v)) => fs.push(format!("v: {v}")),
+                    _ => {}
+                }
+                fix(&format!("{{ {} }}", fs.join(", ")))
+            };
+            let fail = format!("{{ ...{a}, ok: false }}");
+            // The tree is built on the steps as they ran, so that the
+            // recorded dispatch guards are found; then the maps the loop
+            // does not change are read from before it.
+            let records: Vec<String> = paths.iter().zip(&leaves).map(|((t, _), leaf)| record(t, leaf)).collect();
+            let refs: Vec<(&[Step], &str)> =
+                paths.iter().zip(&records).map(|((t, _), l)| (t.steps.as_slice(), l.as_str())).collect();
+            let Some(body) = self.loop_body(&refs, &fail) else {
+                return Ok(None);
+            };
+            let body = fix(&format!("if (not({a}.ok)) {a} else {body}"));
+            let l = &lp.list;
+            let (over, param, body) = if (kind == 2) == lp.left {
+                (l.clone(), x.clone(), body)
+            } else {
+                let i = self.ev.fresh("i");
+                (
+                    format!("range(0, {l}.length())"),
+                    i.clone(),
+                    format!("{{ val {x} = {l}.nth({l}.length() - 1 - {i}) {body} }}"),
+                )
+            };
+            let mut init = vec!["ok: true".to_string()];
+            for &ti in &touched {
+                init.push(format!("m{ti}_: {}", self.map(&base, ti)));
+            }
+            init.push("n: 0".into());
+            match (kind, &z0) {
+                (1, _) => init.push("ys: List()".into()),
+                (2, Some(v)) => init.push(format!("v: {v}")),
+                _ => {}
+            }
+            let lname = self.ev.fresh("L");
+            let expr = format!("{over}.foldl({{ {} }}, ({a}, {param}) => {body})", init.join(", "));
+            if expr.len() > 50 * MAX_EXPR {
+                // Too large as one fold: the unrolled loop may still fit.
+                return Ok(None);
+            }
+            let mut t = base.clone();
+            t.steps.push(Step::Let(lname.clone(), expr));
+            t.guard(format!("{lname}.ok"));
+            for &ti in &touched {
+                t.maps.insert(ti, format!("{lname}.m{ti}_"));
+            }
+            t.cbase = format!("({} + {lname}.n)", t.next_cid());
+            t.created = 0;
+            match kind {
+                // With the rest last, `z` runs after the loop: its value is
+                // the last rest's.
+                0 | 1 => {
+                    for (t2, zv) in self.run(t, self.ev.force(&lp.z), auth)? {
+                        let v = if kind == 0 {
+                            zv
+                        } else {
+                            match fallible(self.ev.qv(zv))? {
+                                Some(zq) if zq == "List()" => V::Q(format!("{lname}.ys")),
+                                Some(zq) => V::Q(format!("{lname}.ys.concat({zq})")),
+                                None => return Ok(None),
+                            }
+                        };
+                        out.push((t2, v));
+                    }
+                }
+                _ => out.push((t, V::Q(format!("{lname}.v")))),
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// The paths of one loop step as one Quint expression: `loop_tree`
+    /// with this generator's recorded dispatch guards and fresh names.
+    fn loop_body(&self, paths: &[(&[Step], &str)], fail: &str) -> Option<String> {
+        let dispatch = self.dispatch.borrow();
+        loop_tree(paths, fail, &dispatch, &|b: &str| self.ev.fresh(b))
     }
 
     fn block(
@@ -4830,7 +5217,12 @@ fn merge_guard_only<'a>(
             .collect()
     };
     let (ga, gb) = (guards(ta, ma)?, guards(tb, mb)?);
-    if ta.maps != tb.maps || ta.created != tb.created || ta.seen != tb.seen {
+    if ta.maps != tb.maps
+        || ta.created != tb.created
+        || ta.seen != tb.seen
+        || ta.cbase != tb.cbase
+        || ta.marks != tb.marks
+    {
         return None;
     }
     let conj = |g: Vec<String>| match g.len() {
@@ -4947,6 +5339,100 @@ fn names(s: &str, n: &str) -> bool {
     })
 }
 
+/// The paths of one loop step as one Quint expression (issue #57): a
+/// shared prefix once, gated as `render_branch` gates it, and where the
+/// paths part, a `val` per branch chained on their `ok`. They may part
+/// only at `c` and `not(c)`, or at an interface dispatch (a guard in
+/// `dispatch`, one per implementer, on the same contract id); anything
+/// else is `None`.
+fn loop_tree(
+    paths: &[(&[Step], &str)],
+    fail: &str,
+    dispatch: &HashMap<String, String>,
+    fresh: &dyn Fn(&str) -> String,
+) -> Option<String> {
+    if let [(steps, leaf)] = paths {
+        return Some(render_branch(steps, leaf, fail));
+    }
+    let first = paths[0].0;
+    let n = (0..first.len())
+        .take_while(|&i| paths.iter().all(|(s, _)| s.get(i) == Some(&first[i])))
+        .count();
+    if n > 0 {
+        let rest: Vec<(&[Step], &str)> = paths.iter().map(|(s, l)| (&s[n..], *l)).collect();
+        let inner = loop_tree(&rest, fail, dispatch, fresh)?;
+        return Some(render_branch(&first[..n], &inner, fail));
+    }
+    let Some(Step::Guard(c)) = first.first() else {
+        return None;
+    };
+    // An interface dispatch: one branch per implementer, each starting
+    // with its recorded guard on the same contract id.
+    let cid = dispatch.get(c).cloned();
+    if let Some(cid) = cid {
+        let mut groups: Vec<(&String, Vec<(&[Step], &str)>)> = Vec::new();
+        for (s, l) in paths {
+            let Some(Step::Guard(g)) = s.first() else { return None };
+            if dispatch.get(g) != Some(&cid) {
+                return None;
+            }
+            match groups.iter_mut().find(|(h, _)| *h == g) {
+                Some((_, v)) => v.push((*s, *l)),
+                None => groups.push((g, vec![(*s, *l)])),
+            }
+        }
+        let mut vals = String::new();
+        let mut names = Vec::new();
+        for (_, g) in &groups {
+            let b = fresh("b");
+            let _ = write!(vals, "val {b} = {} ", loop_tree(g, fail, dispatch, fresh)?);
+            names.push(b);
+        }
+        let last = names.pop()?;
+        let chain = names.iter().rev().fold(last, |acc, b| format!("if ({b}.ok) {b} else {acc}"));
+        return Some(format!("{{ {vals}{chain} }}"));
+    }
+    let not_c = format!("not({c})");
+    let (mut ga, mut gb) = (Vec::new(), Vec::new());
+    for (s, l) in paths {
+        match s.first() {
+            Some(Step::Guard(g)) if g == c => ga.push((*s, *l)),
+            Some(Step::Guard(g)) if *g == not_c => gb.push((*s, *l)),
+            _ => return None,
+        }
+    }
+    if gb.is_empty() {
+        return None;
+    }
+    let (ba, bb) = (fresh("b"), fresh("b"));
+    Some(format!(
+        "{{ val {ba} = {} val {bb} = {} if ({ba}.ok) {ba} else {bb} }}",
+        loop_tree(&ga, fail, dispatch, fresh)?,
+        loop_tree(&gb, fail, dispatch, fresh)?
+    ))
+}
+
+/// The fold attempt's view of a `qv` result: a value it cannot write is
+/// `None` (unroll instead), except the action's evaluation budget.
+fn fallible(r: Result<Option<String>, String>) -> Result<Option<String>, String> {
+    match r {
+        Err(e) if e == BUDGET => Err(e),
+        Err(_) => Ok(None),
+        ok => ok,
+    }
+}
+
+/// A loop step whose shape a fold cannot take (issue #57).
+const LOOP_SHAPE: &str = "a loop step a fold cannot take";
+
+/// The Quint text of a step.
+fn step_text(s: &Step) -> &str {
+    match s {
+        Step::Guard(g) => g,
+        Step::Let(_, e) | Step::Nondet(_, e) => e,
+    }
+}
+
 /// One branch of a merged fork (issue #46) as a Quint expression: each run
 /// of guards gates the rest as `if (..) rest else fail`, each run of `val`s
 /// opens a block, and `leaf` ends it.
@@ -5022,6 +5508,9 @@ pub struct Options {
     /// Merge the two paths of a fork whose branches add only guards
     /// (issue #27); false is `--no-merge`.
     pub merge_paths: bool,
+    /// Write update loops over symbolic lists as Quint folds (issue #57);
+    /// false is `--no-fold`.
+    pub fold_loops: bool,
     /// `--max-list N`: every list bound (issue #54); `None` keeps the
     /// defaults.
     pub max_list: Option<usize>,
@@ -5543,6 +6032,7 @@ fn new_ev<'w, 'a>(w: &'w World<'a>, reserved: Vec<String>, opts: &Options, any_v
         uses_now: Cell::new(false),
         any_value,
         any_bools: RefCell::new(Vec::new()),
+        fold_loops: opts.fold_loops,
         approx: RefCell::new(Vec::new()),
         bounded: Cell::new(false),
         fresh: Cell::new(0),
@@ -5662,6 +6152,8 @@ fn generate_with<'a>(
         joins_whole: Cell::new(true),
         joined_whole: Cell::new(false),
         doms: RefCell::new(Vec::new()),
+        loops: RefCell::new(Vec::new()),
+        dispatch: RefCell::new(HashMap::new()),
         submitters: if opts.multi_party {
             "Set(actor, coActor)"
         } else {
@@ -5760,7 +6252,7 @@ fn generate_with<'a>(
         for t in &g.tmpls {
             a.push(format!("prev_{0}_acs' = {0}_acs", t.name));
         }
-        a.push(format!("nextCid' = nextCid + {}", tx.created));
+        a.push(format!("nextCid' = {}", tx.next_cid()));
         a.push("lastActor' = actor".into());
         if multi {
             a.push(format!("lastActors' = {auth}"));
@@ -5775,12 +6267,7 @@ fn generate_with<'a>(
             for (n, d) in nondets {
                 let _ = writeln!(s, "    nondet {n} = {d}.oneOf()");
             }
-            let empty = Tx {
-                steps: pre,
-                maps: BTreeMap::new(),
-                created: 0,
-                seen: vec![],
-            };
+            let empty = Tx::new(pre);
             let body = if paths.is_empty() {
                 render(&[Step::Guard("false".into())], &assigns(&empty, label), 4)
             } else {
@@ -5843,12 +6330,7 @@ fn generate_with<'a>(
             if trace {
                 eprintln!("lfaudit: {label}");
             }
-            let tx = Tx {
-                steps: vec![],
-                maps: BTreeMap::new(),
-                created: 0,
-                seen: vec![],
-            };
+            let tx = Tx::new(vec![]);
             let res = g.create(tx, ti, payload.clone(), auth);
             if g.retry_unjoined(&res) {
                 continue;
@@ -6011,12 +6493,7 @@ fn generate_with<'a>(
                 }
                 // The submitter must see the contract (be a stakeholder), unless
                 // DISCLOSED is set (explicit disclosure / divulgence).
-                let mut tx = Tx {
-                    steps: vec![],
-                    maps: BTreeMap::new(),
-                    created: 0,
-                    seen: vec![],
-                };
+                let mut tx = Tx::new(vec![]);
                 let this0 = format!("{}_acs.get(self)", t.name);
                 let res = (|| -> Result<Vec<Tx>, String> {
                     let Some(stk) = g.stakeholders(&mut tx, ti, &this0)? else {
@@ -6683,12 +7160,7 @@ mod tests {
     }
 
     fn tx(guards: &[&str]) -> Tx {
-        Tx {
-            steps: guards.iter().map(|g| Step::Guard(g.to_string())).collect(),
-            maps: BTreeMap::new(),
-            created: 0,
-            seen: vec![],
-        }
+        Tx::new(guards.iter().map(|g| Step::Guard(g.to_string())).collect())
     }
 
     fn guards(t: &Tx) -> Vec<&str> {
@@ -6917,6 +7389,39 @@ mod tests {
             "(if (m.keys().contains(k)) { val x = m.get(k) (if (and { x > 0, y }) { val n = m.put(k, x) (n, x) } else F) } else F)"
         );
         assert_eq!(render_branch(&[], "L", "F"), "L");
+    }
+
+    /// #57: a loop step's paths fold only where they part at `c` and
+    /// `not(c)`, or at recorded dispatch guards on one contract id; any
+    /// other split is refused, so the loop is unrolled.
+    #[test]
+    fn loop_steps_fold_only_at_exclusive_splits() {
+        let g = |xs: &[&str]| xs.iter().map(|x| Step::Guard(x.to_string())).collect::<Vec<_>>();
+        let n = std::cell::Cell::new(0);
+        let fresh = |b: &str| {
+            n.set(n.get() + 1);
+            format!("{b}{}", n.get())
+        };
+        let none = HashMap::new();
+        let (a, b, c) = (g(&["p", "c", "x"]), g(&["p", "not(c)"]), g(&["p", "q"]));
+        let tree = loop_tree(&[(&a, "A"), (&b, "B")], "F", &none, &fresh).unwrap();
+        assert_eq!(
+            tree,
+            "(if (p) { val b1 = (if (and { c, x }) A else F) val b2 = (if (not(c)) B else F) if (b1.ok) b1 else b2 } else F)"
+        );
+        // Two guards that are not each other's negation may both hold.
+        assert!(loop_tree(&[(&a, "A"), (&c, "C")], "F", &none, &fresh).is_none());
+        // Recorded dispatch guards on one contract id chain; on two ids, or
+        // unrecorded, they are refused.
+        let (t, u) = (g(&["T.keys().contains(i)"]), g(&["U.keys().contains(i)"]));
+        let mut d = HashMap::new();
+        d.insert("T.keys().contains(i)".to_string(), "i".to_string());
+        d.insert("U.keys().contains(i)".to_string(), "i".to_string());
+        let tree = loop_tree(&[(&t, "A"), (&u, "B")], "F", &d, &fresh).unwrap();
+        assert!(tree.ends_with("if (b3.ok) b3 else b4 }"), "{tree}");
+        d.insert("U.keys().contains(i)".to_string(), "j".to_string());
+        assert!(loop_tree(&[(&t, "A"), (&u, "B")], "F", &d, &fresh).is_none());
+        assert!(loop_tree(&[(&t, "A"), (&u, "B")], "F", &none, &fresh).is_none());
     }
 
     /// No guard-only merge when a branch has a `val` (a fetch, create or

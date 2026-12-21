@@ -43,8 +43,10 @@ it with `Redeem`, whose controller is a choice argument
   dropped; on Splice, see the coverage numbers in
   [#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6).
 * Where a choice walks a symbolic list (a recursive function or a fold whose
-  step is an update), lists are unrolled up to 4 elements (or `--max-list N`,
-  see [Command line](../reference/command-line.md)) and longer ones are left
+  step is an update) and the walk is not written as a Quint fold
+  ([Loops as folds](translation.md#loops-as-folds)), lists are unrolled up to
+  4 elements (or `--max-list N`, see
+  [Command line](../reference/command-line.md)) and longer ones are left
   out. Such actions are listed as "Bounded" at the top of the module, and so
   is every action whose choice argument or create payload holds a list, since
   such an argument is picked from lists of at most 2 elements (or N).
