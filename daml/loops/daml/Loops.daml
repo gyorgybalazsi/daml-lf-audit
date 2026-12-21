@@ -123,7 +123,7 @@ template Desk
       with
         amounts : [Int]
       controller clerk
-      do foldrA (\a next -> do create Link with clerk; value = a; next; pure a) 0 amounts
+      do foldrA (\a next -> do create (Link with clerk; value = a; next); pure a) 0 amounts
 
     -- An exercise through an interface with two implementers in the step.
     nonconsuming choice Poke : ()
