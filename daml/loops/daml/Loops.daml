@@ -150,3 +150,18 @@ template Desk
           create Alarm with clerk
           pure ()
         else pure ()
+
+    -- Criterion 4 with a step --no-fold cannot merge: an exercise through
+    -- the interface (two implementers) per element, and an alarm for more
+    -- than five elements. Unrolled to seven elements it has more than 64
+    -- paths.
+    nonconsuming choice Alert : ()
+      with
+        ids : [ContractId Asset]
+      controller clerk
+      do
+        mapA_ (\i -> exercise i Ping) ids
+        if length ids > 5 then do
+          create Alarm with clerk
+          pure ()
+        else pure ()
