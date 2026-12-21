@@ -2671,21 +2671,32 @@ fn loops_dar() -> PathBuf {
 /// `mapA`, `forA`, `foldlA` and `foldrA`, a step whose `if` creates two
 /// contracts or one (Mint), a check that can fail at any element (Total),
 /// and a step that exercises through an interface with two implementers
-/// (Poke, Alert). Unrolled (`--no-fold`), Poke has one path per
-/// implementer and length, 31 at the default bound.
+/// (Poke, Alert), a step that reads a contract named outside the loop
+/// (Recheck) and a `case` of three constructors (Sort). Unrolled
+/// (`--no-fold`), Poke has one path per implementer and length, 31 at the
+/// default bound. Hash's step checks a hash, an unknown value: it is
+/// dropped by default and, with `--any-value`, whose forks on unknown
+/// values a fold cannot hold, unrolled (and merged to one path).
 #[test]
 fn loops_fold_to_one_path() {
     let dar = loops_dar();
     let dar = dar.to_str().unwrap();
-    let choices = ["Burn", "Mint", "Issue", "Read", "Total", "Chain", "Poke", "Stack", "Alert"];
+    let choices = ["Burn", "Mint", "Issue", "Read", "Total", "Chain", "Poke", "Stack", "Alert", "Recheck", "Sort"];
+    let hash = serde_json::json!([{"action": "Desk.Hash", "reason": "builtin SHA256_TEXT"}]);
+    let hash_any = serde_json::json!([{"action": "Desk.Hash", "why": ["builtin SHA256_TEXT"]}]);
     for mode in [None, Some("--any-value")] {
         let mut args = vec!["quint", "--report"];
         args.extend(mode);
         args.push(dar);
         let rep = report(&args);
         assert_eq!(rep["fold_loops"], serde_json::json!(true), "{rep}");
-        assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
-        assert_eq!(rep["approximated"], serde_json::json!([]), "{rep}");
+        if mode.is_none() {
+            assert_eq!(rep["dropped"], hash, "{rep}");
+            assert_eq!(rep["approximated"], serde_json::json!([]), "{rep}");
+        } else {
+            assert_eq!(rep["dropped"], serde_json::json!([]), "{rep}");
+            assert_eq!(rep["approximated"], hash_any, "{rep}");
+        }
         for c in choices {
             assert_eq!(paths_of(&rep, &format!("Desk.{c}")), Some(1), "{c} {rep}");
         }
@@ -2694,12 +2705,30 @@ fn loops_fold_to_one_path() {
         assert_eq!(rep["fold_loops"], serde_json::json!(false), "{rep}");
         assert_eq!(paths_of(&rep, "Desk.Poke"), Some(31), "{rep}");
     }
+    // Hash, with --any-value: its loop is unrolled, not folded.
+    let (code, qnt) = run(&["quint", "--any-value", dar]);
+    assert_eq!(code, 0);
+    let b = action_block(&qnt, "Desk_Hash");
+    assert!(!b.contains("{ ok: true, m") && b.contains("nondet anyb_"), "{b}");
+    // Without merging, Mint's and Sort's steps part at a condition and still
+    // fold; unrolled, Sort passes 64 paths.
+    let rep = report(&["quint", "--report", "--no-merge", dar]);
+    for c in ["Mint", "Sort", "Poke"] {
+        assert_eq!(paths_of(&rep, &format!("Desk.{c}")), Some(1), "{c} {rep}");
+    }
+    let rep = report(&["quint", "--report", "--no-merge", "--no-fold", dar]);
+    assert_eq!(paths_of(&rep, "Desk.Mint"), Some(31), "{rep}");
     let (code, qnt) = run(&["quint", dar]);
     assert_eq!(code, 0);
     for c in choices {
         let b = action_block(&qnt, &format!("Desk_{c}"));
         assert_eq!(b.matches(".foldl({ ok: true").count(), 1, "{c}: {b}");
     }
+    // Recheck reads `t` in the loop and after it: the check that the
+    // submitter sees `t` is written in both places, because the loop may
+    // run no step.
+    let b = action_block(&qnt, "Desk_Recheck");
+    assert_eq!(b.matches("(DISCLOSED or a_t >= nextCid or ").count(), 2, "{b}");
     // foldrA visits the list from its end.
     let chain = action_block(&qnt, "Desk_Chain");
     assert!(chain.contains("range(0, a_amounts.length()).foldl(") && chain.contains(".length() - 1 - i_"), "{chain}");
@@ -2738,8 +2767,9 @@ fn loops_verdicts(quint: &[&str], tag: &str, extra: &[&str], invs: &[&str], run_
 }
 
 /// Issue #57, criterion 3: the folded model computes what Daml does
-/// (`allOk` restates Mint's pairs, Burn, Total's cap, Chain's reverse order
-/// and Issue), every branch is reachable (each witness is violated), and
+/// (`allOk` restates Mint's pairs, Burn, Total's sum and cap over the tokens
+/// its receipt lists, Chain's reverse order against its log, and Issue),
+/// every branch is reachable (each witness is violated), and
 /// the verdicts equal the unrolled model's at `--max-list` 2 and 3. The
 /// alarms need six elements; the next test checks them.
 #[test]
@@ -2749,19 +2779,38 @@ fn folded_loops_keep_the_unrolled_verdicts() {
         return;
     };
     let quint: Vec<&str> = quint.split_whitespace().collect();
-    let invs = ["allOk", "noBigMint", "noSmallMint", "noTwoBurnt", "noBigReceipt", "noLongChain", "noPoke"];
+    let invs = [
+        "allOk",
+        "noBigMint",
+        "noSmallMint",
+        "noTwoBurnt",
+        "noBigReceipt",
+        "noReceiptOfTwo",
+        "noLongChain",
+        "noPoke",
+        "noCoinPing",
+        "noTokenPing",
+        "noBigSort",
+    ];
     for (n, samples) in [("2", "--max-samples=5000"), ("3", "--max-samples=10000")] {
         // Two elements make no chain of three links.
-        let want = [true, false, false, false, false, n == "2", false];
+        let want = [true, false, false, false, false, false, n == "2", false, false, false, false];
         let args = ["--max-steps=6", samples];
         let folded = loops_verdicts(&quint, &format!("fold{n}"), &["--max-list", n], &invs, &args);
         assert_eq!(folded, want, "--max-list {n} {invs:?}");
         let unrolled = loops_verdicts(&quint, &format!("nofold{n}"), &["--max-list", n, "--no-fold"], &invs, &args);
         assert_eq!(unrolled, want, "--max-list {n} --no-fold {invs:?}");
     }
+    // Without merging, the folds of Mint and Sort chain one `val` per branch
+    // of a condition.
     let args = ["--max-steps=6", "--max-samples=5000"];
-    let any = loops_verdicts(&quint, "any", &["--max-list", "3", "--any-value"], &["allOk"], &args);
-    assert_eq!(any, [true]);
+    let invs = ["allOk", "noBigMint", "noSmallMint", "noBigSort"];
+    let split = loops_verdicts(&quint, "nomerge", &["--max-list", "3", "--no-merge"], &invs, &args);
+    assert_eq!(split, [true, false, false, false], "{invs:?}");
+    // With --any-value Hash runs, each text's check its own unknown.
+    let invs = ["allOk", "noPartialHash"];
+    let any = loops_verdicts(&quint, "any", &["--max-list", "3", "--any-value"], &invs, &args);
+    assert_eq!(any, [true, false], "{invs:?}");
 }
 
 /// Issue #57, criterion 4: Desk.Alert's alarm needs six elements. With

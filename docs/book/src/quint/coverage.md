@@ -413,8 +413,7 @@ path limit and the list bound. Over all 34 packages the count rises from
 257 to 262 of 369 by default and from 271 to 275 with `--any-value`; over
 the 29 packages without the examples, from 255 to 261 of 338 and from 266
 to 270. No choice is lost and no path count grows. By default the gains
-are `AmuletRules_Amulet_ExpireTransferInstructions`,
-`ExternalPartyAmuletRules_ExpireAmuletAllocations` and
+are `ExternalPartyAmuletRules_ExpireAmuletAllocations` and
 `DsoRules_ExpireAmuletAllocations` (their steps exercise through an
 interface, one path per implementer), `DsoRules_SetSynchronizerNodeConfig`,
 and the token standard's `AllocationFactory_Allocate` and
