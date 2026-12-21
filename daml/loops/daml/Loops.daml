@@ -36,13 +36,13 @@ interface Asset where
   nonconsuming choice Ping : ()
     controller (view this).holder
     do
-      create PingLog with holder = (view this).holder; tag = tag this
+      create PingLog with holder = (view this).holder; implTag = tag this
       pure ()
 
 template PingLog
   with
     holder : Party
-    tag : Int
+    implTag : Int
   where
     signatory holder
 
