@@ -1,0 +1,152 @@
+module Loops where
+
+import DA.Action (foldlA, foldrA)
+import DA.Foldable (forA_, mapA_)
+
+template Token
+  with
+    owner : Party
+    amount : Int
+  where
+    signatory owner
+
+    interface instance Asset for Token where
+      view = AssetView with holder = owner
+
+template Coin
+  with
+    owner : Party
+  where
+    signatory owner
+
+    interface instance Asset for Coin where
+      view = AssetView with holder = owner
+
+data AssetView = AssetView with holder : Party
+
+-- Implemented by Token and Coin: an exercise through it has one path per
+-- implementer.
+interface Asset where
+  viewtype AssetView
+
+  nonconsuming choice Ping : ()
+    controller (view this).holder
+    do pure ()
+
+-- What Total leaves: the sum it checked.
+template Receipt
+  with
+    clerk : Party
+    total : Int
+  where
+    signatory clerk
+
+-- One link per element, with the value of the element after it.
+template Link
+  with
+    clerk : Party
+    value : Int
+    next : Int
+  where
+    signatory clerk
+
+-- Created when a batch has more than five elements.
+template Alarm
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+template Desk
+  with
+    clerk : Party
+  where
+    signatory clerk
+
+    -- mapA_: archive every token; one whose owner is not the clerk stops
+    -- the transaction.
+    nonconsuming choice Burn : ()
+      with
+        ids : [ContractId Token]
+      controller clerk
+      do mapA_ archive ids
+
+    -- forA_ with an if on the element: two tokens for a large amount, one
+    -- otherwise (a step of two paths with different numbers of creates).
+    nonconsuming choice Mint : ()
+      with
+        amounts : [Int]
+      controller clerk
+      do
+        forA_ amounts \a ->
+          if a > 10
+            then do
+              create Token with owner = clerk; amount = a
+              create Token with owner = clerk; amount = a
+              pure ()
+            else do
+              create Token with owner = clerk; amount = a
+              pure ()
+
+    -- mapA: the ids of the tokens it creates, in order.
+    nonconsuming choice Issue : [ContractId Token]
+      with
+        amounts : [Int]
+      controller clerk
+      do mapA (\a -> create Token with owner = clerk; amount = a) amounts
+
+    -- forA: the amounts of the tokens it reads.
+    nonconsuming choice Read : [Int]
+      with
+        ids : [ContractId Token]
+      controller clerk
+      do forA ids (\i -> do t <- fetch i; pure t.amount)
+
+    -- foldlA: the running sum, which may not pass 100 (a check that can
+    -- fail at any element, the second say).
+    nonconsuming choice Total : Int
+      with
+        ids : [ContractId Token]
+      controller clerk
+      do
+        total <- foldlA (\acc i -> do
+            t <- fetch i
+            let s = acc + t.amount
+            assertMsg "too much" (s <= 100)
+            pure s) 0 ids
+        create Receipt with clerk; total
+        pure total
+
+    -- foldrA: visits the list backwards, so each link names the value of
+    -- the element after it, and the last element's link names 0.
+    nonconsuming choice Chain : Int
+      with
+        amounts : [Int]
+      controller clerk
+      do foldrA (\a next -> do create Link with clerk; value = a; next; pure a) 0 amounts
+
+    -- An exercise through an interface with two implementers in the step.
+    nonconsuming choice Poke : ()
+      with
+        ids : [ContractId Asset]
+      controller clerk
+      do mapA_ (\i -> exercise i Ping) ids
+
+    -- The bug needs six elements: an alarm for a batch of more than five.
+    -- The step has two paths, so unrolled to six elements it has more
+    -- than 64 paths.
+    nonconsuming choice Stack : ()
+      with
+        amounts : [Int]
+      controller clerk
+      do
+        forA_ amounts \a ->
+          if a > 10
+            then do
+              create Token with owner = clerk; amount = a
+              pure ()
+            else pure ()
+        if length amounts > 5 then do
+          create Alarm with clerk
+          pure ()
+        else pure ()
