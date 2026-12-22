@@ -154,9 +154,11 @@ fn pick_action(text: &str, choice: &str) -> Result<(String, String), String> {
 
 /// The string tables of `lfaudit quint` (`STR_RANK`, `STR_SPLIT`,
 /// `STR_CHARS`) list the model's own literals only. Under Veil a lookup of
-/// any other string gives a default (rank 0, no split) where the simulator
-/// stops, so with `PARTIES` a parameter, a theorem over a model that uses
-/// them would be about one branch of each comparison.
+/// any other string gives a default (rank 0, no characters) where the
+/// simulator stops, and `strSplit` gives "no split" for it in both, so with
+/// `PARTIES` a parameter, a theorem over a model that uses them would be
+/// about one branch of each comparison or split. `STR_CHARS` comes with
+/// `STR_RANK` in every model today; it is listed so it stays refused alone.
 const STRING_TABLE_USES: [&str; 3] = ["STR_RANK.get(", "strSplit(", "STR_CHARS.get("];
 
 pub fn render(out: &Output, opts: &Options) -> Result<LeanOut, String> {
@@ -265,12 +267,13 @@ pub fn render(out: &Output, opts: &Options) -> Result<LeanOut, String> {
         format!("(relationalTransitionSystem{params})")
     };
 
-    // Numbers inside a list, record, optional or map are not range-checked.
+    // A field of any other type (a list, record, optional or map, but also a
+    // Bool, Date, Time or contract id) is not range-checked.
     for t in &out.templates {
         for (f, k) in &t.fields {
             if *k == FieldKind::Other {
                 notes.push(format!(
-                    "{}.{f} is not a top-level Numeric, Int, Party or Text field: a number inside it is not range-checked",
+                    "{}.{f} is not a top-level Numeric or Int field: if it holds numbers (in a list, record, optional or map), they are not range-checked",
                     t.name
                 ));
             }

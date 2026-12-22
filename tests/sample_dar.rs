@@ -2960,7 +2960,7 @@ fn lean_states_its_caveats() {
     assert_eq!(code, 0, "{se}");
     assert!(se.contains("template Payout has no Numeric field: no conservation theorem"), "{se}");
     assert!(!so.contains("_conserves_"), "{so}");
-    assert!(se.contains("Bag.items is not a top-level Numeric"), "{se}");
+    assert!(se.contains("Bag.items is not a top-level Numeric or Int field"), "{se}");
     let lean = std::fs::read_to_string(dir.join("Payout_Archive.lean")).unwrap();
     assert!(lean.contains("-9223372036854775808 ≤ (Quint.Map.get s.Payout_acs k).amount ∧ (Quint.Map.get s.Payout_acs k).amount ≤ 9223372036854775807"));
     let (code, _, se) = lean_on(&approx_dar(), &["Payout.Archive", "--by", "owner"], &dir);
@@ -2978,5 +2978,15 @@ fn lean_states_its_caveats() {
     let (code, _, se) = lean_on(&root().join("samples/sorting/lfaudit-sorting-1.0.0.dar"), &["Book.Sort"], &dir);
     assert_ne!(code, 0);
     assert!(se.contains("table of literal strings (STR_RANK.get)"), "{se}");
+    // splitOn goes through strSplit, with no STR_RANK in the model.
+    let (code, _, se) = lean_on(&root().join("samples/split/lfaudit-split-1.0.0.dar"), &["Desk.Offer"], &dir);
+    assert_ne!(code, 0);
+    assert!(se.contains("table of literal strings (strSplit)"), "{se}");
+    // --multi-party reaches the model: the vault's Deposit has two controllers.
+    let single = std::fs::read_to_string(dir.join("lfaudit_vault.qnt")).unwrap();
+    let (code, _, se) = lean_on(&vault_dar(), &["Vault.Vault_Deposit", "--multi-party"], &dir);
+    assert_eq!(code, 0, "{se}");
+    let multi = std::fs::read_to_string(dir.join("lfaudit_vault.qnt")).unwrap();
+    assert!(!single.contains("lastActors") && multi.contains("lastActors"));
     let _ = std::fs::remove_dir_all(&dir);
 }

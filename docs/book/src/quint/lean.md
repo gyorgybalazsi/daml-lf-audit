@@ -49,7 +49,7 @@ For a choice `T.C` of a template `T`:
 * **`<Action>_in_range`**: if every top-level Numeric and Int field of every
   contract is in its Daml range before the step, it is after the step. A
   number inside a list, record, optional or map is not range-checked, and a
-  note names each such field. Int64 is
+  note names every field that is not a top-level number, Party or Text. Int64 is
   `[-2^63, 2^63)`. `Numeric n` holds 38 digits, so `|x| < 10^(38-n)`, which
   for the model's fixed point at scale 10 is `|model int| < 10^(48-n)`.
 
@@ -65,8 +65,9 @@ not range-checked) go to stderr and into a comment at the top of the Lean
 file. `lfaudit lean` refuses a model that orders or splits text through
 its table of literal strings (`STR_RANK`, `STR_SPLIT`, `STR_CHARS`): under
 Veil a lookup of a party outside the table gives a default where the
-simulator stops, so with `PARTIES` a parameter the model would take one
-branch of each such comparison.
+simulator stops (and `strSplit` gives "no split" in both), so with
+`PARTIES` a parameter the model would take one branch of each such
+comparison or split.
 
 ## Results on the sample
 
