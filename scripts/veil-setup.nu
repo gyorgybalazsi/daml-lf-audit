@@ -15,9 +15,9 @@ def veil-status [] {
     # `quint veil status` looks at the workspace's files only, so also ask elan
     # whether the toolchain that the workspace pins is there.
     let elan = ($ELAN_HOME | path expand)
-    let toolchain = ($path != "") and ($path | path exists) and (
+    let toolchain = ($path != "") and ($path | path exists) and ($"($elan)/bin/elan" | path exists) and (
         (do { cd $path; with-env {ELAN_HOME: $elan} { ^$"($elan)/bin/elan" which lean } } | complete).exit_code == 0)
-    {ready: (($line | str starts-with "ready") and $toolchain), workspace: $path, line: $line}
+    {ready: (($line | str starts-with "ready") and $toolchain), toolchain: $toolchain, workspace: $path, line: $line}
 }
 
 def install [] { do { run-quint veil install } | complete }
@@ -52,19 +52,27 @@ def link-toolchain-from-github [workspace: string] {
     print $"  linked ($pin) to ($unpacked)"
 }
 
-# Set up Veil if `quint veil status` does not say ready.
+# Set up Veil unless `quint veil status` says ready and elan has the
+# toolchain that the workspace pins.
 export def ensure-veil [] {
     let s = (veil-status)
     if $s.ready { print $"  ($s.line)"; return }
     print "  Veil is not set up: running `quint veil install` (downloads Lean and Veil, builds them once, ~10 min)"
     let r = (install)
-    if not (veil-status).ready {
-        # elan's toolchain host can be refused (it is in the cloud sandbox); the
-        # workspace is known once the first install has run.
-        let ws = (veil-status).workspace
-        if $ws == "" or not ($ws | path join "lean-toolchain" | path exists) {
+    let s1 = (veil-status)
+    if not $s1.ready {
+        # Only a missing toolchain is recovered: elan's toolchain host can be
+        # refused (it is in the cloud sandbox). The workspace, and elan, exist
+        # once the first install has run. Any other failure is reported as is.
+        let ws = $s1.workspace
+        let fixable = ($s1.toolchain == false) and ($ws != "") and ($ws | path join "lean-toolchain" | path exists) and ($"($ELAN_HOME | path expand)/bin/elan" | path exists)
+        if not $fixable {
             print ($r.stdout + $r.stderr)
             error make {msg: "quint veil install failed"}
+        }
+        if not (($nu.os-info.name == "linux") and ($nu.os-info.arch == "x86_64")) {
+            print ($r.stdout + $r.stderr)
+            error make {msg: $"quint veil install could not get the Lean toolchain; the GitHub fallback only knows the linux x86_64 build, not ($nu.os-info.name) ($nu.os-info.arch)"}
         }
         print "  the Lean toolchain is missing: taking it from GitHub's release instead of elan's host"
         link-toolchain-from-github $ws
