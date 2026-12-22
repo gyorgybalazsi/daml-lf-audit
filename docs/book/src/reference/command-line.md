@@ -6,7 +6,7 @@ lfaudit inspect  <dar|dalf> [--package NAME|ID] [--detail -2..1] [--width N]
 lfaudit raw      <dar|dalf> [--package NAME|ID] [--envelope]
 lfaudit check    <dar|dalf> [--all] [--json] [--fail-on SEVERITY]
 lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--no-merge] [--no-fold] [--no-defs] [--with DAR,...] [--max-list N] [--report] [-o FILE]
-lfaudit lean     <dar|dalf> <Template.Choice> [--conserve FIELD] [--by FIELD] [--any-value] [--with DAR,...] [--max-list N] [--out DIR] [--check VEIL_WORKSPACE]
+lfaudit lean     <dar|dalf> <Template.Choice> [--conserve FIELD] [--by FIELD] [--any-value] [--multi-party] [--with DAR,...] [--max-list N] [--out DIR] [--check VEIL_WORKSPACE]
 ```
 
 `quint --parties` names must be ASCII, as Daml party ids are: sorting orders

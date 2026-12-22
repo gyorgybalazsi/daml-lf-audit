@@ -190,8 +190,8 @@ theorem SloppyIou_Merge_conserves_SloppyIou_amount_by_issuer {th : Theory (PARTI
 
 #print axioms SloppyIou_Merge_conserves_SloppyIou_amount_by_issuer
 
-/-- Every Numeric and Int field of every contract is within its Daml type's range
-(`Numeric n`: fewer than 38 digits, stored at scale 10; Int64). -/
+/-- Every top-level Numeric and Int field of every contract is within its Daml
+type's range (`Numeric n`: at most 38 digits, stored at scale 10; Int64). -/
 def inRange (s : State (FieldAbstractType (PARTIES := c_PARTIES) (NUMS := c_NUMS) (DISCLOSED := c_DISCLOSED))) : Prop :=
   (∀ k ∈ s.Iou_acs, (-(10:Int)^38 < (Quint.Map.get s.Iou_acs k).amount ∧ (Quint.Map.get s.Iou_acs k).amount < (10:Int)^38)) ∧
   (∀ k ∈ s.SloppyIou_acs, (-(10:Int)^38 < (Quint.Map.get s.SloppyIou_acs k).amount ∧ (Quint.Map.get s.SloppyIou_acs k).amount < (10:Int)^38))

@@ -10,8 +10,8 @@ lfaudit lean samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar Iou.Split --by issuer 
 
 It works through the Quint model, not through a second translation of
 Daml-LF ([design](https://github.com/gyorgybalazsi/daml-lf-audit/blob/main/docs/design/125-lean.md)).
-It runs `lfaudit quint` on the DAR (with `--any-value`, `--with` and
-`--max-list` as there) and writes into `--out`:
+It runs `lfaudit quint` on the DAR (with `--any-value`, `--multi-party`,
+`--with` and `--max-list` as there) and writes into `--out`:
 
 * **`<module>.qnt`**, the model, with one change: the domains `PARTIES`,
   `AMOUNTS`, `NUMS`, `TIMES` and `DISCLOSED` are Quint `const`s instead of
@@ -40,11 +40,16 @@ For a choice `T.C` of a template `T`:
 * **`<Action>_conserves_<U>_<field>`**, for every template `U` with the field:
   a step of the choice from a reachable state keeps the sum of `field` over
   the contracts of `U`. The field is `--conserve`, by default `T`'s only
-  Numeric field (an error when it has none or several).
+  Numeric field. When `T` has none or several and no `--conserve` is given,
+  no conservation theorem is written, and a note says why. The sum is per
+  template: a choice that turns an `Iou` into a `SloppyIou` of the same
+  amount keeps neither sum.
 * **`..._by_<by>`**, with `--by`: the same sum, for each value of a Party or
   Text field such as `issuer`.
-* **`<Action>_in_range`**: if every Numeric and Int field of every contract
-  is in its Daml range before the step, it is after the step. Int64 is
+* **`<Action>_in_range`**: if every top-level Numeric and Int field of every
+  contract is in its Daml range before the step, it is after the step. A
+  number inside a list, record, optional or map is not range-checked, and a
+  note names each such field. Int64 is
   `[-2^63, 2^63)`. `Numeric n` holds 38 digits, so `|x| < 10^(38-n)`, which
   for the model's fixed point at scale 10 is `|model int| < 10^(48-n)`.
 
@@ -54,6 +59,14 @@ case is picked by its constructor name, and its first line,
 `lastAction` is the one that case sets. Without it, a theorem with a
 misspelled action name would hold for no step at all and be proved whatever
 it said.
+
+The notes (a Bounded or approximated choice, a template left out, a field
+not range-checked) go to stderr and into a comment at the top of the Lean
+file. `lfaudit lean` refuses a model that orders or splits text through
+its table of literal strings (`STR_RANK`, `STR_SPLIT`, `STR_CHARS`): under
+Veil a lookup of a party outside the table gives a default where the
+simulator stops, so with `PARTIES` a parameter the model would take one
+branch of each such comparison.
 
 ## Results on the sample
 
@@ -96,9 +109,20 @@ the model's integers are unbounded, so the model stores the sum
   or with approximated values under `--any-value`, `lfaudit lean` prints a
   note: the theorems cover only the paths the model keeps, and every value an
   approximation could take.
+* **One submitter.** Without `--multi-party`, a choice with several
+  controllers fires in the model only when they are the same party, and its
+  theorems cover only that case.
+* **Top-level exercises only.** A theorem is about the choice exercised by a
+  submitter, as the model's action is; the same choice exercised inside
+  another choice is part of that other action.
+* **A choice that can never fire gets every theorem proved.** Nothing checks
+  that the choice's step is possible; the simulator or Veil's model checker
+  shows that it is.
 * **The proof attempt is one tactic**, `grind` with the sum lemmas. A
   theorem it cannot prove is open even when true; drafting proofs for those
   is [#126](https://github.com/gyorgybalazsi/daml-lf-audit/issues/126).
-* **A large model may not load.** Veil elaborates the whole model before any
-  theorem; the vault model with `--multi-party` stops with a Lean heartbeat
-  timeout.
+* **Larger models.** Veil elaborates the whole model before any theorem. On
+  the vault (`Vault.Vault_Deposit --conserve deposited`), Lean loads the
+  model in about 4.5 minutes but proves nothing, `ids_below` included: one
+  `grind` closes none of them. With `--multi-party`, the vault
+  model does not load at all (a Lean heartbeat timeout).

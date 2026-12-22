@@ -137,6 +137,11 @@ enum Cmd {
         /// As for `lfaudit quint`.
         #[arg(long)]
         any_value: bool,
+        /// As for `lfaudit quint`. Without it a choice with several
+        /// controllers fires only when they are one party, and the theorems
+        /// cover only that case.
+        #[arg(long)]
+        multi_party: bool,
         /// As for `lfaudit quint`.
         #[arg(long = "with", value_name = "DAR", value_delimiter = ',')]
         with: Vec<PathBuf>,
@@ -494,6 +499,7 @@ fn main() -> Result<()> {
             conserve,
             by,
             any_value,
+            multi_party,
             with,
             max_list,
             out,
@@ -523,7 +529,7 @@ fn main() -> Result<()> {
                             parties: ["alice", "bob", "bank"].map(String::from).to_vec(),
                             amounts: ["0", "10", "100"].map(String::from).to_vec(),
                             source,
-                            multi_party: false,
+                            multi_party,
                             any_value,
                             with: with_names,
                             merge_paths: true,
@@ -542,10 +548,7 @@ fn main() -> Result<()> {
             std::fs::create_dir_all(&out)?;
             let model_path = out.join(&r.model_file);
             std::fs::write(&model_path, &r.model)?;
-            let action = r.theorems.iter().find(|t| t.name != "ids_below").map(|t| {
-                t.name.split("_conserves_").next().unwrap_or(&t.name).trim_end_matches("_in_range").to_string()
-            });
-            let lean_path = out.join(format!("{}.lean", action.unwrap_or_else(|| "theorems".into())));
+            let lean_path = out.join(format!("{}.lean", r.action));
             std::fs::write(&lean_path, &r.lean)?;
             eprintln!("wrote {} and {}", model_path.display(), lean_path.display());
             for n in &r.notes {
@@ -571,6 +574,13 @@ fn main() -> Result<()> {
                         String::from_utf8_lossy(&o.stderr)
                     );
                     std::fs::write(lean_path.with_extension("out"), &text)?;
+                    if !text.contains("depends on axioms") && !text.contains("does not depend on any axioms") {
+                        eprintln!(
+                            "Lean checked no theorem: it could not load the model or the file (exit {}); see {}",
+                            o.status,
+                            lean_path.with_extension("out").display()
+                        );
+                    }
                     let mut open = 0;
                     for ((name, proved), t) in lean::verdicts(&module, &text, &r.theorems).into_iter().zip(&r.theorems) {
                         if !proved {

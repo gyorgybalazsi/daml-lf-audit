@@ -27,7 +27,7 @@ pub struct Options {
     /// its Quint action (`Iou_Split`).
     pub choice: String,
     /// The field whose sum the choice should keep; default: the choice's
-    /// template's only Numeric field.
+    /// template's only Numeric field. Without one, no conservation theorem.
     pub conserve: Option<String>,
     /// Also state conservation per value of this field (`issuer`).
     pub by: Option<String>,
@@ -40,6 +40,8 @@ pub struct Theorem {
 }
 
 pub struct LeanOut {
+    /// The choice's Quint action (`Iou_Split`), which names the Lean file.
+    pub action: String,
     /// File name of the model (`<module>.qnt`), which the Lean file names.
     pub model_file: String,
     pub model: String,
@@ -115,11 +117,14 @@ fn with_consts(text: &str) -> (String, Vec<(String, &'static str)>) {
 
 /// The range of a field's Daml type, as a Lean condition on the model's int
 /// `v`: Int64, or `Numeric n` (at most 38 digits, `n` of them after the
-/// point) stored at scale 10.
+/// point) stored at scale 10. From the Daml-LF spec,
+/// `community/daml-lf/spec/daml-lf-2.rst` in `digital-asset/canton` (read
+/// 2026-12-22): Int64 literals lie between −2⁶³ and 2⁶³−1; `BTyNumeric` has
+/// "precision 38, parametric scale between 0 and 37".
 fn range(kind: FieldKind, v: &str) -> Option<String> {
     match kind {
         FieldKind::Int => Some(format!("-9223372036854775808 ≤ {v} ∧ {v} ≤ 9223372036854775807")),
-        FieldKind::Numeric(n) if n <= 38 => {
+        FieldKind::Numeric(n) if n <= 37 => {
             let e = 48 - n as i64;
             Some(format!("-(10:Int)^{e} < {v} ∧ {v} < (10:Int)^{e}"))
         }
@@ -127,25 +132,42 @@ fn range(kind: FieldKind, v: &str) -> Option<String> {
     }
 }
 
+/// The Quint action of `choice` and the one `lastAction` literal it sets.
+fn pick_action(text: &str, choice: &str) -> Result<(String, String), String> {
+    let actions = action_names(text);
+    let hit = actions
+        .iter()
+        .find(|(n, lits)| n == choice || lits.iter().any(|l| l == choice))
+        .ok_or_else(|| {
+            let known: Vec<&str> = actions
+                .iter()
+                .filter(|(n, _)| n != "init" && n != "step")
+                .flat_map(|(_, l)| l.iter().map(String::as_str))
+                .collect();
+            format!("no action {choice} in the model; it has: {}", known.join(", "))
+        })?;
+    match hit.1.as_slice() {
+        [one] => Ok((hit.0.clone(), one.clone())),
+        _ => Err(format!("action {} does not set lastAction to one literal", hit.0)),
+    }
+}
+
+/// The string tables of `lfaudit quint` (`STR_RANK`, `STR_SPLIT`,
+/// `STR_CHARS`) list the model's own literals only. Under Veil a lookup of
+/// any other string gives a default (rank 0, no split) where the simulator
+/// stops, so with `PARTIES` a parameter, a theorem over a model that uses
+/// them would be about one branch of each comparison.
+const STRING_TABLE_USES: [&str; 3] = ["STR_RANK.get(", "strSplit(", "STR_CHARS.get("];
+
 pub fn render(out: &Output, opts: &Options) -> Result<LeanOut, String> {
-    let actions = action_names(&out.text);
-    let (action, lit) = {
-        let hit = actions
-            .iter()
-            .find(|(n, lits)| n == &opts.choice || lits.iter().any(|l| l == &opts.choice))
-            .ok_or_else(|| {
-                let known: Vec<&str> = actions
-                    .iter()
-                    .filter(|(n, _)| n != "init" && n != "step")
-                    .flat_map(|(_, l)| l.iter().map(String::as_str))
-                    .collect();
-                format!("no action {} in the model; it has: {}", opts.choice, known.join(", "))
-            })?;
-        match hit.1.as_slice() {
-            [one] => (hit.0.clone(), one.clone()),
-            _ => return Err(format!("action {} does not set lastAction to one literal", hit.0)),
-        }
-    };
+    if let Some(u) = STRING_TABLE_USES.iter().find(|u| out.text.contains(*u)) {
+        return Err(format!(
+            "the model orders or splits text through its table of literal strings ({}), which Lean \
+             would read as fixed for every set of parties; lfaudit lean does not state theorems over it",
+            u.trim_end_matches('(')
+        ));
+    }
+    let (action, lit) = pick_action(&out.text, &opts.choice)?;
     if lit.starts_with("create ") {
         return Err(format!("{lit} is a create, not a choice"));
     }
@@ -155,12 +177,14 @@ pub fn render(out: &Output, opts: &Options) -> Result<LeanOut, String> {
         .filter(|t| action.starts_with(&format!("{}_", t.name)))
         .max_by_key(|t| t.name.len())
         .ok_or_else(|| format!("no template for action {action}"))?;
-    let field = match &opts.conserve {
+    let mut notes = Vec::new();
+    let is_num = |k: &FieldKind| matches!(k, FieldKind::Numeric(_) | FieldKind::Int);
+    let field: Option<String> = match &opts.conserve {
         Some(f) => {
-            if !tmpl.fields.iter().any(|(n, k)| n == f && matches!(k, FieldKind::Numeric(_) | FieldKind::Int)) {
-                return Err(format!("template {} has no Numeric or Int field {f}", tmpl.name));
+            if !out.templates.iter().any(|t| t.fields.iter().any(|(n, k)| n == f && is_num(k))) {
+                return Err(format!("no template has a Numeric or Int field {f}"));
             }
-            f.clone()
+            Some(f.clone())
         }
         None => {
             let nums: Vec<&String> = tmpl
@@ -170,23 +194,35 @@ pub fn render(out: &Output, opts: &Options) -> Result<LeanOut, String> {
                 .map(|(n, _)| n)
                 .collect();
             match nums.as_slice() {
-                [one] => (*one).clone(),
-                [] => return Err(format!("template {} has no Numeric field; name one with --conserve", tmpl.name)),
-                _ => return Err(format!(
-                    "template {} has several Numeric fields ({}); name one with --conserve",
-                    tmpl.name,
-                    nums.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
-                )),
+                [one] => Some((*one).clone()),
+                [] => {
+                    notes.push(format!(
+                        "template {} has no Numeric field: no conservation theorem (name a field with --conserve)",
+                        tmpl.name
+                    ));
+                    None
+                }
+                _ => {
+                    notes.push(format!(
+                        "template {} has several Numeric fields ({}): no conservation theorem (name one with --conserve)",
+                        tmpl.name,
+                        nums.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+                    ));
+                    None
+                }
             }
         }
     };
-    let mut notes = Vec::new();
-    if out.bounded.iter().any(|a| a == &action) {
+    if field.is_none() && opts.by.is_some() {
+        return Err("--by needs a field to conserve (--conserve)".into());
+    }
+    // `bounded` and `approximated` name actions by their label (`Iou.Split`).
+    if out.bounded.iter().any(|a| a == &lit) {
         notes.push(format!(
             "{lit} is Bounded: paths with longer lists are left out of the model, and the theorems say nothing about them"
         ));
     }
-    if let Some((_, why)) = out.approximated.iter().find(|(a, _)| a == &action) {
+    if let Some((_, why)) = out.approximated.iter().find(|(a, _)| a == &lit) {
         notes.push(format!(
             "{lit} has approximated values (--any-value: {}); a theorem about it is about every value they could take",
             why.join("; ")
@@ -194,8 +230,9 @@ pub fn render(out: &Output, opts: &Options) -> Result<LeanOut, String> {
     }
     // Templates whose sum of `field` the theorems compare.
     let mut sums: Vec<(&str, FieldKind)> = Vec::new();
-    for t in &out.templates {
-        if let Some((_, k)) = t.fields.iter().find(|(n, _)| n == &field) {
+    for t in out.templates.iter().filter(|_| field.is_some()) {
+        let field = field.as_deref().unwrap_or_default();
+        if let Some((_, k)) = t.fields.iter().find(|(n, _)| n == field) {
             if matches!(k, FieldKind::Numeric(_) | FieldKind::Int) {
                 sums.push((&t.name, *k));
             } else {
@@ -228,6 +265,18 @@ pub fn render(out: &Output, opts: &Options) -> Result<LeanOut, String> {
         format!("(relationalTransitionSystem{params})")
     };
 
+    // Numbers inside a list, record, optional or map are not range-checked.
+    for t in &out.templates {
+        for (f, k) in &t.fields {
+            if *k == FieldKind::Other {
+                notes.push(format!(
+                    "{}.{f} is not a top-level Numeric, Int, Party or Text field: a number inside it is not range-checked",
+                    t.name
+                ));
+            }
+        }
+    }
+    let field = field.unwrap_or_default();
     let mut l = String::from("import Quint\n\n");
     let _ = writeln!(
         l,
@@ -237,6 +286,9 @@ pub fn render(out: &Output, opts: &Options) -> Result<LeanOut, String> {
          ({}). -/\n",
         STANDARD_AXIOMS.join(", ")
     );
+    if !notes.is_empty() {
+        let _ = writeln!(l, "/-! Notes from `lfaudit lean`:\n{}\n-/\n", notes.iter().map(|n| format!("* {n}")).collect::<Vec<_>>().join("\n"));
+    }
     l.push_str(LIBRARY);
     let _ = writeln!(l, "\nquint_module \"{module}.qnt\" (main := {module}) (declared := false)\n\n#gen_steps\n");
     l.push_str("open LfauditSums Lfaudit\n\n");
@@ -339,8 +391,8 @@ pub fn render(out: &Output, opts: &Options) -> Result<LeanOut, String> {
     if !conds.is_empty() {
         let _ = writeln!(
             l,
-            "/-- Every Numeric and Int field of every contract is within its Daml type's range\n\
-             (`Numeric n`: fewer than 38 digits, stored at scale 10; Int64). -/\n\
+            "/-- Every top-level Numeric and Int field of every contract is within its Daml\n\
+             type's range (`Numeric n`: at most 38 digits, stored at scale 10; Int64). -/\n\
              def inRange (s : {st}) : Prop :=\n  {}\n",
             conds.join(" ∧\n  ")
         );
@@ -358,12 +410,13 @@ pub fn render(out: &Output, opts: &Options) -> Result<LeanOut, String> {
         let what: Vec<String> = ranged.iter().map(|(t, fs)| format!("{t}.{}", fs.join("/"))).collect();
         theorems.push(Theorem {
             name,
-            claim: format!("{lit} keeps stored numbers ({}) in range", what.join(", ")),
+            claim: format!("{lit} keeps stored top-level numbers ({}) in range", what.join(", ")),
         });
     }
     let _ = writeln!(l, "end {module}");
 
     Ok(LeanOut {
+        action,
         model_file: format!("{module}.qnt"),
         model,
         lean: l,
@@ -468,9 +521,24 @@ mod tests {
     }
 
     #[test]
+    fn an_action_with_two_literals_is_refused() {
+        let text = "  action a = all {\n    lastAction' = \"A.x\",\n  }\n  action b = any {\n    \
+                    all { lastAction' = \"B.x\" },\n    all { lastAction' = \"B.y\" },\n  }\n";
+        assert_eq!(pick_action(text, "A.x").unwrap(), ("a".to_string(), "A.x".to_string()));
+        assert_eq!(pick_action(text, "B.y").unwrap_err(), "action b does not set lastAction to one literal");
+        assert!(pick_action(text, "C.x").unwrap_err().starts_with("no action C.x"));
+    }
+
+    #[test]
     fn numeric_ranges_follow_the_scale() {
         assert_eq!(range(FieldKind::Numeric(10), "v").unwrap(), "-(10:Int)^38 < v ∧ v < (10:Int)^38");
         assert_eq!(range(FieldKind::Numeric(0), "v").unwrap(), "-(10:Int)^48 < v ∧ v < (10:Int)^48");
+        assert_eq!(range(FieldKind::Numeric(37), "v").unwrap(), "-(10:Int)^11 < v ∧ v < (10:Int)^11");
+        assert!(range(FieldKind::Numeric(38), "v").is_none());
+        assert_eq!(
+            range(FieldKind::Int, "v").unwrap(),
+            "-9223372036854775808 ≤ v ∧ v ≤ 9223372036854775807"
+        );
         assert!(range(FieldKind::Party, "v").is_none());
     }
 }

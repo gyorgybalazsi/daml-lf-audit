@@ -2887,8 +2887,8 @@ fn lean(args: &[&str], dir: &Path) -> (i32, String) {
 
 /// `lfaudit lean` writes the model with its domains as `const`s and the
 /// theorems in samples/lean/, which `just lean` checks with Lean (Iou.Split:
-/// every theorem proved; SloppyIou.Merge: the per-issuer sum and the range
-/// stay open, because Merge breaks them).
+/// every theorem proved; SloppyIou.Merge: SloppyIou's per-issuer sum and the
+/// range stay open, because Merge breaks them).
 #[test]
 fn lean_writes_the_theorems_that_just_lean_checks() {
     let dir = std::env::temp_dir().join(format!("lean-{}", std::process::id()));
@@ -2916,11 +2916,67 @@ fn lean_refuses_what_it_cannot_state() {
         (&["Iou.Nope"][..], "no action Iou.Nope in the model"),
         (&["create Iou"][..], "create Iou is a create, not a choice"),
         (&["Iou.Split", "--by", "amount"][..], "no Party or Text field amount"),
-        (&["Iou.Split", "--conserve", "owner"][..], "no Numeric or Int field owner"),
+        (&["Iou.Transfer", "--conserve", "owner"][..], "no template has a Numeric or Int field owner"),
+        (&["Iou.Split", "--conserve", "owner"][..], "no template has a Numeric or Int field owner"),
     ] {
         let (code, out) = lean(args, &dir);
         assert_ne!(code, 0, "{args:?}: {out}");
         assert!(out.contains(msg), "{args:?}: {out}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn lean_on(dar: &Path, args: &[&str], dir: &Path) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_lfaudit"))
+        .arg("lean")
+        .arg(dar)
+        .args(args)
+        .arg("--out")
+        .arg(dir)
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// The caveats: a Bounded choice, a template with no Numeric field, Int64
+/// ranges, numbers nested in other fields, several Numeric fields, and a
+/// model that orders text through its string table.
+#[test]
+fn lean_states_its_caveats() {
+    let dir = std::env::temp_dir().join(format!("lean-caveats-{}", std::process::id()));
+    // Desk.Mint creates Tokens: Desk has no number, Token has `amount`.
+    let (code, so, se) = lean_on(&root().join("samples/loops/lfaudit-loops-1.0.0.dar"), &["Desk.Mint", "--conserve", "amount"], &dir);
+    assert_eq!(code, 0, "{se}");
+    assert!(se.contains("note: Desk.Mint is Bounded"), "{se}");
+    assert!(so.contains("Desk_Mint_conserves_Token_amount"), "{so}");
+    let lean = std::fs::read_to_string(dir.join("Desk_Mint.lean")).unwrap();
+    assert!(lean.contains("* Desk.Mint is Bounded"), "the note is in the Lean file too");
+    // Payout's amount is an Int64: no conservation by default, an Int64 range.
+    let (code, so, se) = lean_on(&approx_dar(), &["Payout.Archive"], &dir);
+    assert_eq!(code, 0, "{se}");
+    assert!(se.contains("template Payout has no Numeric field: no conservation theorem"), "{se}");
+    assert!(!so.contains("_conserves_"), "{so}");
+    assert!(se.contains("Bag.items is not a top-level Numeric"), "{se}");
+    let lean = std::fs::read_to_string(dir.join("Payout_Archive.lean")).unwrap();
+    assert!(lean.contains("-9223372036854775808 ≤ (Quint.Map.get s.Payout_acs k).amount ∧ (Quint.Map.get s.Payout_acs k).amount ≤ 9223372036854775807"));
+    let (code, _, se) = lean_on(&approx_dar(), &["Payout.Archive", "--by", "owner"], &dir);
+    assert_ne!(code, 0);
+    assert!(se.contains("--by needs a field to conserve"), "{se}");
+    let (code, _, se) = lean_on(&approx_dar(), &["Locker.Unlock", "--any-value"], &dir);
+    assert_eq!(code, 0, "{se}");
+    assert!(se.contains("note: Locker.Unlock has approximated values (--any-value: builtin SHA256_TEXT)"), "{se}");
+    // The vault's Vault has two Numeric fields.
+    let (code, so, se) = lean_on(&vault_dar(), &["Vault.Vault_Deposit"], &dir);
+    assert_eq!(code, 0, "{se}");
+    assert!(se.contains("has several Numeric fields"), "{se}");
+    assert!(!so.contains("_conserves_"), "{so}");
+    // Sorting by party name goes through STR_RANK.
+    let (code, _, se) = lean_on(&root().join("samples/sorting/lfaudit-sorting-1.0.0.dar"), &["Book.Sort"], &dir);
+    assert_ne!(code, 0);
+    assert!(se.contains("table of literal strings (STR_RANK.get)"), "{se}");
     let _ = std::fs::remove_dir_all(&dir);
 }

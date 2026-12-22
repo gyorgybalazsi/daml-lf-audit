@@ -61,7 +61,9 @@ Still open:
   stored numbers in range ([Theorems about one choice](quint/lean.md)).
   Elsewhere a clean Quint result is evidence, not proof: the simulator
   samples random runs. Veil's SMT checks refuse the generated models
-  ([#127](https://github.com/gyorgybalazsi/daml-lf-audit/issues/127)).
+  ([#127](https://github.com/gyorgybalazsi/daml-lf-audit/issues/127)), and a
+  direct Daml-LF to Lean translation is deferred as
+  [#131](https://github.com/gyorgybalazsi/daml-lf-audit/issues/131).
 * **Authorization is enforced, but not yet recorded.** Every action in the
   model is guarded by Daml's authorization rules. The model does not yet
   record whose authority each nested action used, or who learns which
