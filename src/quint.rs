@@ -5536,6 +5536,75 @@ pub struct Output {
     pub bounded: Vec<String>,
     /// Actions where --any-value replaced values, with the reasons.
     pub approximated: Vec<(String, Vec<String>)>,
+    /// Each modelled template's Quint type name and its fields' Daml types,
+    /// for `lfaudit lean` (#125).
+    pub templates: Vec<TemplateFields>,
+}
+
+/// A template's Quint record type and the Daml type of each field.
+pub struct TemplateFields {
+    /// Quint name of the record type; the map is `<name>_acs`.
+    pub name: String,
+    /// Quint field name and Daml type, in the record's order.
+    pub fields: Vec<(String, FieldKind)>,
+}
+
+/// The Daml type of a template field, as far as `lfaudit lean` needs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldKind {
+    /// `Numeric n`, stored in the model as an int at scale `NUM_SCALE`.
+    Numeric(u32),
+    Int,
+    Party,
+    Text,
+    Other,
+}
+
+/// The kind of each field of a template's record type, read from Daml-LF.
+fn field_kinds(w: &World, key: &Key) -> Vec<(String, FieldKind)> {
+    use lf::def_data_type::DataCons as D;
+    use lf::r#type::Sum as T;
+    let Some((owner, dt)) = w.data_type_by_key(key) else { return Vec::new() };
+    let Some(D::Record(r)) = dt.data_cons.as_ref() else { return Vec::new() };
+    r.fields
+        .iter()
+        .map(|f| {
+            let name = fname(&owner.id(f.field_interned_str));
+            let kind = f.r#type.as_ref().map_or(FieldKind::Other, |t| {
+                // `Numeric n` is either a builtin with its argument or an
+                // application of the builtin to `n`.
+                let mut args: Vec<&lf::Type> = Vec::new();
+                let mut head = owner.ty(t);
+                while let Some(T::Tapp(a)) = head.sum.as_ref() {
+                    match (a.lhs.as_deref(), a.rhs.as_deref()) {
+                        (Some(l), Some(rhs)) => {
+                            args.push(rhs);
+                            head = owner.ty(l);
+                        }
+                        _ => return FieldKind::Other,
+                    }
+                }
+                match head.sum.as_ref() {
+                    Some(T::Builtin(b)) => {
+                        use lf::BuiltinType as B;
+                        let all: Vec<&lf::Type> = b.args.iter().chain(args.iter().rev().copied()).collect();
+                        match lf::BuiltinType::try_from(b.builtin) {
+                            Ok(B::Numeric) => match all.first().map(|a| owner.ty(a).sum.as_ref()) {
+                                Some(Some(T::Nat(n))) if *n >= 0 => FieldKind::Numeric(*n as u32),
+                                _ => FieldKind::Other,
+                            },
+                            Ok(B::Int64) => FieldKind::Int,
+                            Ok(B::Party) => FieldKind::Party,
+                            Ok(B::Text) => FieldKind::Text,
+                            _ => FieldKind::Other,
+                        }
+                    }
+                    _ => FieldKind::Other,
+                }
+            });
+            (name, kind)
+        })
+        .collect()
 }
 
 fn ident(s: &str) -> String {
@@ -6772,6 +6841,11 @@ fn generate_with<'a>(
         }
         s.push('\n');
     }
+    let templates: Vec<TemplateFields> = g
+        .tmpls
+        .iter()
+        .map(|t| TemplateFields { name: t.name.clone(), fields: field_kinds(g.ev.w, &t.key) })
+        .collect();
     let decls = g.ev.types.borrow().declarations();
     if !decls.is_empty() {
         s.push_str("  // Daml variants and enums used by the templates\n");
@@ -6852,6 +6926,7 @@ fn generate_with<'a>(
                 imported: imported.clone(),
                 bounded: bounded.clone(),
                 approximated: approximated.clone(),
+                templates,
             },
             missing,
         ));
@@ -6878,6 +6953,7 @@ fn generate_with<'a>(
             imported,
             bounded,
             approximated,
+            templates,
         },
         missing,
     ))

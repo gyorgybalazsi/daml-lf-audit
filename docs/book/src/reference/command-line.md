@@ -6,6 +6,7 @@ lfaudit inspect  <dar|dalf> [--package NAME|ID] [--detail -2..1] [--width N]
 lfaudit raw      <dar|dalf> [--package NAME|ID] [--envelope]
 lfaudit check    <dar|dalf> [--all] [--json] [--fail-on SEVERITY]
 lfaudit quint    <dar|dalf> [--parties a,b,c] [--amounts 0,10,100] [--multi-party] [--any-value] [--no-merge] [--no-fold] [--no-defs] [--with DAR,...] [--max-list N] [--report] [-o FILE]
+lfaudit lean     <dar|dalf> <Template.Choice> [--conserve FIELD] [--by FIELD] [--any-value] [--multi-party] [--with DAR,...] [--max-list N] [--out DIR] [--check VEIL_WORKSPACE]
 ```
 
 `quint --parties` names must be ASCII, as Daml party ids are: sorting orders
@@ -13,6 +14,9 @@ parties by code point ([From the DAR to a Quint model](../quint/translation.md#t
 
 The protos are compiled at build time by [`protox`](https://crates.io/crates/protox)
 (pure Rust), so no `protoc` install is needed.
+
+`lean` writes Lean theorems about one choice and, with `--check`, checks
+them with Lean ([Theorems about one choice](../quint/lean.md)).
 
 `quint --no-fold` unrolls every loop over a list argument instead of
 writing it as a Quint `foldl` ([Loops as folds](../quint/translation.md#loops-as-folds)).

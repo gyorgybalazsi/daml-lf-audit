@@ -53,10 +53,10 @@ def link-toolchain-from-github [workspace: string] {
 }
 
 # Set up Veil unless `quint veil status` says ready and elan has the
-# toolchain that the workspace pins.
+# toolchain that the workspace pins. Returns the workspace's path.
 export def ensure-veil [] {
     let s = (veil-status)
-    if $s.ready { print $"  ($s.line)"; return }
+    if $s.ready { print $"  ($s.line)"; return $s.workspace }
     print "  Veil is not set up: running `quint veil install` (downloads Lean and Veil, builds them once, ~10 min)"
     let r = (install)
     let s1 = (veil-status)
@@ -85,10 +85,21 @@ export def ensure-veil [] {
     let after = (veil-status)
     if not $after.ready { error make {msg: $"Veil is still not ready: ($after.line)"} }
     print $"  ($after.line)"
+    $after.workspace
+}
+
+# The environment `lake env lean` needs to check a file that embeds a Quint
+# model: elan's home and binaries, and QUINT_BIN for the Quint that parses it.
+export def veil-env [dir: string] {
+    let elan = ($ELAN_HOME | path expand)
+    let wrapper = ($dir | path join "quint.sh")
+    $"#!/bin/sh\nexec (quint-cmd | str join ' ') \"$@\"\n" | save --force $wrapper
+    chmod +x $wrapper
+    {ELAN_HOME: $elan, PATH: ($env.PATH | prepend $"($elan)/bin"), QUINT_BIN: $wrapper}
 }
 
 def main [] {
     repo-root
     heading "Veil setup"
-    ensure-veil
+    ensure-veil | ignore
 }

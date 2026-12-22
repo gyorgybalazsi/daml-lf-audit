@@ -6,11 +6,14 @@
 //! * [`ctx`]: undoing string/type/expression interning
 //! * [`pretty`]: a re-implementation of `damlc inspect`
 //! * [`audit`]: security checks
+//! * [`quint`]: the Quint model of the choices
+//! * [`lean`]: Lean theorems about one choice, over the Quint model
 
 pub mod archive;
 pub mod audit;
 pub mod ctx;
 pub mod dar;
+pub mod lean;
 pub mod pretty;
 pub mod quint;
 
