@@ -54,9 +54,14 @@ Still open:
   The models are also large: one Splice package gives 7.8 MB of Quint, which
   Quint's typechecker did not finish in 50 minutes
   ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
-* **A clean Quint result is evidence, not proof.** The simulator samples
-  random runs. Proofs for every input are planned through Lean
-  ([#1](https://github.com/gyorgybalazsi/daml-lf-audit/issues/1)).
+* **Proofs cover the sample only.** On the sample, `safeIou` (no mint, no
+  theft for `Iou`) is proved in Lean for every reachable state of the model,
+  through Quint's Veil backend ([Proofs with Veil and Lean](quint/veil.md)).
+  Elsewhere a clean Quint result is evidence, not proof: the simulator
+  samples random runs. Veil's SMT checks refuse the generated models
+  ([#127](https://github.com/gyorgybalazsi/daml-lf-audit/issues/127)), and a
+  direct Daml-LF to Lean translation for arithmetic is
+  [#125](https://github.com/gyorgybalazsi/daml-lf-audit/issues/125).
 * **Authorization is enforced, but not yet recorded.** Every action in the
   model is guarded by Daml's authorization rules. The model does not yet
   record whose authority each nested action used, or who learns which

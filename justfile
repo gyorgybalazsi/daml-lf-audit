@@ -23,6 +23,10 @@ check: build
 quint: build
     nu scripts/quint.nu
 
+# Check the sample's properties with Quint's Veil backend: model checks and the Lean proof of safeIou (#124)
+veil:
+    nu scripts/veil.nu
+
 # Vault benchmark: model the vault DAR and check its three variants (#10)
 vault: build
     nu scripts/vault.nu
