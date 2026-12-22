@@ -56,12 +56,12 @@ Still open:
   ([#6](https://github.com/gyorgybalazsi/daml-lf-audit/issues/6)).
 * **Proofs cover the sample only.** On the sample, `safeIou` (no mint, no
   theft for `Iou`) is proved in Lean for every reachable state of the model,
-  through Quint's Veil backend ([Proofs with Veil and Lean](quint/veil.md)).
+  through Quint's Veil backend ([Proofs with Veil and Lean](quint/veil.md)),
+  and `lfaudit lean` proves that `Iou.Split` keeps the amounts and keeps
+  stored numbers in range ([Theorems about one choice](quint/lean.md)).
   Elsewhere a clean Quint result is evidence, not proof: the simulator
   samples random runs. Veil's SMT checks refuse the generated models
-  ([#127](https://github.com/gyorgybalazsi/daml-lf-audit/issues/127)), and a
-  direct Daml-LF to Lean translation for arithmetic is
-  [#125](https://github.com/gyorgybalazsi/daml-lf-audit/issues/125).
+  ([#127](https://github.com/gyorgybalazsi/daml-lf-audit/issues/127)).
 * **Authorization is enforced, but not yet recorded.** Every action in the
   model is guarded by Daml's authorization rules. The model does not yet
   record whose authority each nested action used, or who learns which

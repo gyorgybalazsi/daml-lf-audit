@@ -22,7 +22,7 @@ def fill-to [s: string, n: int] { $s | fill --width $n }
 def main [] {
     repo-root
     heading "Veil"
-    ensure-veil
+    ensure-veil | ignore
 
     let out = ("target/veil" | path expand)
     mkdir $"($out)/disclosed"

@@ -85,4 +85,4 @@ it with `Redeem`, whose controller is a choice argument
   reject the transaction. The model then allows a little more than the
   ledger, which can only add false alarms.
 * Replaying a counterexample on a real ledger is [#2](https://github.com/gyorgybalazsi/daml-lf-audit/issues/2).
-* Proving properties of the arithmetic in Lean is [#1](https://github.com/gyorgybalazsi/daml-lf-audit/issues/1).
+* `lfaudit lean` proves conservation and stored ranges for one choice in Lean ([Theorems about one choice](lean.md)); overflow inside a computation is [#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3).

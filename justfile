@@ -27,6 +27,10 @@ quint: build
 veil:
     nu scripts/veil.nu
 
+# Write Lean theorems about Iou.Split and SloppyIou.Merge with `lfaudit lean` and check them with Lean (#125)
+lean:
+    nu scripts/lean.nu
+
 # Set up Quint's Veil backend (Lean and Veil, ~10 min once); `just veil` runs it when needed
 veil-setup:
     nu scripts/veil-setup.nu

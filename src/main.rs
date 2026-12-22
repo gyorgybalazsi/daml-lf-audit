@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use archive::LoadedPackage;
 use clap::{Parser, Subcommand};
-use daml_lf_audit::{archive, audit, dar, pretty, quint};
+use daml_lf_audit::{archive, audit, dar, lean, pretty, quint};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
@@ -120,6 +120,37 @@ enum Cmd {
         /// instead of the module.
         #[arg(long)]
         report: bool,
+    },
+    /// Write Lean theorems about one choice (conservation, stored numbers in
+    /// range), stated over Veil's embedding of the Quint model (#125).
+    Lean {
+        file: PathBuf,
+        /// The choice, as the model names it: `Iou.Split` (or `Iou_Split`).
+        choice: String,
+        /// The field whose sum the choice should keep (default: the
+        /// template's only Numeric field).
+        #[arg(long)]
+        conserve: Option<String>,
+        /// Also state conservation per value of this Party or Text field.
+        #[arg(long)]
+        by: Option<String>,
+        /// As for `lfaudit quint`.
+        #[arg(long)]
+        any_value: bool,
+        /// As for `lfaudit quint`.
+        #[arg(long = "with", value_name = "DAR", value_delimiter = ',')]
+        with: Vec<PathBuf>,
+        /// As for `lfaudit quint`.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(0..=quint::MAX_LIST_FLAG as i64))]
+        max_list: Option<u8>,
+        /// Directory for the model (`<module>.qnt`) and the theorems (`<Action>.lean`).
+        #[arg(short, long, default_value = ".")]
+        out: PathBuf,
+        /// A Veil workspace (from `quint veil status`): check the theorems
+        /// there with `lake env lean` and report which are proved. Needs
+        /// `lake` on PATH, and QUINT_BIN when `quint` is not on PATH.
+        #[arg(long, value_name = "DIR")]
+        check: Option<PathBuf>,
     },
 }
 
@@ -455,6 +486,105 @@ fn main() -> Result<()> {
             }
             for (what, why) in &skipped {
                 eprintln!("not translated: {what}: {why}");
+            }
+        }
+        Cmd::Lean {
+            file,
+            choice,
+            conserve,
+            by,
+            any_value,
+            with,
+            max_list,
+            out,
+            check,
+        } => {
+            let mut l = load(&file)?;
+            let mut with_names = Vec::new();
+            for f in &with {
+                let extra = load(f)?;
+                for p in extra.pkgs {
+                    if !l.pkgs.iter().any(|q| q.id == p.id) {
+                        l.pkgs.push(p);
+                    }
+                }
+                with_names.push(f.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default());
+            }
+            let source = file.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            let res = std::thread::Builder::new()
+                .stack_size(512 << 20)
+                .spawn(move || {
+                    let world = audit::World::new(&l.pkgs, &l.main_id);
+                    let main = l.pkgs.iter().find(|p| p.id == l.main_id).expect("main package");
+                    let o = quint::generate(
+                        &world,
+                        main,
+                        &quint::Options {
+                            parties: ["alice", "bob", "bank"].map(String::from).to_vec(),
+                            amounts: ["0", "10", "100"].map(String::from).to_vec(),
+                            source,
+                            multi_party: false,
+                            any_value,
+                            with: with_names,
+                            merge_paths: true,
+                            fold_loops: true,
+                            max_list: max_list.map(usize::from),
+                            defs: true,
+                            all_defs: false,
+                        },
+                    )?;
+                    let r = lean::render(&o, &lean::Options { choice, conserve, by })?;
+                    Ok::<_, String>((o.module_name, r))
+                })?
+                .join()
+                .map_err(|_| anyhow::anyhow!("quint generator panicked"))?;
+            let (module, r) = res.map_err(|e| anyhow::anyhow!(e))?;
+            std::fs::create_dir_all(&out)?;
+            let model_path = out.join(&r.model_file);
+            std::fs::write(&model_path, &r.model)?;
+            let action = r.theorems.iter().find(|t| t.name != "ids_below").map(|t| {
+                t.name.split("_conserves_").next().unwrap_or(&t.name).trim_end_matches("_in_range").to_string()
+            });
+            let lean_path = out.join(format!("{}.lean", action.unwrap_or_else(|| "theorems".into())));
+            std::fs::write(&lean_path, &r.lean)?;
+            eprintln!("wrote {} and {}", model_path.display(), lean_path.display());
+            for n in &r.notes {
+                eprintln!("note: {n}");
+            }
+            match check {
+                None => {
+                    for t in &r.theorems {
+                        println!("{:<10} {:<48} {}", "unchecked", t.name, t.claim);
+                    }
+                }
+                Some(ws) => {
+                    let abs = std::fs::canonicalize(&lean_path)?;
+                    let o = std::process::Command::new("lake")
+                        .args(["env", "lean"])
+                        .arg(&abs)
+                        .current_dir(&ws)
+                        .output()
+                        .with_context(|| format!("running lake in {}", ws.display()))?;
+                    let text = format!(
+                        "{}{}",
+                        String::from_utf8_lossy(&o.stdout),
+                        String::from_utf8_lossy(&o.stderr)
+                    );
+                    std::fs::write(lean_path.with_extension("out"), &text)?;
+                    let mut open = 0;
+                    for ((name, proved), t) in lean::verdicts(&module, &text, &r.theorems).into_iter().zip(&r.theorems) {
+                        if !proved {
+                            open += 1;
+                        }
+                        println!("{:<10} {:<48} {}", if proved { "proved" } else { "open" }, name, t.claim);
+                    }
+                    eprintln!(
+                        "{} of {} proved; Lean's output is in {}",
+                        r.theorems.len() - open,
+                        r.theorems.len(),
+                        lean_path.with_extension("out").display()
+                    );
+                }
             }
         }
     }

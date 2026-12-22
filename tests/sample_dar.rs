@@ -2869,3 +2869,58 @@ fn an_alarm_past_five_elements_needs_the_fold() {
     let folded = loops_verdicts(&quint, "fold7", &["--max-list", "7"], &["noAlert"], &narrow);
     assert_eq!(folded, [false]);
 }
+
+fn lean(args: &[&str], dir: &Path) -> (i32, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_lfaudit"))
+        .arg("lean")
+        .arg(sample_dar())
+        .args(args)
+        .arg("--out")
+        .arg(dir)
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr),
+    )
+}
+
+/// `lfaudit lean` writes the model with its domains as `const`s and the
+/// theorems in samples/lean/, which `just lean` checks with Lean (Iou.Split:
+/// every theorem proved; SloppyIou.Merge: the per-issuer sum and the range
+/// stay open, because Merge breaks them).
+#[test]
+fn lean_writes_the_theorems_that_just_lean_checks() {
+    let dir = std::env::temp_dir().join(format!("lean-{}", std::process::id()));
+    for (choice, file) in [("Iou.Split", "Iou_Split.lean"), ("SloppyIou.Merge", "SloppyIou_Merge.lean")] {
+        let (code, out) = lean(&[choice, "--by", "issuer"], &dir);
+        assert_eq!(code, 0, "{out}");
+        for f in [file, "dar_audit_sample.qnt"] {
+            let got = std::fs::read_to_string(dir.join(f)).unwrap();
+            let want = std::fs::read_to_string(root().join("samples/lean").join(f)).unwrap();
+            assert!(got == want, "{f} differs from samples/lean/{f}; regenerate it with `lfaudit lean`");
+        }
+    }
+    let lean_text = std::fs::read_to_string(dir.join("Iou_Split.lean")).unwrap();
+    assert!(lean_text.contains("theorem Iou_Split_conserves_Iou_amount_by_issuer"));
+    assert!(lean_text.contains("guard_hyp ha : \"Iou.Split\" = \"Iou.Split\""));
+    let model = std::fs::read_to_string(dir.join("dar_audit_sample.qnt")).unwrap();
+    assert!(model.contains("  const PARTIES: Set[str]\n") && !model.contains("pure val PARTIES"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn lean_refuses_what_it_cannot_state() {
+    let dir = std::env::temp_dir().join(format!("lean-no-{}", std::process::id()));
+    for (args, msg) in [
+        (&["Iou.Nope"][..], "no action Iou.Nope in the model"),
+        (&["create Iou"][..], "create Iou is a create, not a choice"),
+        (&["Iou.Split", "--by", "amount"][..], "no Party or Text field amount"),
+        (&["Iou.Split", "--conserve", "owner"][..], "no Numeric or Int field owner"),
+    ] {
+        let (code, out) = lean(args, &dir);
+        assert_ne!(code, 0, "{args:?}: {out}");
+        assert!(out.contains(msg), "{args:?}: {out}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

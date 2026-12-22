@@ -39,6 +39,9 @@ This is a research prototype, started in November 2026. In short:
 * The generated Quint models turn three of the planted bugs into concrete
   attack traces, and tell the buggy variants of our own vault benchmark apart
   from the correct one.
+* In Lean, through Quint's Veil backend, the sample's safe `Iou` is proved
+  free of mint and theft in every reachable state of the model, and
+  `lfaudit lean` proves that `Iou.Split` keeps every amount.
 * On Canton Network's [Splice](https://github.com/canton-network/splice),
   262 of 369 business choices are translated into the model by default so
   far, and 275 with `--any-value`; no properties have been checked on it yet.
