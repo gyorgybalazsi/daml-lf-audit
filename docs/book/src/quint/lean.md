@@ -22,12 +22,14 @@ It runs `lfaudit quint` on the DAR (with `--any-value`, `--multi-party`,
   `quint_module`, a small library of sum lemmas, and the theorems below, each
   with a proof attempt and a `#print axioms` line.
 
-With `--check DIR` it runs `lake env lean` on the file in the Veil workspace
-`DIR` (the path `quint veil status` prints) and prints each theorem as
-`proved` or `open`, with Lean's output in `<Action>.out`. A theorem is proved
-when its `#print axioms` line lists only Lean's standard axioms (`propext`,
-`Classical.choice`, `Quot.sound`); a failed proof shows up there as
-`sorryAx`. **Open is not false**: Lean does not look for a counterexample.
+With `--check DIR` it runs `lake env lean --json` on the file in the Veil
+workspace `DIR` (the path `quint veil status` prints) and prints each theorem
+as `proved` or `open`, with Lean's output in `<Action>.out`. A theorem is
+proved when the one message Lean anchors at its `#print axioms` line lists
+only Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`); a
+failed proof shows up there as `sorryAx`. The verdict is read by position,
+not by searching the output for the words, so an error message that quotes
+a model's text cannot pass for a verdict. **Open is not false**: Lean does not look for a counterexample.
 Veil's model checker or the simulator does that.
 
 ## The theorems
@@ -81,41 +83,63 @@ ANTHROPIC_API_KEY=... lfaudit lean <dar> SloppyIou.Merge --by issuer --out targe
 
 Each round sends every open theorem to the Claude Messages API
 (`claude-opus-5-6`, adaptive thinking at high effort) with the model, the
-Lean file and the theorem, splices each reply into the theorem's proof,
-checks the whole file with Lean once, and sends Lean's errors back for the
-theorems still open. After `--rounds` rounds (3 by default) the rest stay
-open. Accepted drafts are written into `<Action>.lean`, which Lean then
-checks once more, and the report says which theorems a draft proved and in
-which round.
+Lean file and the theorem. Each reply is checked on its own: its tactics go
+into that theorem's proof, the file is cut after the theorem's
+`#print axioms` line, and Lean checks the result. Lean's errors go back to
+Claude for the theorems still open. After `--rounds` rounds (3 by default)
+the rest stay open. `<Action>.lean` stays as generated; each accepted draft
+is kept in the file Lean accepted it in, `<Action>.<theorem>.lean`, and the
+report says which theorems a draft proved, in which round and at which
+attempt. The tokens spent are printed at the end.
 
 What keeps a draft honest:
 
-* **It fills the proof only.** Claude's reply cannot change the statement:
-  the draft goes in after the `guard_hyp` line of the
-  action's case (or, for `ids_below`, in place of the whole proof), and every
-  line of it is indented into the proof. A draft holding a Lean command
-  (`axiom`, `notation`, `macro`, `@[...]`, `#...`, ...) is not checked:
-  after a parse error Lean resumes at the next command, so such a draft
-  could change what a later statement means.
-* **The final file is checked on its own.** The report's verdicts come from
-  a last Lean run on the file with only the accepted drafts in it, not from
-  the trial runs.
-* **Lean decides.** A theorem counts as proved by the same test as above:
-  its `#print axioms` lists only `propext`, `Classical.choice` and
-  `Quot.sound`. A `sorry`, `native_decide` or new axiom keeps it open.
+* **Lean decides, on one theorem at a time.** A draft counts only when the
+  verdict at its theorem's own `#print axioms` line lists the standard axioms
+  alone and Lean reports no error from the theorem's first line on. A
+  `sorry`, `native_decide` or new axiom keeps it open. The file it is
+  checked in ends with that theorem, so nothing a draft could declare reaches
+  another theorem's statement, and the verdict of every theorem comes from
+  the file that was checked for it.
+* **It fills the proof only.** The draft goes in after the `guard_hyp` line
+  of the action's case (or, for `ids_below`, in place of the whole proof),
+  and every line of it is indented into the proof. A reply with no
+  ```` ```lean ```` block is not used.
+* **Code is refused before Lean sees it.** Lean starts a command at any
+  column, and a tactic can run code with the user's rights. A draft holding
+  a string, a `#`, an attribute, a block comment, a quoted name, a command
+  or modifier word (`theorem`, `axiom`, `notation`, `open`, `set_option`,
+  `local`, ...) or a word that runs code (`run_tac`, `IO`, `native_decide`,
+  `implemented_by`, ...) is sent back to Claude unchecked. This list is a
+  guard, not a sandbox: anyone who runs `--draft` runs tactics an AI wrote,
+  inside Lean, on their own machine.
 * **The key stays private.** It is read from `ANTHROPIC_API_KEY`, sent only
-  in the request header and never printed. Without it, `--draft` prints a
-  note and `lfaudit lean` runs as without the flag. `ANTHROPIC_BASE_URL`
-  points the client at another host, as the Anthropic SDKs allow.
+  in the request header and never printed. Lean runs with every
+  `ANTHROPIC_` variable removed from its environment, so no tactic can read
+  it. Without a key, `--draft` prints a note and `lfaudit lean` runs as
+  without the flag. `ANTHROPIC_BASE_URL` points the client at another host,
+  as the Anthropic SDKs allow.
+* **Nothing is asked when Lean checked nothing.** If Lean could not load the
+  model or the file, `--draft` makes no request.
 
 The client follows the one in
 [chess-tutor](https://github.com/gyorgybalazsi/chess-tutor) (blocking HTTP
 with `ureq`, a cached system prompt, the server-side refusal fallback, a
-few retries on 429 and 5xx). A false theorem stays open whatever Claude
-answers: on `SloppyIou.Merge`, a stub answering `omega` to both open
-theorems gets Lean's counterexample back in round 2 and leaves both open.
-Tests run the loop against a stubbed API, so CI needs no key; the real API
-has not been called from this repository's sandbox, which has no key.
+few retries on 429 and 5xx). It departs from it in a few places: it turns on
+adaptive thinking at high effort and allows 32,000 output tokens, since a
+proof needs more reasoning than a chess hint; it waits up to 10 minutes for
+an answer; it reads the key only from the environment; it honours
+`ANTHROPIC_BASE_URL`; and it stops drafting at once on an error that asking
+again cannot fix (a 4xx other than 429).
+
+A false theorem stays open whatever Claude answers: on `SloppyIou.Merge`, a
+stub answering `omega` to both open theorems gets Lean's counterexample back
+in round 2 and leaves both open. A good draft is kept: with the conservation
+proof of `Iou.Split` broken on purpose, a stub answering
+`grind [S_put, S_erase, mem_erase]` gets it proved in round 1. Tests run the
+loop against a stubbed API and a stand-in for `lake`, so CI needs no key;
+the real API has not been called from this repository's sandbox, which has
+no key.
 
 ## Results on the sample
 

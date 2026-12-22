@@ -3022,3 +3022,129 @@ fn lean_draft_without_a_key_is_skipped() {
     assert!(err.contains("--draft needs --check") && !err.contains("sk-ant-test"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #126: `--draft` end to end, with a stand-in for `lake` on PATH and for the
+/// Claude API on a local port. Lean runs with `--json` and without the key;
+/// the request carries it; an accepted draft is kept in its own file and
+/// reported with its round and attempt.
+#[cfg(unix)]
+#[test]
+fn lean_draft_checks_each_draft_alone_and_keeps_the_key_from_lean() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("lean-draft-e2e-{}", std::process::id()));
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    // A conservation proof (`grind [S_put, ...]`) is open, `exact good_tactic` proves it.
+    let lake = format!(
+        r#"#!/bin/sh
+env > "{log}/env.$$"
+echo "$@" >> "{log}/args"
+for f; do :; done
+[ -n "$FAKE_LEAN_EMPTY" ] && exit 1
+awk -v q="'" '
+/^theorem / {{ bad = 0 }}
+/grind \[S_put/ {{ bad = 1 }}
+/^#print axioms / {{
+  ax = bad ? "[propext, sorryAx]" : "[propext]"
+  printf "{{\"pos\":{{\"line\":%d,\"column\":0}},\"severity\":\"information\",\"data\":\"%sdar_audit_sample.%s%s depends on axioms: %s\"}}\n", NR, q, $3, q, ax
+  bad = 0
+}}' "$f"
+"#,
+        log = dir.display()
+    );
+    std::fs::write(bin.join("lake"), lake).unwrap();
+    std::fs::set_permissions(bin.join("lake"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The Claude API: one answer for every request; records whether each
+    // request carried the key.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let keys = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = keys.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut s = stream.unwrap();
+            let mut buf = Vec::new();
+            let mut byte = [0u8; 1];
+            while !buf.ends_with(b"\r\n\r\n") {
+                s.read_exact(&mut byte).unwrap();
+                buf.push(byte[0]);
+            }
+            let head = String::from_utf8_lossy(&buf).to_lowercase();
+            let len: usize = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse().unwrap()))
+                .unwrap_or(0);
+            let mut body = vec![0u8; len];
+            s.read_exact(&mut body).unwrap();
+            seen.lock().unwrap().push(head.contains("x-api-key: sk-ant-e2e-not-a-key"));
+            let reply = r#"{"model":"claude-opus-5-6","stop_reason":"end_turn","content":[{"type":"text","text":"```lean\nexact good_tactic\n```"}],"usage":{"input_tokens":5,"output_tokens":3}}"#;
+            let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len());
+        }
+    });
+    let out_dir = dir.join("out");
+    let out = Command::new(env!("CARGO_BIN_EXE_lfaudit"))
+        .args(["lean"])
+        .arg(sample_dar())
+        .args(["Iou.Split", "--by", "issuer", "--draft", "--rounds", "1", "--out"])
+        .arg(&out_dir)
+        .arg("--check")
+        .arg(&dir)
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
+        .env("ANTHROPIC_API_KEY", "sk-ant-e2e-not-a-key")
+        .env("ANTHROPIC_BASE_URL", format!("http://127.0.0.1:{port}"))
+        .env_remove("HTTPS_PROXY")
+        .env_remove("HTTP_PROXY")
+        .env_remove("https_proxy")
+        .env_remove("http_proxy")
+        .env("NO_PROXY", "127.0.0.1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    let drafted: Vec<&str> = stdout.lines().filter(|l| l.contains("(proved by Claude's draft, round 1, attempt 1)")).collect();
+    assert_eq!(drafted.len(), 4, "the four conservation theorems:\n{stdout}\n{err}");
+    assert!(stdout.lines().all(|l| l.starts_with("proved ")), "{stdout}");
+    assert!(keys.lock().unwrap().len() == 4 && keys.lock().unwrap().iter().all(|k| *k), "{keys:?}");
+    // One Lean run for the file and one per draft, each with --json, none
+    // with an ANTHROPIC_ variable.
+    let args = std::fs::read_to_string(dir.join("args")).unwrap();
+    assert_eq!(args.lines().count(), 5, "{args}");
+    assert!(args.lines().all(|l| l.starts_with("env lean --json /")), "{args}");
+    let mut envs = 0;
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let e = e.unwrap();
+        if e.file_name().to_string_lossy().starts_with("env.") {
+            envs += 1;
+            let text = std::fs::read_to_string(e.path()).unwrap();
+            assert!(!text.contains("ANTHROPIC_") && !text.contains("sk-ant-e2e"), "{text}");
+        }
+    }
+    assert_eq!(envs, 5);
+    // The generated file is unchanged; each accepted draft has a file of its
+    // own that ends with its theorem.
+    let generated = std::fs::read_to_string(out_dir.join("Iou_Split.lean")).unwrap();
+    assert_eq!(generated, std::fs::read_to_string(root().join("samples/lean/Iou_Split.lean")).unwrap());
+    let kept = std::fs::read_to_string(out_dir.join("Iou_Split.Iou_Split_conserves_Iou_amount.lean")).unwrap();
+    assert!(kept.contains("exact good_tactic") && kept.ends_with("#print axioms Iou_Split_conserves_Iou_amount\n\nend dar_audit_sample\n"), "{kept}");
+    assert!(!out_dir.join("Iou_Split.trial.lean").exists());
+    assert!(err.contains("Claude (claude-opus-5-6): 20 input and 12 output tokens"), "{err}");
+    // When Lean checks nothing (it could not load the model), no request is made.
+    let out = Command::new(env!("CARGO_BIN_EXE_lfaudit"))
+        .args(["lean"])
+        .arg(sample_dar())
+        .args(["Iou.Split", "--draft", "--out"])
+        .arg(&out_dir)
+        .arg("--check")
+        .arg(&dir)
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
+        .env("FAKE_LEAN_EMPTY", "1")
+        .env("ANTHROPIC_API_KEY", "sk-ant-e2e-not-a-key")
+        .env("ANTHROPIC_BASE_URL", format!("http://127.0.0.1:{port}"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && err.contains("no drafts, since Lean checked nothing"), "{err}");
+    assert_eq!(keys.lock().unwrap().len(), 4);
+    let _ = std::fs::remove_dir_all(&dir);
+}
