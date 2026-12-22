@@ -3040,6 +3040,7 @@ fn lean_draft_checks_each_draft_alone_and_keeps_the_key_from_lean() {
 env > "{log}/env.$$"
 echo "$@" >> "{log}/args"
 for f; do :; done
+grep -q sk-ant-e2e /proc/$PPID/environ 2>/dev/null && echo "$PPID" >> "{log}/leak"
 [ -n "$FAKE_LEAN_EMPTY" ] && exit 1
 awk -v q="'" '
 /^theorem / {{ bad = 0 }}
@@ -3121,6 +3122,13 @@ awk -v q="'" '
         }
     }
     assert_eq!(envs, 5);
+    // Nor can it read the key from lfaudit's own environment (Linux; root
+    // reads every process's environment, so the check needs another user,
+    // as on CI).
+    let root_user = String::from_utf8_lossy(&Command::new("id").arg("-u").output().unwrap().stdout).trim() == "0";
+    if cfg!(target_os = "linux") && !root_user {
+        assert!(!dir.join("leak").exists(), "Lean read the key from /proc/<lfaudit>/environ");
+    }
     // The generated file is unchanged; each accepted draft has a file of its
     // own that ends with its theorem.
     let generated = std::fs::read_to_string(out_dir.join("Iou_Split.lean")).unwrap();

@@ -9,14 +9,17 @@
 //! round, up to a bounded number of rounds.
 //!
 //! A draft is untrusted text that Lean will run, so:
-//! * a draft holding a string, a command word, an attribute or a tactic that
-//!   runs code (`run_tac`, ...) is refused before Lean sees it;
+//! * a draft holding a string, a command word, an attribute or a word that
+//!   runs code (`run_tac`, `by_elab`, `IO`, ...) is refused before Lean sees
+//!   it, a guard against the obvious, not a sandbox;
 //! * each draft is checked in a file of its own that ends with its theorem,
 //!   so nothing it could declare reaches another theorem's statement;
 //! * the verdict is the one message Lean anchors at the theorem's own
 //!   `#print axioms` line (`lean::verdicts`), it must list only Lean's
 //!   standard axioms, and the file may hold no error from the theorem on;
-//! * Lean runs without `ANTHROPIC_*` variables in its environment
+//! * Lean runs without `ANTHROPIC_*` variables in its environment, and on
+//!   Linux `lfaudit` makes itself non-dumpable first, so its own
+//!   `/proc/<pid>/environ` cannot be read by a program Lean runs
 //!   (`main.rs`).
 //!
 //! The HTTP client follows gyorgybalazsi/chess-tutor's
@@ -245,9 +248,13 @@ pub fn tactics(reply: &str) -> Option<String> {
 
 /// Words a draft may not hold anywhere: Lean commands and their modifiers
 /// (Lean starts a command at any column, so a draft holding one could end
-/// the proof and declare something), and tactics and terms that run code
-/// or reach outside the proof.
-const FORBIDDEN: [&str; 58] = [
+/// the proof and declare something), and tactics, terms and namespaces that
+/// run code or reach outside the proof (`by_elab` and the metaprogramming
+/// namespaces run any program at elaboration time). A list of words is a
+/// guard, not a sandbox: see the book's "Proofs drafted by Claude".
+const FORBIDDEN: &[&str] = &[
+    "by_elab", "Lean", "Elab", "Meta", "System", "EIO", "BaseIO", "evalExpr", "evalConst",
+    "unsafeCast", "unsafeIO", "unsafeBaseIO", "Process", "FS",
     "axiom", "theorem", "lemma", "def", "abbrev", "instance", "example", "structure", "inductive",
     "class", "notation", "infix", "infixl", "infixr", "prefix", "postfix", "macro", "macro_rules",
     "syntax", "elab", "elab_rules", "attribute", "namespace", "section", "end", "variable",
@@ -604,7 +611,8 @@ mod tests {
             "  axiom x : False", "rfl  notation \"TWO\" => 1", "open Nat in simp", "simp; run_tac do pure ()",
             "exact IO.getEnv", "@[simp] theorem t : True := trivial", "/-- x -/ simp", "native_decide",
             "exact Lean.ofReduceBool", "set_option maxHeartbeats 0 in grind", "exact `foo", "#print axioms",
-            "skip; protected def x := 1",
+            "skip; protected def x := 1", "exact by_elab do pure default", "exact Lean.Elab.Term.elabTerm",
+            "exact System.FilePath.mk", "simp [Meta.x]",
         ] {
             assert!(refused(d).is_some(), "{d}");
         }

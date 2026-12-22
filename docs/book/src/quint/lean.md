@@ -106,19 +106,31 @@ What keeps a draft honest:
   and every line of it is indented into the proof. A reply with no
   ```` ```lean ```` block is not used.
 * **Code is refused before Lean sees it.** Lean starts a command at any
-  column, and a tactic can run code with the user's rights. A draft holding
-  a string, a `#`, an attribute, a block comment, a quoted name, a command
-  or modifier word (`theorem`, `axiom`, `notation`, `open`, `set_option`,
-  `local`, ...) or a word that runs code (`run_tac`, `IO`, `native_decide`,
-  `implemented_by`, ...) is sent back to Claude unchecked. This list is a
-  guard, not a sandbox: anyone who runs `--draft` runs tactics an AI wrote,
-  inside Lean, on their own machine.
-* **The key stays private.** It is read from `ANTHROPIC_API_KEY`, sent only
-  in the request header and never printed. Lean runs with every
-  `ANTHROPIC_` variable removed from its environment, so no tactic can read
-  it. Without a key, `--draft` prints a note and `lfaudit lean` runs as
-  without the flag. `ANTHROPIC_BASE_URL` points the client at another host,
-  as the Anthropic SDKs allow.
+  column, and a tactic can run any program with the user's rights. A draft
+  holding a string, a `#`, an attribute, a block comment, a quoted name, a
+  command or modifier word (`theorem`, `axiom`, `notation`, `open`,
+  `set_option`, `local`, ...) or a word that runs code (`run_tac`,
+  `by_elab`, `IO`, `Lean`, `Meta`, `System`, `native_decide`,
+  `implemented_by`, ...) is sent back to Claude unchecked.
+* **The key is kept from Lean, as far as the operating system allows.** It
+  is read from `ANTHROPIC_API_KEY`, sent only in the request header and
+  never printed. Lean runs with every `ANTHROPIC_` variable removed from its
+  environment, and on Linux `lfaudit` makes itself non-dumpable before the
+  first Lean run, so a program started by a draft cannot read the key from
+  `/proc/<lfaudit's pid>/environ` (unless it runs as root). Without a key,
+  `--draft` prints a note and `lfaudit lean` runs as without the flag.
+  `ANTHROPIC_BASE_URL` points the client at another host, as the Anthropic
+  SDKs allow.
+
+**The refusal list is a guard, not a sandbox.** Anyone who runs `--draft`
+runs tactics an AI wrote, inside Lean, on their own machine, and the model it
+reads holds text from the audited DAR. A draft that gets past the list can
+read and write the user's files and reach the network; on macOS it can also
+read the key from `lfaudit`'s environment. Use a key with a spending limit
+that can be revoked, and run `--draft` on DARs you would build yourself.
+Checking drafts in a sandbox is
+[#134](https://github.com/gyorgybalazsi/daml-lf-audit/issues/134).
+
 * **Nothing is asked when Lean checked nothing.** If Lean could not load the
   model or the file, `--draft` makes no request.
 

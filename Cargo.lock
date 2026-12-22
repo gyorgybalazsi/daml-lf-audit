@@ -294,6 +294,7 @@ dependencies = [
  "clap",
  "flate2",
  "hex",
+ "libc",
  "pretty",
  "prost",
  "prost-build",

@@ -30,3 +30,6 @@ protox = "0.10"
 [dev-dependencies]
 base64 = "0.22"
 flate2 = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

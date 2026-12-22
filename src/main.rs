@@ -587,8 +587,20 @@ fn main() -> Result<()> {
                 Some(ws) => {
                     // Lean runs with `--json`, one message per line, so a
                     // verdict is read from the message anchored at a
-                    // theorem's own `#print axioms` line. Lean (and any
-                    // tactic a draft runs) never sees the API key.
+                    // theorem's own `#print axioms` line. Lean's environment
+                    // holds no ANTHROPIC_ variable; with a key, on Linux,
+                    // this process becomes non-dumpable, so a program a draft
+                    // starts cannot read the key from /proc/<our pid>/environ.
+                    // Other ways out (the user's files, the network) stay
+                    // open: drafts are guarded, not sandboxed.
+                    #[cfg(target_os = "linux")]
+                    if key.is_some() {
+                        // SAFETY: prctl with PR_SET_DUMPABLE takes plain integers
+                        // and changes only this process's dumpable flag.
+                        if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+                            bail!("could not make lfaudit non-dumpable, so the key could leak to a draft: {}", std::io::Error::last_os_error());
+                        }
+                    }
                     let run_lean = |path: &Path| -> Result<String> {
                         let abs = std::fs::canonicalize(path)?;
                         let mut cmd = std::process::Command::new("lake");
