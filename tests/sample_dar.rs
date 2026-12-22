@@ -2990,3 +2990,35 @@ fn lean_states_its_caveats() {
     assert!(!single.contains("lastActors") && multi.contains("lastActors"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #126: without ANTHROPIC_API_KEY, `--draft` says so and changes nothing.
+#[test]
+fn lean_draft_without_a_key_is_skipped() {
+    let dir = std::env::temp_dir().join(format!("lean-draft-{}", std::process::id()));
+    let out = Command::new(env!("CARGO_BIN_EXE_lfaudit"))
+        .args(["lean"])
+        .arg(sample_dar())
+        .args(["Iou.Split", "--by", "issuer", "--draft", "--out"])
+        .arg(&dir)
+        .env_remove("ANTHROPIC_API_KEY")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    assert!(err.contains("ANTHROPIC_API_KEY is not set: skipping Claude's proof drafts"), "{err}");
+    let got = std::fs::read_to_string(dir.join("Iou_Split.lean")).unwrap();
+    assert_eq!(got, std::fs::read_to_string(root().join("samples/lean/Iou_Split.lean")).unwrap());
+    // With a key, a draft needs Lean to check it.
+    let out = Command::new(env!("CARGO_BIN_EXE_lfaudit"))
+        .args(["lean"])
+        .arg(sample_dar())
+        .args(["Iou.Split", "--draft", "--out"])
+        .arg(&dir)
+        .env("ANTHROPIC_API_KEY", "sk-ant-test-not-a-key")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(err.contains("--draft needs --check") && !err.contains("sk-ant-test"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -156,6 +156,16 @@ enum Cmd {
         /// `lake` on PATH, and QUINT_BIN when `quint` is not on PATH.
         #[arg(long, value_name = "DIR")]
         check: Option<PathBuf>,
+        /// With --check: ask Claude (the Messages API, key from
+        /// ANTHROPIC_API_KEY) for proofs of the theorems left open, check
+        /// each draft with Lean, and keep those Lean accepts in the Lean file.
+        /// Without a key this step is skipped.
+        #[arg(long)]
+        draft: bool,
+        /// How many rounds of drafts (each a request per open theorem and one
+        /// Lean run), sending Lean's errors back after each.
+        #[arg(long, value_name = "N", default_value_t = 3, value_parser = clap::value_parser!(u8).range(1..=10))]
+        rounds: u8,
     },
 }
 
@@ -504,7 +514,20 @@ fn main() -> Result<()> {
             max_list,
             out,
             check,
+            draft,
+            rounds,
         } => {
+            let key = if draft {
+                let k = daml_lf_audit::draft::ApiKey::from_env();
+                match (&k, &check) {
+                    (None, _) => eprintln!("note: {} is not set: skipping Claude's proof drafts", daml_lf_audit::draft::KEY_VAR),
+                    (Some(_), None) => bail!("--draft needs --check: drafts are kept only when Lean accepts them"),
+                    _ => {}
+                }
+                k
+            } else {
+                None
+            };
             let mut l = load(&file)?;
             let mut with_names = Vec::new();
             for f in &with {
@@ -561,32 +584,74 @@ fn main() -> Result<()> {
                     }
                 }
                 Some(ws) => {
-                    let abs = std::fs::canonicalize(&lean_path)?;
-                    let o = std::process::Command::new("lake")
-                        .args(["env", "lean"])
-                        .arg(&abs)
-                        .current_dir(&ws)
-                        .output()
-                        .with_context(|| format!("running lake in {}", ws.display()))?;
-                    let text = format!(
-                        "{}{}",
-                        String::from_utf8_lossy(&o.stdout),
-                        String::from_utf8_lossy(&o.stderr)
-                    );
+                    let run_lean = |path: &Path| -> Result<String> {
+                        let abs = std::fs::canonicalize(path)?;
+                        let o = std::process::Command::new("lake")
+                            .args(["env", "lean"])
+                            .arg(&abs)
+                            .current_dir(&ws)
+                            .output()
+                            .with_context(|| format!("running lake in {}", ws.display()))?;
+                        let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+                        if !text.contains("depends on axioms") && !text.contains("does not depend on any axioms") {
+                            eprintln!(
+                                "Lean checked no theorem in {}: it could not load the model or the file (exit {})",
+                                path.display(),
+                                o.status
+                            );
+                        }
+                        Ok(text)
+                    };
+                    let mut text = run_lean(&lean_path)?;
                     std::fs::write(lean_path.with_extension("out"), &text)?;
-                    if !text.contains("depends on axioms") && !text.contains("does not depend on any axioms") {
-                        eprintln!(
-                            "Lean checked no theorem: it could not load the model or the file (exit {}); see {}",
-                            o.status,
-                            lean_path.with_extension("out").display()
-                        );
-                    }
+                    let outcomes = match key {
+                        Some(key) if lean::verdicts(&module, &text, &r.theorems).iter().any(|(_, p)| !p) => {
+                            let api = daml_lf_audit::draft::Claude::new(key);
+                            let trial_path = lean_path.with_extension("trial.lean");
+                            let mut failed: Option<anyhow::Error> = None;
+                            let (accepted, outcomes) = daml_lf_audit::draft::draft(
+                                &api,
+                                &module,
+                                &r.model,
+                                &r.lean,
+                                &text,
+                                &r.theorems,
+                                rounds as usize,
+                                &mut |trial| {
+                                    let res = std::fs::write(&trial_path, trial).map_err(anyhow::Error::from).and_then(|_| run_lean(&trial_path));
+                                    res.unwrap_or_else(|e| {
+                                        failed.get_or_insert(e);
+                                        String::new()
+                                    })
+                                },
+                                &mut |line| eprintln!("draft: {line}"),
+                            );
+                            let _ = std::fs::remove_file(&trial_path);
+                            if let Some(e) = failed {
+                                return Err(e.context("checking a draft with Lean"));
+                            }
+                            if accepted != r.lean {
+                                std::fs::write(&lean_path, &accepted)?;
+                                text = run_lean(&lean_path)?;
+                                std::fs::write(lean_path.with_extension("out"), &text)?;
+                                eprintln!("kept Claude's accepted drafts in {}", lean_path.display());
+                            }
+                            Some(outcomes)
+                        }
+                        _ => None,
+                    };
                     let mut open = 0;
                     for ((name, proved), t) in lean::verdicts(&module, &text, &r.theorems).into_iter().zip(&r.theorems) {
                         if !proved {
                             open += 1;
                         }
-                        println!("{:<10} {:<48} {}", if proved { "proved" } else { "open" }, name, t.claim);
+                        let how = match outcomes.as_ref().and_then(|o| o.iter().find(|(n, _)| n == &name)).map(|(_, o)| o) {
+                            Some(daml_lf_audit::draft::Outcome::Claude(round)) if proved => format!("proved by Claude's draft, round {round}"),
+                            _ if proved => "proved".to_string(),
+                            _ => "open".to_string(),
+                        };
+                        println!("{:<10} {:<48} {}{}", if proved { "proved" } else { "open" }, name, t.claim,
+                            if how.starts_with("proved by") { format!(" ({how})") } else { String::new() });
                     }
                     eprintln!(
                         "{} of {} proved; Lean's output is in {}",

@@ -69,6 +69,54 @@ simulator stops (and `strSplit` gives "no split" in both), so with
 `PARTIES` a parameter the model would take one branch of each such
 comparison or split.
 
+## Proofs drafted by Claude
+
+With `--draft` (and `--check`), `lfaudit lean` asks Claude for a proof of
+each theorem its own tactic leaves open, and keeps a draft only when Lean
+accepts it ([#126](https://github.com/gyorgybalazsi/daml-lf-audit/issues/126)):
+
+```sh
+ANTHROPIC_API_KEY=... lfaudit lean <dar> SloppyIou.Merge --by issuer --out target/lean --check <Veil workspace> --draft --rounds 3
+```
+
+Each round sends every open theorem to the Claude Messages API
+(`claude-opus-5-6`, adaptive thinking at high effort) with the model, the
+Lean file and the theorem, splices each reply into the theorem's proof,
+checks the whole file with Lean once, and sends Lean's errors back for the
+theorems still open. After `--rounds` rounds (3 by default) the rest stay
+open. Accepted drafts are written into `<Action>.lean`, which Lean then
+checks once more, and the report says which theorems a draft proved and in
+which round.
+
+What keeps a draft honest:
+
+* **It fills the proof only.** Claude's reply cannot change the statement:
+  the draft goes in after the `guard_hyp` line of the
+  action's case (or, for `ids_below`, in place of the whole proof), and every
+  line of it is indented into the proof. A draft holding a Lean command
+  (`axiom`, `notation`, `macro`, `@[...]`, `#...`, ...) is not checked:
+  after a parse error Lean resumes at the next command, so such a draft
+  could change what a later statement means.
+* **The final file is checked on its own.** The report's verdicts come from
+  a last Lean run on the file with only the accepted drafts in it, not from
+  the trial runs.
+* **Lean decides.** A theorem counts as proved by the same test as above:
+  its `#print axioms` lists only `propext`, `Classical.choice` and
+  `Quot.sound`. A `sorry`, `native_decide` or new axiom keeps it open.
+* **The key stays private.** It is read from `ANTHROPIC_API_KEY`, sent only
+  in the request header and never printed. Without it, `--draft` prints a
+  note and `lfaudit lean` runs as without the flag. `ANTHROPIC_BASE_URL`
+  points the client at another host, as the Anthropic SDKs allow.
+
+The client follows the one in
+[chess-tutor](https://github.com/gyorgybalazsi/chess-tutor) (blocking HTTP
+with `ureq`, a cached system prompt, the server-side refusal fallback, a
+few retries on 429 and 5xx). A false theorem stays open whatever Claude
+answers: on `SloppyIou.Merge`, a stub answering `omega` to both open
+theorems gets Lean's counterexample back in round 2 and leaves both open.
+Tests run the loop against a stubbed API, so CI needs no key; the real API
+has not been called from this repository's sandbox, which has no key.
+
 ## Results on the sample
 
 `just lean` ([`scripts/lean.nu`](https://github.com/gyorgybalazsi/daml-lf-audit/blob/main/scripts/lean.nu))
@@ -120,8 +168,8 @@ the model's integers are unbounded, so the model stores the sum
   that the choice's step is possible; the simulator or Veil's model checker
   shows that it is.
 * **The proof attempt is one tactic**, `grind` with the sum lemmas. A
-  theorem it cannot prove is open even when true; drafting proofs for those
-  is [#126](https://github.com/gyorgybalazsi/daml-lf-audit/issues/126).
+  theorem it cannot prove is open even when true; `--draft` asks Claude for
+  those.
 * **Larger models.** Veil elaborates the whole model before any theorem. On
   the vault (`Vault.Vault_Deposit --conserve deposited`), Lean loads the
   model in about 4.5 minutes but proves nothing, `ids_below` included: one
