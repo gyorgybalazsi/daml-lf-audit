@@ -20,13 +20,13 @@ is in [Quint and Lean](https://quint.sh/posts/quint-and-lean).
 `just veil` ([`scripts/veil.nu`](https://github.com/gyorgybalazsi/daml-lf-audit/blob/main/scripts/veil.nu))
 runs every check below on the checked-in model
 [`samples/quint/dar_audit_sample.qnt`](https://github.com/gyorgybalazsi/daml-lf-audit/blob/main/samples/quint/dar_audit_sample.qnt)
-and compares each result with this table. It takes about 6 minutes, once Veil
-is set up. CI does not run it yet
+and compares each result with the expected results in the script, which are
+this table. It takes about 6 minutes, once Veil is set up. CI does not run it yet
 ([#128](https://github.com/gyorgybalazsi/daml-lf-audit/issues/128)).
 
 | Check | Result | Holds for |
 |---|---|---|
-| `safeIou` and `noTheftSloppyIou`, model checking | no violation, 4,284,055 states | every execution up to 3 contract ids |
+| `safeIou` and `noTheftSloppyIou`, model checking | no violation, 4,284,055 states | every reachable state with at most 3 contract ids used |
 | `noMintSloppyIou`, model checking | ❌ violated: alice issues bob 100 → bob runs **Duplicate** | |
 | `noMintSloppyIouBesidesDuplicate`, model checking | ❌ violated: alice issues bob 0, bob issues alice 100 → bob **Merges** alice's IOU into his | |
 | `noTheftSloppyIou` with `DISCLOSED = true`, model checking | ❌ violated: alice issues bob 100 → bank **Redeems** it | |
@@ -34,8 +34,9 @@ is set up. CI does not run it yet
 
 The model-checking bound is the instance
 [`samples/quint/bounded.qnt`](https://github.com/gyorgybalazsi/daml-lf-audit/blob/main/samples/quint/bounded.qnt):
-a state constraint (a condition that stops Veil from exploring a state further)
-`nextCid <= 3`. Without a bound the state space is infinite, since every
+a state constraint (a condition a state must meet to be checked and explored
+further) `nextCid <= 3`. A step that would go past 3 ids, such as a `Split`
+at `nextCid = 2`, is not checked. Without a bound the state space is infinite, since every
 create takes a new contract id. The three violations are the ones the
 simulator finds, each reached in the fewest steps.
 
@@ -87,7 +88,7 @@ with `safeIou is not proved`.
 
 * **Model checking** relies on the embedding of Quint in Lean, Veil's model
   checker, and the Lean and C compilers that build it, and covers only
-  executions up to 3 contract ids with the three parties and amounts of the
+  states with at most 3 contract ids used, with the three parties and amounts of the
   model.
 * **The Lean proof** relies on the embedding and Veil's definitions, and Lean's
   kernel checks every step of it. Quint's parser and typechecker read the spec
@@ -119,23 +120,15 @@ checking and the Lean proof over the steps accept the model as it is.
 
 ## Setting up Veil
 
-`just veil` runs `quint veil install` when `quint veil status` does not say
-`ready`. It downloads `elan` and a Lean toolchain, and Lake then fetches and
-builds Veil and its dependencies, about 10 minutes, once.
+`just veil-setup` ([`scripts/veil-setup.nu`](https://github.com/gyorgybalazsi/daml-lf-audit/blob/main/scripts/veil-setup.nu))
+sets Veil up, and `just veil` runs it first whenever Veil is not ready. It runs
+`quint veil install`, which downloads `elan` and a Lean toolchain, and Lake
+then fetches and builds Veil and its dependencies: about 10 minutes, once.
 
 In the cloud sandbox the proxy refuses elan's toolchain host,
-`release.lean-lang.org`, so install the toolchain from GitHub's release first.
-The version is the one in the Veil workspace's `lean-toolchain`
-(`leanprover/lean4:v4.35.0` for Quint 0.35):
-
-```sh
-curl -sSLO https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst
-pip install zstandard   # the sandbox has no zstd binary
-python3 -c "import zstandard; zstandard.ZstdDecompressor().copy_stream(open('lean-4.35.0-linux.tar.zst','rb'), open('lean.tar','wb'))"
-tar xf lean.tar
-ELAN_HOME=~/.quint/veil/elan ~/.quint/veil/elan/bin/elan toolchain link leanprover/lean4:v4.35.0 "$PWD/lean-4.35.0-linux"
-quint veil install
-```
-
-`elan` itself is in `~/.quint/veil/elan` after the first, failed `quint veil
-install`. Run `quint` through Bun as `just` does (`bun --bun $(bun pm bin -g)/quint`).
+`release.lean-lang.org`. The script then downloads the toolchain that the Veil
+workspace pins (`leanprover/lean4:v4.35.0` for Quint 0.35) from the Lean
+release on GitHub, unpacks it (with Python's `zstandard` where there is no
+`zstd`), links it into elan under the pinned name, and runs the install again.
+`quint veil status` looks only at the workspace's files, so the script also
+asks elan whether the toolchain is there.

@@ -27,6 +27,10 @@ quint: build
 veil:
     nu scripts/veil.nu
 
+# Set up Quint's Veil backend (Lean and Veil, ~10 min once); `just veil` runs it when needed
+veil-setup:
+    nu scripts/veil-setup.nu
+
 # Vault benchmark: model the vault DAR and check its three variants (#10)
 vault: build
     nu scripts/vault.nu

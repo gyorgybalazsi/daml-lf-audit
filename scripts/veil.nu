@@ -1,9 +1,11 @@
 # Check the sample's Quint properties with Quint's Veil backend (#124):
 # model check every property up to 3 contract ids, and check the Lean proof
 # that safeIou holds in every reachable state (samples/quint/props_proofs.lean).
-# Compares each result with the table in docs/book/src/quint/veil.md and exits
-# non-zero if one differs. Full output goes to target/veil/.
+# Compares each result with CHECKS below, which mirror the table in
+# docs/book/src/quint/veil.md, and exits non-zero if one differs. Sets Veil up
+# first if it is not ready (scripts/veil-setup.nu). Full output goes to target/veil/.
 use common.nu *
+use veil-setup.nu ensure-veil
 
 # Each model check: the invariants (checked together), whether the model has
 # DISCLOSED = true, what Veil should report, and the last step of the trace.
@@ -20,16 +22,7 @@ def fill-to [s: string, n: int] { $s | fill --width $n }
 def main [] {
     repo-root
     heading "Veil"
-    let status = (do { run-quint veil status } | complete)
-    if not ($status.stdout | str starts-with "ready") {
-        print "  Veil is not set up: running `quint veil install` (downloads Lean and Veil, builds them once, ~10 min)"
-        let r = (do { run-quint veil install } | complete)
-        if $r.exit_code != 0 {
-            print ($r.stdout + $r.stderr)
-            error make {msg: "quint veil install failed; in the cloud sandbox see docs/book/src/quint/veil.md#setting-up-veil"}
-        }
-    }
-    print $"  ($status.stdout | str trim)"
+    ensure-veil
 
     let out = ("target/veil" | path expand)
     mkdir $"($out)/disclosed"
