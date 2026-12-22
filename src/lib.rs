@@ -8,11 +8,13 @@
 //! * [`audit`]: security checks
 //! * [`quint`]: the Quint model of the choices
 //! * [`lean`]: Lean theorems about one choice, over the Quint model
+//! * [`draft`]: Claude-drafted proofs for the theorems `lean` leaves open
 
 pub mod archive;
 pub mod audit;
 pub mod ctx;
 pub mod dar;
+pub mod draft;
 pub mod lean;
 pub mod pretty;
 pub mod quint;

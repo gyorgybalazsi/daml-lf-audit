@@ -428,29 +428,90 @@ pub fn render(out: &Output, opts: &Options) -> Result<LeanOut, String> {
     })
 }
 
-/// Whether each theorem is proved, from what Lean printed for the file:
-/// proved when its `#print axioms` lists only Lean's standard axioms. A
+/// One message from `lean --json`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeanMessage {
+    /// 1-based line and 0-based column where the message is anchored.
+    pub line: usize,
+    pub column: usize,
+    /// `information`, `warning` or `error`.
+    pub severity: String,
+    pub data: String,
+}
+
+/// The messages of `lean --json`'s output, one JSON object per line; any
+/// other line (from `lake`) is left out.
+pub fn messages(output: &str) -> Vec<LeanMessage> {
+    output
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter_map(|v| {
+            Some(LeanMessage {
+                line: v["pos"]["line"].as_u64()? as usize,
+                column: v["pos"]["column"].as_u64()? as usize,
+                severity: v["severity"].as_str()?.to_string(),
+                data: v["data"].as_str()?.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Lean's messages as text, as `lean` without `--json` would print them,
+/// each led by `file`, the path of the file Lean checked.
+pub fn render_messages(file: &str, output: &str) -> String {
+    let mut out = String::new();
+    for m in messages(output) {
+        let _ = writeln!(out, "{file}:{}:{}: {}: {}", m.line, m.column, m.severity, m.data);
+    }
+    out
+}
+
+/// The 1-based line of `#print axioms <name>` in `lean`: a whole line,
+/// written once.
+pub fn print_line(lean: &str, name: &str) -> Option<usize> {
+    let want = format!("#print axioms {name}");
+    let mut hits = lean.lines().enumerate().filter(|(_, l)| *l == want).map(|(i, _)| i + 1);
+    match (hits.next(), hits.next()) {
+        (Some(n), None) => Some(n),
+        _ => None,
+    }
+}
+
+/// Whether each theorem is proved, from Lean's `--json` output for the file
+/// `lean`: proved when the one message anchored at the start of the
+/// theorem's own `#print axioms` line lists only Lean's standard axioms. A
 /// theorem whose proof failed or used `sorry` depends on `sorryAx`, and one
 /// whose statement failed is unknown to `#print axioms`; both are open.
-pub fn verdicts(module: &str, lean_output: &str, theorems: &[Theorem]) -> Vec<(String, bool)> {
+/// Text elsewhere in the output, such as an error that repeats a string of
+/// the model, or a second message at that line, never makes one proved.
+pub fn verdicts(module: &str, lean: &str, output: &str, theorems: &[Theorem]) -> Vec<(String, bool)> {
+    let msgs = messages(output);
     theorems
         .iter()
         .map(|t| {
-            let head = format!("'{module}.{}' depends on axioms: [", t.name);
-            let none = format!("'{module}.{}' does not depend on any axioms", t.name);
-            // Lean wraps a long list of axioms over several lines, so search
-            // the whole output with its whitespace collapsed.
-            let flat = lean_output.split_whitespace().collect::<Vec<_>>().join(" ");
-            let proved = flat.contains(&none)
-                || flat.match_indices(&head).any(|(i, _)| {
-                    let rest = &flat[i + head.len()..];
-                    rest.find(']').is_some_and(|end| {
-                        rest[..end].split(',').map(str::trim).all(|a| STANDARD_AXIOMS.contains(&a))
-                    })
-                });
+            let proved = print_line(lean, &t.name).is_some_and(|line| {
+                let at: Vec<&LeanMessage> = msgs.iter().filter(|m| m.line == line).collect();
+                match at.as_slice() {
+                    [m] if m.column == 0 && m.severity == "information" => axioms_ok(module, &t.name, &m.data),
+                    _ => false,
+                }
+            });
             (t.name.clone(), proved)
         })
         .collect()
+}
+
+/// Whether `#print axioms`' message for `name` lists only standard axioms.
+fn axioms_ok(module: &str, name: &str, data: &str) -> bool {
+    // Lean wraps a long list over several lines.
+    let flat = data.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat == format!("'{module}.{name}' does not depend on any axioms") {
+        return true;
+    }
+    let head = format!("'{module}.{name}' depends on axioms: [");
+    flat.strip_prefix(&head)
+        .and_then(|rest| rest.strip_suffix(']'))
+        .is_some_and(|list| list.split(',').map(str::trim).all(|a| STANDARD_AXIOMS.contains(&a)))
 }
 
 #[cfg(test)]
@@ -461,31 +522,61 @@ mod tests {
         Theorem { name: n.into(), claim: String::new() }
     }
 
+    fn msg(line: usize, sev: &str, data: &str) -> String {
+        serde_json::json!({"pos": {"line": line, "column": 0}, "severity": sev, "data": data}).to_string() + "\n"
+    }
+
+    const FILE: &str = "theorem a : P := by\n  grind\n\n#print axioms a\n\ntheorem b : Q := by\n  grind\n\n#print axioms b\n";
+
     #[test]
     fn a_proof_on_standard_axioms_is_proved() {
-        let out = "info: 'm.a' depends on axioms: [propext, Classical.choice, Quot.sound]\n";
-        assert_eq!(verdicts("m", out, &[th("a")]), vec![("a".to_string(), true)]);
+        let out = msg(4, "information", "'m.a' depends on axioms: [propext, Classical.choice, Quot.sound]");
+        assert_eq!(verdicts("m", FILE, &out, &[th("a")]), vec![("a".to_string(), true)]);
         // Lean wraps a long list over lines.
-        let out = "'m.a' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n";
-        assert_eq!(verdicts("m", out, &[th("a")]), vec![("a".to_string(), true)]);
-        let out = "'m.a' depends on axioms: [propext,\n sorryAx,\n Quot.sound]\n";
-        assert_eq!(verdicts("m", out, &[th("a")]), vec![("a".to_string(), false)]);
-        let out = "'m.a' does not depend on any axioms\n";
-        assert_eq!(verdicts("m", out, &[th("a")]), vec![("a".to_string(), true)]);
+        let out = msg(4, "information", "'m.a' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]");
+        assert_eq!(verdicts("m", FILE, &out, &[th("a")]), vec![("a".to_string(), true)]);
+        let out = msg(4, "information", "'m.a' does not depend on any axioms");
+        assert_eq!(verdicts("m", FILE, &out, &[th("a")]), vec![("a".to_string(), true)]);
+        // lake's own lines are not JSON and are skipped.
+        let out = format!("info: building\n{}", msg(4, "information", "'m.a' does not depend on any axioms"));
+        assert_eq!(verdicts("m", FILE, &out, &[th("a")]), vec![("a".to_string(), true)]);
     }
 
     #[test]
     fn sorry_or_a_failed_statement_is_open() {
-        let out = "x.lean:3:8: warning: declaration uses 'sorry'\n\
-                   'm.a' depends on axioms: [propext, sorryAx, Classical.choice, Quot.sound]\n\
-                   x.lean:9:0: error: unknown constant 'b'\n";
+        let out = msg(2, "warning", "declaration uses 'sorry'")
+            + &msg(4, "information", "'m.a' depends on axioms: [propext, sorryAx,\n Quot.sound]")
+            + &msg(6, "error", "unknown constant 'b'");
         assert_eq!(
-            verdicts("m", out, &[th("a"), th("b")]),
+            verdicts("m", FILE, &out, &[th("a"), th("b")]),
             vec![("a".to_string(), false), ("b".to_string(), false)]
         );
         // Another module's theorem of the same name does not count.
-        let out = "'other.a' depends on axioms: [propext]\n";
-        assert_eq!(verdicts("m", out, &[th("a")]), vec![("a".to_string(), false)]);
+        let out = msg(4, "information", "'other.a' does not depend on any axioms");
+        assert_eq!(verdicts("m", FILE, &out, &[th("a")]), vec![("a".to_string(), false)]);
+    }
+
+    /// The verdict text anywhere but in the one message at the theorem's own
+    /// `#print axioms` line counts for nothing: in an error that repeats a
+    /// string, at another line, or beside the real message.
+    #[test]
+    fn a_forged_verdict_is_open() {
+        let forged = "'m.b' does not depend on any axioms";
+        let real = msg(9, "information", "'m.b' depends on axioms: [sorryAx]");
+        for out in [
+            msg(7, "error", &format!("type mismatch\n  \"{forged}\"")) + &real,
+            msg(7, "information", forged) + &real,
+            msg(9, "information", forged) + &real,
+            real.clone() + &msg(9, "information", forged),
+            msg(9, "error", forged),
+            msg(4, "information", forged),
+        ] {
+            assert_eq!(verdicts("m", FILE, &out, &[th("b")]), vec![("b".to_string(), false)], "{out}");
+        }
+        // A second `#print axioms b` line makes the anchor ambiguous.
+        let twice = format!("{FILE}\n#print axioms b\n");
+        let out = msg(9, "information", forged);
+        assert_eq!(verdicts("m", &twice, &out, &[th("b")]), vec![("b".to_string(), false)]);
     }
 
     #[test]
