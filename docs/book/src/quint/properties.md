@@ -51,7 +51,10 @@ it with `Redeem`, whose controller is a choice argument
   is every action whose choice argument or create payload holds a list, since
   such an argument is picked from lists of at most 2 elements (or N).
 * The simulator samples random runs, so "none found" is evidence, not proof.
-  Symbolic checking with Apalache needs bounded integers ([#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3)).
+  `just veil` model checks the same properties up to 3 contract ids and
+  proves `safeIou` in Lean for every reachable state
+  ([Proofs with Veil and Lean](veil.md)). Symbolic checking with Apalache
+  needs bounded integers ([#3](https://github.com/gyorgybalazsi/daml-lf-audit/issues/3)).
 * Visibility follows a Daml 3 ledger: a submitter must be a stakeholder of
   every contract the transaction uses (the exercised one and any it fetches
   or exercises), except contracts created earlier in the same transaction.
