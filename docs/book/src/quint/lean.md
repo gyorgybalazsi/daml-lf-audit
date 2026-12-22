@@ -125,8 +125,11 @@ What keeps a draft honest:
 **The refusal list is a guard, not a sandbox.** Anyone who runs `--draft`
 runs tactics an AI wrote, inside Lean, on their own machine, and the model it
 reads holds text from the audited DAR. A draft that gets past the list can
-read and write the user's files and reach the network; on macOS it can also
-read the key from `lfaudit`'s environment. Use a key with a spending limit
+read and write the user's files and reach the network. It can also read the
+key from any other process of the user that holds it in its environment,
+such as the shell or recipe that started `lfaudit`, and on macOS from
+`lfaudit` itself. Pass the key to `lfaudit` alone
+(`ANTHROPIC_API_KEY=... lfaudit lean ...`), use a key with a spending limit
 that can be revoked, and run `--draft` on DARs you would build yourself.
 Checking drafts in a sandbox is
 [#134](https://github.com/gyorgybalazsi/daml-lf-audit/issues/134).

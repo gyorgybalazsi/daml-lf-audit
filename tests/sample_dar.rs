@@ -3126,6 +3126,9 @@ awk -v q="'" '
     // reads every process's environment, so the check needs another user,
     // as on CI).
     let root_user = String::from_utf8_lossy(&Command::new("id").arg("-u").output().unwrap().stdout).trim() == "0";
+    if root_user {
+        eprintln!("running as root: not checking that Lean cannot read lfaudit's environment");
+    }
     if cfg!(target_os = "linux") && !root_user {
         assert!(!dir.join("leak").exists(), "Lean read the key from /proc/<lfaudit>/environ");
     }

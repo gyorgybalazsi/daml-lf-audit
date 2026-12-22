@@ -254,7 +254,8 @@ pub fn tactics(reply: &str) -> Option<String> {
 /// guard, not a sandbox: see the book's "Proofs drafted by Claude".
 const FORBIDDEN: &[&str] = &[
     "by_elab", "Lean", "Elab", "Meta", "System", "EIO", "BaseIO", "evalExpr", "evalConst",
-    "unsafeCast", "unsafeIO", "unsafeBaseIO", "Process", "FS",
+    "unsafeCast", "unsafeIO", "unsafeEIO", "unsafeBaseIO", "Process", "FS", "simproc", "dsimproc",
+    "grind_pattern", "seal", "unseal",
     "axiom", "theorem", "lemma", "def", "abbrev", "instance", "example", "structure", "inductive",
     "class", "notation", "infix", "infixl", "infixr", "prefix", "postfix", "macro", "macro_rules",
     "syntax", "elab", "elab_rules", "attribute", "namespace", "section", "end", "variable",
