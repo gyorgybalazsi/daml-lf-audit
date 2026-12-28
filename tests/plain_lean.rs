@@ -201,6 +201,117 @@ theorem boom_creates (c : LF.ContractId «Implode:Desk») (t : «Implode:Desk»)
     assert!(o.is_empty(), "{o}");
 }
 
+/// The ledger behaves as Daml's: payout's consuming `Give` archives the pool and creates
+/// the Iou, a second `Give` on the same pool fails, a fetch at the wrong template fails, and
+/// a create whose `ensure` is false fails. Lean proves each by `rfl` on a concrete ledger,
+/// so a translation in which every choice fails, or none archives, does not pass.
+#[test]
+fn the_ledger_behaves_as_daml() {
+    let (text, _) = translate(&sample("payout/lfaudit-payout-1.0.0.dar")).unwrap();
+    let Ok(bin) = std::env::var("LEAN") else {
+        eprintln!("LEAN not set; skipping");
+        return;
+    };
+    let f = scratch("ledger").join("payout.lean");
+    let theorems = r#"
+def pool : «Payout:Pool» := { issuer := "A", amount := 5, shares := [] }
+def l0 : LF.Ledger Contract := { nextCid := 1, acs := [(0, Contract.Pool pool)] }
+def l1 : LF.Ledger Contract := { nextCid := 2, acs := [(1, Contract.Iou { issuer := "A", owner := "B", amount := 5 })] }
+theorem give_ok : «exercise:Payout:Pool.Give» 0 { to := "B" } l0 = .ok (1, l1) := rfl
+theorem give_twice_fails : «exercise:Payout:Pool.Give» 0 { to := "C" } l1 = .error "fetch" := rfl
+theorem fetch_wrong_template : «fetch:Payout:Iou» 0 l0 = .error "fetch" := rfl
+theorem create_needs_ensure : «create:Payout:Pool» { pool with amount := 0 } l0 = .error "precondition" := rfl
+theorem archive_ok : «exercise:Payout:Pool.Archive» 0 {} l0 = .ok ((), { l0 with acs := [] }) := rfl
+"#;
+    std::fs::write(&f, format!("{text}\n{theorems}")).unwrap();
+    let o = lean(&bin, &f);
+    assert!(o.is_empty(), "{o}");
+}
+
+/// `error` at a pure type is an opaque value that depends on its message: Lean cannot
+/// show that two errors are equal, which constructor a variant's error has, or what a
+/// record's error holds. Each of the three examples must fail.
+#[test]
+fn error_values_are_opaque() {
+    let (text, _) = translate(&sample("payout/lfaudit-payout-1.0.0.dar")).unwrap();
+    let Ok(bin) = std::env::var("LEAN") else {
+        eprintln!("LEAN not set; skipping");
+        return;
+    };
+    for (i, ex) in [
+        "example : (LF.ERROR Int \"a\") = (LF.ERROR Int \"b\") := rfl",
+        "example : ∃ r, (LF.ERROR «Payout:Plan» \"x\") = «Payout:Plan».Pay r := ⟨_, rfl⟩",
+        "example : (LF.ERROR «Payout:Iou» \"x\").amount = LF.Abort.abort := rfl",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let f = scratch(&format!("opaque{i}")).join("payout.lean");
+        std::fs::write(&f, format!("{text}\n{ex}\n")).unwrap();
+        let o = lean(&bin, &f);
+        assert!(o.contains("error"), "Lean proves `{ex}`");
+    }
+}
+
+/// The builtins the book calls exact compute as Daml-LF's: TextMap keys in order, Int64
+/// division and remainder truncated, Numeric to Int64 truncated, text by code points.
+#[test]
+fn builtins_compute_as_daml() {
+    let (text, _) = translate(&sample("payout/lfaudit-payout-1.0.0.dar")).unwrap();
+    let Ok(bin) = std::env::var("LEAN") else {
+        eprintln!("LEAN not set; skipping");
+        return;
+    };
+    let f = scratch("builtins").join("payout.lean");
+    let examples = r#"
+example : LF.TEXTMAP_INSERT Int "a" 1 (LF.TEXTMAP_INSERT Int "b" 2 (LF.TEXTMAP_EMPTY Int)) = [("a", 1), ("b", 2)] := by decide
+example : LF.TEXTMAP_INSERT Int "b" 3 [("a", 1), ("b", 2)] = [("a", 1), ("b", 3)] := by decide
+example : LF.TEXTMAP_LOOKUP Int "b" [("a", 1), ("b", 2)] = some 2 := by decide
+example : LF.TEXTMAP_DELETE Int "a" [("a", 1), ("b", 2)] = [("b", 2)] := by decide
+example : LF.DIV_INT64 (-7) 2 = -3 := by decide
+example : LF.MOD_INT64 (-7) 2 = -1 := by decide
+example : LF.NUMERIC_TO_INT64 10 (-15000000000) = -1 := by decide
+example : LF.INT64_TO_NUMERIC 10 0 3 = 30000000000 := by decide
+example : LF.EXPLODE_TEXT "ab" = ["a", "b"] := by decide
+example : LF.IMPLODE_TEXT ["a", "b"] = "ab" := by decide
+example : LF.LESS String "Z" "a" = true := by decide
+example : LF.APPEND_TEXT "a" "b" = "ab" := by decide
+example : LF.EQUAL_LIST Int (fun a b => a == b) [1, 2] [1, 2] = true := by decide
+"#;
+    std::fs::write(&f, format!("{text}\n{examples}")).unwrap();
+    let o = lean(&bin, &f);
+    assert!(o.is_empty(), "{o}");
+}
+
+/// Daml orders contract ids by their bytes: an order on a type that holds one is opaque,
+/// never Lean's order of `Nat`, which is the order of creation.
+#[test]
+fn contract_id_order_is_opaque() {
+    let (text, _) = translate(&sample("sorting/lfaudit-sorting-1.0.0.dar")).unwrap();
+    assert!(text.contains("_OPAQUE (LF.ContractId"), "the sorting fixture compares no contract ids");
+    for b in ["LESS", "LESS_EQ", "GREATER", "GREATER_EQ"] {
+        assert!(!text.contains(&format!("(LF.{b} (LF.ContractId")), "{b} at a contract id uses Nat's order");
+    }
+}
+
+/// The command writes the file and prints the report as JSON, with the total of the
+/// unsupported constructs.
+#[test]
+fn the_command_writes_the_file_and_the_report() {
+    let out = scratch("cli").join("payout.lean");
+    let o = Command::new(env!("CARGO_BIN_EXE_lfaudit"))
+        .args(["plain-lean", sample("payout/lfaudit-payout-1.0.0.dar").to_str().unwrap(), "-o", out.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let j: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let (text, r) = translate(&sample("payout/lfaudit-payout-1.0.0.dar")).unwrap();
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
+    assert_eq!(j["reached"], r.reached);
+    assert_eq!(j["unsupported_total"], r.unsupported.values().sum::<usize>());
+    assert!(j["unsupported_total"].as_u64().unwrap() > 0);
+}
+
 /// The output does not depend on the order of hash maps: Splice's wallet once resolved
 /// a struct type to either of two synonyms from run to run. Two translations in one
 /// process use different hash seeds.

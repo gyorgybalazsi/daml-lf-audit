@@ -4,7 +4,7 @@
 
 use anyhow::{Context, Result};
 use crate::archive::{load_dalf, LoadedPackage};
-use crate::ctx::{PkgRef, QName};
+use crate::ctx::QName;
 use crate::dar::read_dar;
 use crate::proto::daml_lf_2 as lf;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -50,6 +50,8 @@ struct World<'a> {
     anon_structs: std::cell::RefCell<BTreeSet<Vec<String>>>,
     /// Whether evaluating a top-level value that is not a function can fail.
     caf_errors: std::cell::RefCell<HashMap<Key, bool>>,
+    /// Reached values the DAR does not define: the translation fails on any.
+    missing: std::cell::RefCell<BTreeSet<Key>>,
     /// Unsupported constructs written so far, for their labels.
     sites: std::cell::RefCell<usize>,
 }
@@ -262,13 +264,21 @@ fn emit_anon_structs(names: &BTreeSet<Vec<String>>) -> String {
         let bs: Vec<String> = (0..fs.len()).map(|i| format!("{{t{i} : Type}} [LF.Abort t{i}]")).collect();
         let args: Vec<String> = (0..fs.len()).map(|i| format!("t{i}")).collect();
         let head = if args.is_empty() { n.clone() } else { format!("({n} {})", args.join(" ")) };
-        let _ = writeln!(out, "instance {} : LF.Abort {head} := ⟨{{}}⟩\n", bs.join(" "));
+        let _ = writeln!(out, "instance {} : LF.Abort {head} := LF.Abort.hiding {{}}\n", bs.join(" "));
     }
     out
 }
 
 /// A Lean identifier for any string.
+/// Names the translation writes itself in code that holds Daml's variables: a Daml name
+/// equal to one is renamed (with a `'`, which Daml names cannot hold), because quoting it,
+/// `«true»`, is the same identifier and would capture the translation's own `true`.
+const WRITTEN_NAMES: &[&str] = &["true", "false", "none", "some", "ubind", "upure", "ufail", "ugetTime"];
+
 fn id(s: &str) -> String {
+    if WRITTEN_NAMES.contains(&s) {
+        return format!("«{s}'»");
+    }
     let plain = !s.is_empty()
         && s.chars().next().unwrap().is_ascii_alphabetic()
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -284,7 +294,7 @@ const LEAN_KEYWORDS: &[&str] = &[
     "fun", "let", "in", "match", "with", "do", "if", "then", "else", "end", "by", "at", "from", "have",
     "show", "where", "open", "namespace", "section", "def", "theorem", "structure", "inductive", "class",
     "instance", "deriving", "mutual", "return", "for", "unless", "this", "Type", "Prop", "Sort", "import",
-    "true", "false", "none", "some", "default", "abort", "pure", "bind", "self", "arg", "cid", "l", "fail",
+    "default", "abort", "pure", "bind", "self", "arg", "cid", "l", "fail",
     "meta", "opaque", "axiom", "variable", "universe", "macro", "syntax", "notation", "private", "protected",
     "partial", "noncomputable", "unsafe", "local", "scoped", "attribute", "example", "abbrev", "using",
     "termination_by", "decreasing_by", "calc", "suffices", "obtain", "nomatch", "nofun", "forall", "exists",
@@ -310,6 +320,36 @@ impl<'a> World<'a> {
     fn synonym(&self, k: &Key) -> Option<&'a lf::DefTypeSyn> {
         let p = self.pkg(&k.0);
         self.module(k)?.synonyms.iter().find(|d| p.dname(d.name_interned_dname) == k.2)
+    }
+
+    /// Is `k` one of `ERROR_FUNCTIONS` whose body, under its type and value lambdas and
+    /// `let`s, is a `throw`, the `ERROR` builtin, or another of them (`depth` levels)?
+    fn always_errors(&self, k: &Key, depth: u32) -> bool {
+        use lf::expr::Sum as S;
+        if depth == 0 || !ERROR_FUNCTIONS.contains(&(k.1.as_str(), k.2.as_str())) {
+            return false;
+        }
+        let Some(e) = self.value(k).and_then(|v| v.expr.as_ref()) else { return false };
+        let p = self.pkg(&k.0);
+        let mut e = p.expr(e);
+        loop {
+            let next = match e.sum.as_ref() {
+                Some(S::TyAbs(a)) => a.body.as_deref(),
+                Some(S::Abs(a)) => a.body.as_deref(),
+                Some(S::Let(b)) => b.body.as_deref(),
+                _ => break,
+            };
+            let Some(n) = next else { return false };
+            e = p.expr(n);
+        }
+        match e.sum.as_ref() {
+            Some(S::Throw(_)) => true,
+            _ => match p.app_spine(e).0.sum.as_ref() {
+                Some(S::Builtin(b)) => *b == lf::BuiltinFunction::Error as i32,
+                Some(S::Val(v)) => self.always_errors(&abs(&p.value_ref(v), &p.id), depth - 1),
+                _ => false,
+            },
+        }
     }
 
     fn value(&self, k: &Key) -> Option<&'a lf::DefValue> {
@@ -359,7 +399,6 @@ impl<'a> World<'a> {
                         if !matches!(p.ty(t).sum, Some(lf::r#type::Sum::Struct(_))) {
                             continue;
                         }
-                        let tr = Tr::new(self, pid);
                         // Converting may resolve nested structs, which needs the index: build lazily
                         // without recursion by indexing the raw field names first.
                         let lf::r#type::Sum::Struct(st) = p.ty(t).sum.as_ref().unwrap() else { unreachable!() };
@@ -367,7 +406,6 @@ impl<'a> World<'a> {
                         names.sort();
                         let key = (pid.clone(), mname.clone(), p.dname(syn.name_interned_dname));
                         let params: Vec<String> = syn.params.iter().map(|v| id(&p.id(v.var_interned_str))).collect();
-                        let _ = &tr;
                         idx.entry(names).or_default().push((self.name('s', &key), params, TT::Nat(-1)));
                         // Remember where to convert the body later.
                         self.syn_src.borrow_mut().insert(self.name('s', &key), key);
@@ -429,7 +467,7 @@ impl<'a> World<'a> {
     }
 
     /// A dictionary of a recursive component, written out in place with only the methods
-    /// that do not lead back into the component (the others take their aborting default).
+    /// that do not lead back into the component (the others are `LF.unsupported`, opaque).
     fn cut_dict(&self, k: &Key, comp: &BTreeSet<Key>) -> String {
         use lf::expr::Sum as S;
         let v = self.value(k).unwrap();
@@ -956,7 +994,8 @@ impl<'w, 'a> Tr<'w, 'a> {
         for (i, bind) in b.bindings.iter().enumerate() {
             // `let y = x` (damlc's `let wild = xs` before a case): use `x` for `y`, so that
             // Lean sees a match on the parameter itself and the recursion is structural.
-            // Only when nothing later in the block binds `x` again.
+            // Only when nothing later in the block binds `x` or `y` again (a later `y`
+            // would otherwise be renamed to `x`).
             if !monadic {
                 if let (Some(v), Some(be)) = (&bind.binder, &bind.bound) {
                     if let Some(lf::expr::Sum::VarInternedStr(x)) = self.p.expr(be).sum.as_ref() {
@@ -974,8 +1013,9 @@ impl<'w, 'a> Tr<'w, 'a> {
                             binders_in(self.p, body, &mut rebound);
                         }
                         let destructured = self.fields.iter().any(|(f, _)| *f == x);
-                        if !rebound.contains(&x) && !destructured {
-                            self.aliases.push((self.p.id(v.var_interned_str), x));
+                        let y = self.p.id(v.var_interned_str);
+                        if !rebound.contains(&x) && !rebound.contains(&y) && !destructured {
+                            self.aliases.push((y, x));
                             continue;
                         }
                     }
@@ -1119,8 +1159,19 @@ impl<'w, 'a> Tr<'w, 'a> {
                 format!("({} {})", f, args.join(" "))
             }
             S::TyApp(a) => {
-                let f = self.opt(&a.expr);
                 let tys: Vec<String> = a.types.iter().map(|t| self.ty(t)).collect();
+                // Daml orders contract ids by their bytes, which the model does not know:
+                // an order on a type that holds one is opaque, not the order of creation.
+                if let Some(S::Builtin(b)) = a.expr.as_deref().map(|x| self.p.expr(x)).and_then(|x| x.sum.as_ref()) {
+                    use lf::BuiltinFunction as B;
+                    let ord = [B::Less, B::LessEq, B::Greater, B::GreaterEq].iter().find(|o| **o as i32 == *b);
+                    if let Some(o) = ord {
+                        if tys.iter().any(|t| t.contains("LF.ContractId")) {
+                            return format!("(LF.{}_OPAQUE {})", o.as_str_name(), tys.join(" "));
+                        }
+                    }
+                }
+                let f = self.opt(&a.expr);
                 format!("({} {})", f, tys.join(" "))
             }
             S::Abs(a) => {
@@ -1258,15 +1309,13 @@ impl<'w, 'a> Tr<'w, 'a> {
 
     /// Is `e` an application of the `ERROR` builtin, or of a standard library function
     /// that only raises an error (`error`, and the failures damlc writes for a pattern
-    /// match)? The library functions are matched by module and name.
+    /// match)? A library function is matched by module and name, and its body must
+    /// raise the error, so that a DAR's own `GHC.Err:error` that returns is not one.
     fn is_error_app(&self, e: &lf::Expr) -> bool {
         use lf::expr::Sum as S;
         match self.p.app_spine(e).0.sum.as_ref() {
             Some(S::Builtin(b)) => *b == lf::BuiltinFunction::Error as i32,
-            Some(S::Val(v)) => {
-                let k = abs(&self.p.value_ref(v), &self.p.id);
-                ERROR_FUNCTIONS.contains(&(k.1.as_str(), k.2.as_str()))
-            }
+            Some(S::Val(v)) => self.w.always_errors(&abs(&self.p.value_ref(v), &self.p.id), 4),
             _ => false,
         }
     }
@@ -1863,6 +1912,7 @@ fn translate_here(path: &std::path::Path) -> Result<(String, Report)> {
         cur_syns: Default::default(),
         anon_structs: Default::default(),
         caf_errors: Default::default(),
+        missing: Default::default(),
         sites: Default::default(),
     };
     let mp = w.pkg(&main_id);
@@ -1974,6 +2024,9 @@ fn translate_here(path: &std::path::Path) -> Result<(String, Report)> {
         builtins: w.builtins.borrow().clone(),
         unsupported: w.unsupported.borrow().clone(),
     };
+    if let Some(k) = w.missing.borrow().first() {
+        anyhow::bail!("the DAR references {}:{}, which none of its packages defines", k.1, k.2);
+    }
     Ok((out, report))
 }
 
@@ -2078,7 +2131,7 @@ fn emit_type(w: &World, n: &Node, out: &mut String, stats: &mut BTreeMap<String,
                         .collect();
                     let args: Vec<String> = s.params.iter().map(|v| id(&p.id(v.var_interned_str))).collect();
                     let head = if args.is_empty() { name.clone() } else { format!("({} {})", name, args.join(" ")) };
-                    let _ = writeln!(out, "instance {} : LF.Abort {} := ⟨{{}}⟩", binders.join(" "), head);
+                    let _ = writeln!(out, "instance {} : LF.Abort {} := LF.Abort.hiding {{}}", binders.join(" "), head);
                 }
                 _ => {
                     *stats.entry("synonym".into()).or_default() += 1;
@@ -2090,8 +2143,7 @@ fn emit_type(w: &World, n: &Node, out: &mut String, stats: &mut BTreeMap<String,
     }
 }
 
-/// Peel the type abstractions and the type of a value: `forall a b. T` gives
-/// `(a : Type) (b : Type)` and `T`.
+/// The type of a value, `forall`s included.
 fn value_sig(tr: &Tr, t: &lf::Type) -> String {
     tr.ty(t)
 }
@@ -2106,7 +2158,7 @@ fn emit_value_kw(w: &World, n: &Node, out: &mut String, stats: &mut BTreeMap<Str
     match n {
         Node::Val(k) => {
             let Some(v) = w.value(k) else {
-                let _ = writeln!(out, "-- missing value {k:?}");
+                w.missing.borrow_mut().insert(k.clone());
                 return;
             };
             let mut tr = Tr::new(w, &k.0);
@@ -2207,9 +2259,6 @@ fn emit_value_kw(w: &World, n: &Node, out: &mut String, stats: &mut BTreeMap<Str
         _ => {}
     }
 }
-
-#[allow(dead_code)]
-fn _unused(_: PkgRef) {}
 
 /// How a variable relates to a function's parameters, for the termination guess.
 #[derive(Clone, Copy, PartialEq)]
@@ -2466,7 +2515,7 @@ fn emit_inhabited(w: &World, comp: &[Node], out: &mut String) {
                 args.push(n);
             }
             let head = if args.is_empty() { name.clone() } else { format!("({} {})", name, args.join(" ")) };
-            let _ = writeln!(out, "instance {} : LF.Abort {} := ⟨{}⟩", binders.join(" "), head, value);
+            let _ = writeln!(out, "instance {} : LF.Abort {} := LF.Abort.hiding ({})", binders.join(" "), head, value);
             done.insert(k.clone());
             progress = true;
         }
@@ -2502,4 +2551,21 @@ fn reach(w: &World) -> (BTreeSet<Node>, BTreeMap<Node, BTreeSet<Node>>) {
         deps.insert(n, d);
     }
     (nodes, deps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::id;
+
+    /// A Daml variable named like a name the translation writes is renamed, not only
+    /// quoted: Lean reads `«true»` as `true`, so `fun («true» : Bool) => true` would
+    /// return its argument.
+    #[test]
+    fn written_names_are_renamed() {
+        for n in super::WRITTEN_NAMES {
+            assert_eq!(id(n), format!("«{n}'»"));
+        }
+        assert_eq!(id("match"), "«match»");
+        assert_eq!(id("owner"), "owner");
+    }
 }

@@ -110,8 +110,9 @@ jobs:
       - name: Install Quint
         run: just setup
 
-      # Plain Lean for the plain-lean test (#138): the release archive of LEAN_VERSION in
-      # scripts/common.nu, cached by version. `just test` finds it through LEAN.
+      # Plain Lean for the plain-lean test (#138): Lean 4.35.0's release archive, cached.
+      # The version is written out below and must match LEAN_VERSION in scripts/common.nu.
+      # `just test` finds it through LEAN.
       - name: Cache Lean
         id: lean-cache
         uses: actions/cache@v4

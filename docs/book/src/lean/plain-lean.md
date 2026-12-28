@@ -41,12 +41,12 @@ then the types and values in dependency order (a recursive group as a
 | `Numeric n` | `Int`, scaled by 10^n |
 | `Int64`, `Date`, `Timestamp` | `Int` (no overflow) |
 | `Party`, `Text` | `String` |
-| `ContractId τ` | `Nat` |
+| `ContractId τ` | `Nat`; an order on a type that holds one is opaque |
 | records, variants, enums | structures and inductive types |
 | `TextMap τ`, `GenMap κ τ` | lists of pairs |
 | an interface, an empty variant (`Erased`) | a structure holding a `Nat`: opaque values |
 | type-class dictionaries (struct synonyms) | structures whose fields have defaults |
-| `error`, `throw` at type τ | `LF.Abort.abort`: at an update type the update fails; see below for other types |
+| `error`, `throw` at type τ | at an update type the update fails; at any other type an opaque value of the message |
 
 The spike's four solutions are all here: an anonymous struct type is written
 as the synonym it expands from (found by matching the struct's fields, in a
@@ -65,7 +65,7 @@ types for one Daml-LF type.
 Where the translation has no exact meaning for a construct, it writes an
 opaque value: a Lean `opaque` constant, which a proof cannot unfold, so a
 theorem proved about it holds for every value it could stand for. At an
-update type that is every effect on the ledger. Three rules keep the
+update type that is every effect on the ledger. Four rules keep the
 opaque values from being more specific than Daml:
 
 * **An unsupported construct is a function of its arguments.**
@@ -76,22 +76,36 @@ opaque values from being more specific than Daml:
 * **A dictionary method cut from a cycle is opaque**, not the field's
   aborting default: an update method that always failed would drop
   behaviour, as a dropped choice does in the Quint model.
+* **An error at a pure type is opaque.** `LF.ERROR τ msg` is an opaque
+  value for each message, at a record, variant or enum type too (each data
+  type's `LF.Abort` instance hides its witness behind `LF.hideMsg`), so a
+  proof cannot learn which constructor an error has, or that two errors are
+  equal.
 * **A builtin the prelude lacks** becomes `LF.unsupported "builtin NAME #n"`
   applied to the application's free variables, never an unknown name.
 
 ### Pure errors fail the update
 
 Daml-LF evaluates strictly, so an `error` in a pure value that an update
-uses (a `let` before a `create`, a field of a created contract, the argument
-of `pure`) aborts the transaction. The translation finds such errors where
-they are visible in the update's own code, through `let`s, `case`s and
-damlc's floated top-level values (`$$sc_…` that are not functions), and
-binds the erroring part with `ubind` first, so that the update fails there.
+uses aborts the transaction. The translation finds such errors where they
+are visible in the update's own code: a `let` or the scrutinee of a `case`
+in an update, through damlc's floated top-level values (`$$sc_…` that are
+not functions), and binds the erroring part with `ubind` first, so that the
+update fails there. A function counts as raising an error only if it is one
+of daml-stdlib's (`GHC.Err:error`, the pattern-match failures) and its body
+raises it, so a DAR's own function of the same name that returns is not one.
 In the implode fixture, `Boom` with its flag set fails, and Lean proves it
-by `rfl`. An error raised inside a called function is not seen: the caller
-goes on with an opaque value. That only adds runs Daml does not have (Daml
-aborts there), so a theorem proved over the Lean file still holds for Daml;
-it can only make a true theorem unprovable.
+by `rfl`.
+
+Errors elsewhere are not seen, and the update goes on with an opaque value:
+an error inside a called function, in the argument of `create`, `exercise`,
+`fetch` or `pure` written directly
+([#144](https://github.com/gyorgybalazsi/daml-lf-audit/issues/144)), and
+`DIV_INT64` or `MOD_INT64` by 0. Each only adds runs Daml does not have.
+So a theorem that every successful run of a choice satisfies a property
+still holds for Daml, and a true one can at worst become unprovable. A
+theorem that a choice *succeeds* does not carry over: Lean may find a run
+that Daml aborts.
 
 ### Recursion
 
@@ -107,7 +121,7 @@ the spike's proofs unfold, stay `def`s.
 
 | Builtins | In the prelude |
 |---|---|
-| Int64 `+ - × / %`, Numeric `+ -`, comparisons, `EQUAL_LIST`, `FOLDL`, `FOLDR` | exact (no overflow; `/` and `%` by 0 give 0) |
+| Int64 `+ - × / %`, Numeric `+ -`, comparisons, `EQUAL_LIST`, `FOLDL`, `FOLDR` | exact (no overflow; `x / 0` gives 0 and `x % 0` gives `x`, where Daml fails) |
 | `APPEND_TEXT`, `EXPLODE_TEXT`, `IMPLODE_TEXT`, `TEXT_TO_CODE_POINTS` | exact |
 | `TEXTMAP_*` | exact: entries sorted by key |
 | `INT64_TO_NUMERIC`, `NUMERIC_TO_INT64`, the date and time conversions, `COERCE_CONTRACT_ID` | exact (no range check) |
@@ -133,6 +147,16 @@ message otherwise:
 * payout's recursion stays `def`, sorting's `foldBalanced1` is `partial`;
 * implode's `Boom` fails with its flag set and goes on to the create
   without it, both proved by `rfl`;
+* on a concrete ledger, payout's consuming `Give` archives the pool and
+  creates the Iou, a second `Give` on the same pool fails, a fetch at the
+  wrong template fails, a create whose `ensure` is false fails, and
+  `Archive` removes the pool, each proved by `rfl`;
+* Lean cannot prove that two errors are equal, which constructor a
+  variant's error has, or what a record's error holds;
+* the exact builtins compute as Daml-LF's (TextMap order, truncating
+  division, text by code points), each proved by `decide`;
+* sorting's order on contract ids is opaque;
+* `lfaudit plain-lean --json` writes the same file and reports the totals;
 * payout's dictionary methods cut from a cycle are opaque, one
   `LF.unsupported` each, not the field's aborting default;
 * three translations of the same DAR are identical. The samples have too few
@@ -173,9 +197,19 @@ method computes.
 * **No authorization.** Controllers, signatories and observers are not
   checked yet ([#141](https://github.com/gyorgybalazsi/daml-lf-audit/issues/141)).
 * **Only the main package's templates** are in the ledger.
-* **No overflow, no value size limits**; `DIV_INT64` by 0 gives 0.
+* **No overflow, no value size limits**; `DIV_INT64` and `MOD_INT64` by 0 do
+  not fail.
 * **Equality** is Lean's `BEq`, and `LESS` needs an order: a DAR that
   compares records or variants does not type-check yet.
 * **A throw inside `ensure`** becomes `false` at type Bool, which is exact for
   damlc's `case … of false -> throw` and not for a throw nested elsewhere.
-* **Errors in called functions** go on with an opaque value (above).
+* **Errors in called functions** and in update arguments go on with an
+  opaque value (above).
+* **Contract ids** are numbers handed out in order, so equality is exact, but
+  an order on them is opaque (Daml orders them by their bytes).
+* **The ledger time** is an unknown function of the ledger; reading it
+  never fails. Ledger-time bounds (`LEDGER_TIME_LT`) are `LF.unsupported`.
+* **Signatories and observers** are not evaluated, so an error in them does
+  not fail a create.
+* **Any ledger is a starting state**, including one whose `nextCid` is
+  already taken; a proof that needs fresh ids states it as a hypothesis.

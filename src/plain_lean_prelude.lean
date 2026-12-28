@@ -29,19 +29,22 @@ def RoundingMode.ofNat : Nat → RoundingMode
   | 0 => .up | 1 => .down | 2 => .ceiling | 3 => .floor | 4 => .halfUp | 5 => .halfDown | 6 => .halfEven | _ => .unnecessary
 
 universe u v
-/-- `error` and `throw` at a type. An update fails; any other type gets an opaque value,
-so a proof holds for whatever it is. -/
+/-- `error` and `throw` at a type, with their message. An update fails; any other type
+gets an opaque value that depends on the message, so a proof holds for whatever it is. -/
 class Abort (α : Type u) where
   abort : α
-opaque abortOf (α : Type u) [Inhabited α] : α
-instance (priority := low) instAbortInh {α : Type u} [Inhabited α] : Abort α := ⟨abortOf α⟩
+  abortMsg : String → α
+/-- An opaque value of `α` for each message; `w` only shows that `α` has a value. -/
+opaque hideMsg {α : Type u} (w : α) (msg : String) : α := w
+/-- The `Abort` instance of a type with a value `w`: opaque, so nothing is known of it. -/
+@[reducible] def Abort.hiding {α : Type u} (w : α) : Abort α := { abort := hideMsg w "abort", abortMsg := hideMsg w }
+instance (priority := low) instAbortInh {α : Type u} [Inhabited α] : Abort α := Abort.hiding default
 instance instInhAbort {α : Type u} [Abort α] : Inhabited α := ⟨Abort.abort⟩
-instance {α : Type u} {β : Type v} [Abort β] : Abort (α → β) := ⟨fun _ => Abort.abort⟩
+instance {α : Type u} {β : Type v} [Abort β] : Abort (α → β) :=
+  { abort := fun _ => Abort.abort, abortMsg := fun m _ => Abort.abortMsg m }
 /-- A polymorphic method's type, `(a : Type) → [Abort a] → X a`. -/
 instance {X : (a : Type) → Abort a → Sort v} [h : ∀ (a : Type) [i : Abort a], Inhabited (X a i)] :
     Inhabited ((a : Type) → [i : Abort a] → X a i) := ⟨fun a _ => (h a).default⟩
-/-- A dictionary method no reached code uses. -/
-opaque unused {α : Type} [Inhabited α] : α
 /-- A construct the translation does not support: an opaque function of the construct's
 free variables `args`. Opaque, so a proof holds for every value it could stand for: at an
 update type, for every effect on the ledger. -/
@@ -66,7 +69,7 @@ def ucreate {T : Type} (pre : T → Bool) (inj : T → C) (c : T) : Update C Nat
   if pre c then .ok (l.nextCid, { nextCid := l.nextCid + 1, acs := l.acs ++ [(l.nextCid, inj c)] })
   else .error "precondition"
 def ulookup {T : Type} (cid : ContractId T) : Update C (Option C) := fun l => .ok (l.acs.lookup cid, l)
-instance {α : Type} : Abort (Update C α) := ⟨ufail "abort"⟩
+instance {α : Type} : Abort (Update C α) := { abort := ufail "abort", abortMsg := ufail }
 @[simp] theorem upure_apply {α : Type} (a : α) (l : Ledger C) : upure a l = .ok (a, l) := rfl
 @[simp] theorem ufail_apply {α : Type} (m : String) (l : Ledger C) : (ufail m : Update C α) l = .error m := rfl
 @[simp] theorem ubind_upure {α β : Type} (a : α) (k : α → Update C β) : ubind (upure a) k = k a := rfl
@@ -82,7 +85,10 @@ instance {α : Type} : Abort (Update C α) := ⟨ufail "abort"⟩
 @[simp] theorem cond_update {α : Type} (b : Bool) (f g : Update C α) (l : Ledger C) :
     (bif b then f else g) l = bif b then f l else g l := by
   cases b <;> rfl
-opaque ugetTime : Update C Timestamp := fun l => .ok (0, l)
+/-- The ledger time a transaction sees: unknown, but reading it neither fails nor changes
+the ledger. -/
+opaque timeOf : Ledger C → Timestamp
+def ugetTime : Update C Timestamp := fun l => .ok (timeOf l, l)
 
 @[simp] theorem ubind_ok {α β : Type} (m : Update C α) (k : α → Update C β) (l l' : Ledger C) (r : β) :
     ubind m k l = .ok (r, l') ↔ ∃ a l1, m l = .ok (a, l1) ∧ k a l1 = .ok (r, l') := by
@@ -136,6 +142,12 @@ def LESS (α : Type) [LT α] [DecidableRel (α := α) (· < ·)] (a b : α) : Bo
 def LESS_EQ (α : Type) [LE α] [DecidableRel (α := α) (· ≤ ·)] (a b : α) : Bool := decide (a ≤ b)
 def GREATER (α : Type) [LT α] [DecidableRel (α := α) (· < ·)] (a b : α) : Bool := decide (b < a)
 def GREATER_EQ (α : Type) [LE α] [DecidableRel (α := α) (· ≤ ·)] (a b : α) : Bool := decide (b ≤ a)
+/-- An order on a type that holds contract ids: Daml orders ids by their bytes, which are
+unknown here, so each comparison is opaque. -/
+opaque LESS_OPAQUE (α : Type) (a b : α) : Bool
+opaque LESS_EQ_OPAQUE (α : Type) (a b : α) : Bool
+opaque GREATER_OPAQUE (α : Type) (a b : α) : Bool
+opaque GREATER_EQ_OPAQUE (α : Type) (a b : α) : Bool
 def FOLDR (a b : Type) (f : a → b → b) (z : b) (xs : List a) : b := xs.foldr f z
 def FOLDL (a b : Type) (f : b → a → b) (z : b) (xs : List a) : b := xs.foldl f z
 def DIV_INT64 (a b : Int) : Int := a.tdiv b
@@ -143,7 +155,7 @@ def MOD_INT64 (a b : Int) : Int := a.tmod b
 opaque MUL_NUMERIC (n1 n2 n3 : Nat) (s : Int) (a b : Int) : Int
 opaque DIV_NUMERIC (n1 n2 n3 : Nat) (s : Int) (a b : Int) : Int
 def APPEND_TEXT (a b : String) : String := a ++ b
-def ERROR (α : Type) [Abort α] (msg : String) : α := Abort.abort
+def ERROR (α : Type) [Abort α] (msg : String) : α := Abort.abortMsg msg
 opaque INT64_TO_TEXT (i : Int) : String
 opaque NUMERIC_TO_TEXT (_n : Nat) (i : Int) : String
 opaque PARTY_TO_TEXT (p : String) : String
@@ -191,7 +203,7 @@ translator writes every struct type that no synonym names). -/
 structure «struct:key,value» (t0 : Type) [Abort t0] (t1 : Type) [Abort t1] where
   key : t0 := Abort.abort
   value : t1 := Abort.abort
-instance {t0 : Type} [Abort t0] {t1 : Type} [Abort t1] : Abort («struct:key,value» t0 t1) := ⟨{}⟩
+instance {t0 : Type} [Abort t0] {t1 : Type} [Abort t1] : Abort («struct:key,value» t0 t1) := Abort.hiding {}
 def TEXTMAP_TO_LIST (α : Type) [Abort α] (m : TextMap α) : List («struct:key,value» String α) :=
   m.map (fun p => { key := p.1, value := p.2 })
 /-! A `GenMap` keeps its entries in Daml-LF's order of the keys, which the prelude does not
