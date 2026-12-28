@@ -16,6 +16,7 @@ pub mod ctx;
 pub mod dar;
 pub mod draft;
 pub mod lean;
+pub mod plain_lean;
 pub mod pretty;
 pub mod quint;
 

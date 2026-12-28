@@ -66,7 +66,10 @@ Still open:
   [#131](https://github.com/gyorgybalazsi/daml-lf-audit/issues/131). Its spike
   ([report](https://github.com/gyorgybalazsi/daml-lf-audit/blob/main/docs/design/131-plain-lean.md))
   proved, with generated proofs and no Claude, that a choice Quint drops keeps
-  the amounts; the translator is not built yet.
+  the amounts. Its translator is now `lfaudit plain-lean`
+  ([From the DAR to plain Lean](lean/plain-lean.md)): every sample DAR's file
+  type-checks, and 23 of Splice's 34 package names do; it states no theorem
+  yet ([#139](https://github.com/gyorgybalazsi/daml-lf-audit/issues/139)).
 * **Authorization is enforced, but not yet recorded.** Every action in the
   model is guarded by Daml's authorization rules. The model does not yet
   record whose authority each nested action used, or who learns which

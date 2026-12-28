@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use archive::LoadedPackage;
 use clap::{Parser, Subcommand};
-use daml_lf_audit::{archive, audit, dar, lean, pretty, quint};
+use daml_lf_audit::{archive, audit, dar, lean, plain_lean, pretty, quint};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
@@ -120,6 +120,18 @@ enum Cmd {
         /// instead of the module.
         #[arg(long)]
         report: bool,
+    },
+    /// Translate a DAR straight from Daml-LF into one plain Lean 4 file (#138):
+    /// every type and value reached from the main package's templates, the
+    /// ledger, and an operation per create, fetch and choice.
+    PlainLean {
+        file: PathBuf,
+        /// The Lean file to write.
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Print the report (reach, builtins, unsupported constructs) as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Write Lean theorems about one choice (conservation, stored numbers in
     /// range), stated over Veil's embedding of the Quint model (#125).
@@ -502,6 +514,29 @@ fn main() -> Result<()> {
             }
             for (what, why) in &skipped {
                 eprintln!("not translated: {what}: {why}");
+            }
+        }
+        Cmd::PlainLean { file, out, json } => {
+            let (lean, r) = plain_lean::translate(&file)?;
+            std::fs::write(&out, &lean)?;
+            let unsupported: usize = r.unsupported.values().sum();
+            if json {
+                let j = serde_json::json!({
+                    "reached": r.reached,
+                    "main": r.main,
+                    "emitted": r.emitted,
+                    "builtins": r.builtins,
+                    "unsupported": r.unsupported,
+                    "unsupported_total": unsupported,
+                });
+                println!("{}", serde_json::to_string_pretty(&j)?);
+            } else {
+                eprintln!("wrote {}", out.display());
+                eprintln!("reached {} definitions ({} from the main package or template operations)", r.reached, r.main);
+                eprintln!("unsupported: {unsupported}");
+                for (k, n) in &r.unsupported {
+                    eprintln!("  {n:>4}  {k}");
+                }
             }
         }
         Cmd::Lean {
