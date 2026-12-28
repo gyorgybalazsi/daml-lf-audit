@@ -246,5 +246,7 @@ Stage 1 and 2 are the measured part of this spike; 3 and 4 are estimates.
 Quint stays: it finds counterexamples quickly, and this translation does not
 replace it until stage 4.
 
-The choice for György: build stages 1–2 now (recommended, since that is what
-the spike showed working), stages 1–4, or stop at this report.
+The choice for György was: build stages 1–2 now (recommended, since that is
+what the spike showed working), stages 1–4, or stop at this report. **György
+chose stages 1–4 (2026-12-28).** Each stage is filed as its own issue, blocked
+by the one before.
