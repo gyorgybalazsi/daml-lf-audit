@@ -1,0 +1,66 @@
+module Payout where
+
+import DA.Foldable (forA_)
+
+-- A payout plan: pay one party, or split into two plans. Recursive, as
+-- Splice's AnyValue is, so `lfaudit quint` drops a choice that walks it.
+data Plan
+  = Pay with payee : Party; share : Decimal
+  | Both with left : Plan; right : Plan
+  deriving (Eq, Show)
+
+total : Plan -> Decimal
+total Pay{share} = share
+total Both{left, right} = total left + total right
+
+payOut : Party -> Plan -> Update ()
+payOut issuer Pay{payee, share} = do
+  _ <- create Iou with issuer; owner = payee; amount = share
+  pure ()
+payOut issuer Both{left, right} = do
+  payOut issuer left
+  payOut issuer right
+
+template Iou
+  with
+    issuer : Party
+    owner : Party
+    amount : Decimal
+  where
+    signatory issuer
+    observer owner
+    ensure amount > 0.0
+
+-- Money held by an issuer, to be paid out.
+template Pool
+  with
+    issuer : Party
+    amount : Decimal
+    shares : [(Party, Decimal)]
+  where
+    signatory issuer
+    ensure amount > 0.0
+
+    -- All of it to one party. Quint translates this.
+    choice Give : ContractId Iou
+      with
+        to : Party
+      controller issuer
+      do create Iou with issuer; owner = to; amount
+
+    -- Pay the shares recorded on the pool, which must add up to the
+    -- amount. Quint translates this for the list lengths of its domain.
+    choice PayShares : ()
+      controller issuer
+      do
+        assertMsg "the shares must add up to the amount" (sum (map snd shares) == amount)
+        forA_ shares (\(owner, a) -> create Iou with issuer; owner; amount = a)
+
+    -- Pay out a plan, which must add up to the amount. Quint drops this.
+    choice PayPlan : ()
+      with
+        plan : Plan
+      controller issuer
+      do
+        assertMsg "the plan must add up to the amount" (total plan == amount)
+        payOut issuer plan

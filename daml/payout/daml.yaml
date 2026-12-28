@@ -1,0 +1,10 @@
+# Daml written for the #131 spike (issue #136): a payout that `lfaudit quint`
+# drops (it walks a recursive plan) beside two it translates, to compare a
+# plain-Lean translation of Daml-LF with the Quint route.
+sdk-version: 3.7.1
+name: lfaudit-payout
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib
