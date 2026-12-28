@@ -33,6 +33,10 @@
 - [What can't be translated](quint/limits.md)
 - [Splice coverage](quint/coverage.md)
 
+# Plain Lean
+
+- [From the DAR to plain Lean](lean/plain-lean.md)
+
 # Reference
 
 - [Command line](reference/command-line.md)

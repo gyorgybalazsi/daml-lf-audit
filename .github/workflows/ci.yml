@@ -110,7 +110,28 @@ jobs:
       - name: Install Quint
         run: just setup
 
-      # `just test` sets QUINT, so the Quint tests run; a plain `cargo test` would skip them and
-      # still pass.
+      # Plain Lean for the plain-lean test (#138): Lean 4.35.0's release archive, cached.
+      # The version is written out below and must match LEAN_VERSION in scripts/common.nu.
+      # `just test` finds it through LEAN.
+      - name: Cache Lean
+        id: lean-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/lean
+          key: lean-4.35.0-linux
+
+      - name: Install Lean
+        if: steps.lean-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/lean
+          curl -fsSL https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst | tar --zstd -x -C ~/lean
+
+      - name: Point the tests at Lean
+        run: |
+          echo "LEAN=$HOME/lean/lean-4.35.0-linux/bin/lean" >> "$GITHUB_ENV"
+          "$HOME/lean/lean-4.35.0-linux/bin/lean" --version
+
+      # `just test` sets QUINT, so the Quint tests run, and passes LEAN on; a plain `cargo test`
+      # would skip them and still pass.
       - name: Test
         run: just test

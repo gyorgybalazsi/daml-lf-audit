@@ -3,6 +3,8 @@
 export const DAR = "samples/sdk-3.7.1/dar-audit-sample-1.0.0.dar"
 export const LFAUDIT = "target/release/lfaudit"
 export const QUINT_VERSION = "0.35.0"
+# The Lean that `lfaudit plain-lean`'s files are checked with (#138); CI installs it.
+export const LEAN_VERSION = "4.35.0"
 
 # Run from the repository root, wherever `just` or `nu` was started.
 export def --env repo-root [] {
@@ -36,6 +38,20 @@ export def quint-cmd [] {
     } else {
         error make {msg: "Quint not found: run `just setup`"}
     }
+}
+
+# Plain Lean's binary for the plain-lean test: $env.LEAN if set; else a `lean` on PATH
+# whose version is LEAN_VERSION; else the one `just veil-setup` installed; else null (the
+# test then skips its Lean checks).
+export def lean-bin [] {
+    if ($env.LEAN? | is-not-empty) { return $env.LEAN }
+    let on_path = (which lean | get -o 0.path)
+    if $on_path != null {
+        let v = (do { ^$on_path --version } | complete)
+        if ($v.exit_code == 0) and ($v.stdout | str contains $"version ($LEAN_VERSION)") { return $on_path }
+    }
+    let veil = ($"~/.quint/veil/elan/toolchains/leanprover--lean4---v($LEAN_VERSION)/bin/lean" | path expand)
+    if ($veil | path exists) { $veil } else { null }
 }
 
 export def --wrapped run-quint [...args] {
