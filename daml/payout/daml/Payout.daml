@@ -4,20 +4,22 @@ import DA.Foldable (forA_)
 
 -- A payout plan: pay one party, or split into two plans. Recursive, as
 -- Splice's AnyValue is, so `lfaudit quint` drops a choice that walks it.
-data Plan = Pay Party Decimal | Both Plan Plan
+data Plan
+  = Pay with payee : Party; share : Decimal
+  | Both with left : Plan; right : Plan
   deriving (Eq, Show)
 
 total : Plan -> Decimal
-total (Pay _ a) = a
-total (Both l r) = total l + total r
+total Pay{share} = share
+total Both{left, right} = total left + total right
 
 payOut : Party -> Plan -> Update ()
-payOut issuer (Pay owner amount) = do
-  _ <- create Iou with issuer; owner; amount
+payOut issuer Pay{payee, share} = do
+  _ <- create Iou with issuer; owner = payee; amount = share
   pure ()
-payOut issuer (Both l r) = do
-  payOut issuer l
-  payOut issuer r
+payOut issuer Both{left, right} = do
+  payOut issuer left
+  payOut issuer right
 
 template Iou
   with
