@@ -38,13 +38,17 @@ that uses `daml_lf_audit`'s decoder and writes one Lean file:
   packages, and writes them in dependency order, recursive groups as `mutual`
   blocks. On the payout DAR it reaches 100 definitions: 17 values of the main
   package, 38 of the standard library, 21 type-class dictionaries, 12 records,
-  variants and enums, 5 choices and the ledger. The file is 698 lines and Lean
-  checks it, proofs included, in about 3 s.
+  variants and enums, 5 choices, the ledger, and a create, a fetch and a
+  precondition for each of the 2 templates. The file is 698 lines. Lean
+  accepts every definition, and every proof but the three that fail, in about
+  3 to 5 s.
 - **A fixed prelude** (146 lines of Lean, written once): the ledger, the update
   monad, the builtins the DAR uses, and the lemmas the proofs need.
-- **A proof generator** (417 lines of Rust): the measure, a lemma per template
-  fetch, a delta function and a lemma for each update function of the main
-  package, guessed equalities between deltas and pure functions, and one
+- **A proof generator** (417 lines of Rust): the measure (the sum of `amount`
+  over the active contracts), a lemma per template fetch, a delta function
+  (the change of the measure an update function causes, written as a Lean
+  function from the same LF body) and a lemma for each update function of the
+  main package, guessed equalities between deltas and pure functions, and one
   conservation theorem per choice.
 
 The translator itself is 1,633 lines of Rust. No step calls Claude.
@@ -58,6 +62,7 @@ The translator itself is 1,633 lines of Rust. No step calls Claude.
 | `create` | checks the template's `ensure`, appends the contract, returns the next id |
 | `exercise` | fetch, archive if the choice is consuming, then the body |
 | `ContractId T`, `Party`, `Text` | `Nat`, `String`, `String` |
+| `Timestamp`, `Date` | `Int`; `getTime` is one opaque update |
 | `Numeric n`, `Int64` | `Int` (scaled integers for `Numeric`, as `lfaudit quint` does) |
 | `Optional`, `List`, `GenMap` | `Option`, `List`, an association list |
 | records, variants, enums | structures and inductives; a variant whose constructor carries a record is matched by destructuring it, so recursion through it is structural |
@@ -83,10 +88,12 @@ each is general, not specific to the payout model:
 2. **Dictionaries tie knots.** A class instance and its default methods refer
    to each other (`$fFunctorUpdate` holds `<$`, which calls `$dm<$` with
    `$fFunctorUpdate`). Haskell's laziness allows that; Lean's `mutual`
-   definitions do not, and they need one universe. Two steps remove the
+   definitions do not, and they must also live in one universe (Lean's level
+   of types: a dictionary of polymorphic methods is one level above a plain
+   function). Two steps remove the
    cycles: a dictionary method that no reached code projects is left out (its
    field takes an aborting default), found by a fixpoint over the projected
-   field names; and inside a remaining cycle, each dictionary is written in
+   field names (repeated until the set stops growing); and inside a remaining cycle, each dictionary is written in
    place with the methods that lead back into the cycle left out (3 methods on
    payout). That cut is sound only if the cut method is not called through the
    in-place copy; on payout the copies are only projected for other methods.
@@ -105,11 +112,13 @@ each is general, not specific to the payout model:
 
 Ten statements were generated. Lean's `#print axioms` decides each one: a
 statement counts as proved only if it rests on the standard axioms alone
-(`propext`, `Classical.choice`, `Quot.sound`), with no `sorryAx`.
+(`propext`, `Classical.choice`, `Quot.sound`), with no `sorryAx` (the axiom
+Lean records for a failed or skipped proof). The spike read that output by
+eye.
 
 | Statement | True? | Proved by generated proof? | What it needed |
 |---|---|---|---|
-| `Pool.PayPlan` conserves (dropped by Quint) | yes | **yes** | the delta of `payOut`, its lemma by structural recursion, and the guessed equality `delta payOut = total` |
+| `Pool.PayPlan` conserves (dropped by Quint) | yes | **yes** | the delta of `payOut`, its lemma by structural recursion (on the parts of the plan), and the guessed equality `delta payOut = total` |
 | `Pool.Give` conserves | yes | **yes** | nothing special |
 | `Pool.PayShares` conserves | yes | no | a lemma about `forA_` over a list, and a lemma for its call site |
 | `Iou.Archive` conserves | no (it burns the amount) | no, as it must not be | |
@@ -118,9 +127,10 @@ statement counts as proved only if it rests on the standard axioms alone
 | `delta payOut = total` | yes | yes | |
 
 So 2 of the 3 true conservation theorems, and every lemma, close with
-generated proofs and no hand step. The proof of each is the same fixed
-tactic: unfold the non-recursive definitions with `simp`, add the generated
-lemmas, and call `grind`.
+generated proofs and no hand step. Each proof is one of two fixed tactic
+scripts: unfold the non-recursive definitions with `simp`, add the generated
+lemmas, and call `grind`; a recursive lemma first matches on the plan's
+constructors and adds the lemma for each part.
 
 `PayShares` closes too, but not by generated proofs alone (the file
 `payout.payshares-by-hand.lean` in the prototype). It needs:
@@ -135,6 +145,8 @@ lemmas, and call `grind`.
   written by hand; its proof is the fixed script. The generator could write
   it, but must then know the type of each captured variable, which the
   translation does not track today.
+- `foldl_add_sum`: a left fold of `+` from 0 is the list's sum, which `sum`
+  in the standard library becomes. A library lemma, written by hand.
 - The final steps of the theorem by hand, because `grind` does not match a
   lemma whose pattern holds a lambda.
 
@@ -144,9 +156,12 @@ lemmas, and call `grind`.
 |---|---|
 | `payOut` creates `amount + 1` instead of `amount` | the `payOut` lemma and `PayPlan` fail; `Give` fails too, because its proof names the failed lemma |
 | `PayPlan` no longer checks that the plan adds up | `PayPlan` fails, nothing else |
+| `Give` creates `amount + 1` | `Give` fails, nothing else (so `Give` is not proved vacuously, that is, only because no run of it succeeds) |
 
 The two `Archive` statements are false, and their proofs fail: the tactic does
-not prove a false statement here. A failed proof does not tell false from too
+not prove a false statement here. A theorem proved vacuously is the risk to
+watch: if the translation made a choice always fail (a wrongly cut dictionary
+method, say), its conservation theorem would hold trivially. A failed proof does not tell false from too
 hard, though; a later build should look for a counterexample when a proof
 fails.
 
@@ -167,19 +182,38 @@ Departures and gaps, each of which a build has to settle:
   keys, interfaces, `try`/`catch`, exceptions as values. None of them is in
   payout. Interfaces matter for Splice.
 - **Numeric multiplication and division** are opaque (no rounding modelled,
-  #132). Addition, subtraction and comparison are exact.
-- **An opaque value over-approximates**, which is the safe direction: a proof
-  must hold for whatever it is. Only an update's abort is exact (a failure).
+  #132). Addition, subtraction and comparison are exact, except that overflow
+  and division by zero do not fail (Daml-LF raises `ArithmeticError`;
+  `DIV_INT64` by 0 gives 0 here).
+- **Opaque values are too specific.** Only an update's abort is exact (a
+  failure). Every other opaque value is a single constant per type (and per
+  label, for `LF.unsupported`), whatever the construct's arguments, so a proof
+  can use that two occurrences are equal. And Daml-LF evaluates strictly, so a
+  pure `error` aborts the transaction, while the Lean run carries on with the
+  opaque value. A build must fix both (the opaque value a function of the
+  construct's arguments, and a pure error that aborts) before opaque values
+  over-approximate.
+- **Builtins.** `EQUAL` needs Lean's `BEq` and `LESS`/`GREATER` need `LT`; the
+  translator writes no `BEq` instance for records or variants, so a DAR that
+  compares records does not type-check yet. A builtin missing from the prelude
+  (any `GENMAP_*`, for example) is an unknown name, and the file fails; it
+  does not become `LF.unsupported`.
 - **A throw inside `ensure`** becomes `false` when its type is `Bool`. That is
   exact for the shape damlc writes (`case … of false -> throw`), not for a
   throw nested elsewhere.
 - **Value size limits** (`|v| ≤ 100` in the spec) are not modelled.
 - **The delta generator** gives up when a delta depends on an update's result
   (such as an amount read by a fetch). Then no lemma is written, and the
-  theorem that needed it fails rather than becoming unsound.
+  theorem that needed it fails rather than becoming unsound. No fixture reaches
+  that guard, or the one that adds a default alternative to a match: the
+  review switched each off and the output did not change. Without the first,
+  the delta would name an unbound variable and fail to type-check, so it still
+  fails safe.
 - **The guessed equalities are a heuristic**: a recursive delta and a pure
   function of the package over the same recursive type. A wrong guess fails
-  its proof and costs only time.
+  its proof, and, since every conservation theorem names every guessed
+  equality, it also fails every conservation theorem of the package (the
+  review checked this with a planted wrong guess).
 - **A failed lemma fails every theorem that names it**, even when the theorem
   does not need it (the first sabotage row). The count is therefore low, never
   high.
@@ -196,8 +230,11 @@ A staged build, each stage its own issue and PR:
    tested on every sample DAR: the generated file must type-check. Measure
    reach and the share of unsupported constructs on Splice.
 2. **Proof generator**: measure, fetch lemmas, deltas, guessed equalities and
-   the conservation theorems, with the axiom check as the verdict, and a
-   counterexample search for failed proofs. Golden test: payout's count (2 of
+   the conservation theorems, with the axiom check, parsed by code, as the
+   verdict, together with the rule that no definition has an error (the review
+   found a definition error that leaves every `#print axioms` clean), a proof
+   that names only the lemmas it uses, and a counterexample search for failed
+   proofs. Golden test: payout's count (2 of
    3, plus the lemmas).
 3. **Loops**: a library of stdlib loop lemmas (`forA_`, `mapA_`, `foldlA`),
    proved once per SDK, and generated call-site lemmas with the types of
